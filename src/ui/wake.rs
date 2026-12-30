@@ -61,6 +61,12 @@ impl Spotify {
     fn wake_ms(&self) -> u64 {
         let screen = &self.screen;
         let typing = matches!(screen.mode, Mode::Search) && screen.typed_ms != 0;
+        // Right when the typing has rested, and not before Spotify may be asked again.
+        if typing && super::table::on() {
+            let due = screen.typed_ms + super::find::rest_ms();
+            let due = due.max(self.report.wait_until_ms);
+            return due.saturating_sub(now_ms()).clamp(100, LONGEST_MS);
+        }
         if ANIMATED.get() || typing || screen.aim.is_some() || screen.follow {
             return SOON_MS;
         }

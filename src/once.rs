@@ -56,6 +56,7 @@ fn what(words: &[&str]) -> Option<(String, String)> {
         ["queue", uri] => (format!("queue {uri}"), ""),
         // So that opening a page again doesn't ask beside the first.
         ["info", uri] => (format!("info {uri}"), ""),
+        ["top-cover", url] => (format!("top-cover {url}"), ""),
         ["more", context, from] => (format!("more {context} {from}"), ""),
         _ => return None,
     };

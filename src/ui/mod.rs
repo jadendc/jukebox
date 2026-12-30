@@ -43,7 +43,9 @@ mod player;
 mod previous;
 mod range;
 mod recent;
+mod results;
 mod scrollbar;
+mod searchbox;
 mod seek;
 mod select;
 mod settings;
@@ -905,6 +907,7 @@ impl RexBlock for Spotify {
         // Rex says the size before each draw, when what will show is known.
         self.want_thumbs();
         self.want_hearts();
+        self.want_top_cover();
     }
 
     fn render(&self, frame: &mut Frame) {
@@ -1043,6 +1046,9 @@ impl Spotify {
         if self.lyrics_toggle_key(event) {
             return;
         }
+        if self.box_key(event) {
+            return;
+        }
         if self.screen.help {
             return self.help_key(event);
         }
@@ -1125,7 +1131,10 @@ impl Spotify {
             return;
         }
         let right = event.kind == MouseKind::Down && event.button.as_deref() == Some("right");
-        if right && self.right_click(event) || self.click_now_bar(event) || self.click_corner(event)
+        if right && self.right_click(event)
+            || self.click_now_bar(event)
+            || self.click_corner(event)
+            || self.box_mouse(event)
         {
             return;
         }

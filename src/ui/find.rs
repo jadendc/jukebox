@@ -6,8 +6,14 @@
 use super::{recent, travel::Move, Mode, Spotify};
 use crate::{api::Source, kept_lists, link, state::Listing, store::now_ms};
 
-/// The rest after the last key.
-const REST_MS: u64 = 400;
+/// The rest after the last key. The classic layout keeps its own.
+pub(super) fn rest_ms() -> u64 {
+    if super::table::on() {
+        500
+    } else {
+        400
+    }
+}
 /// The fewest characters that are searched for before `enter`.
 const LEAST: usize = 3;
 
@@ -33,7 +39,7 @@ impl Spotify {
 
     /// Searches once the typing has rested. Called on each tick of a list.
     pub(super) fn want_typed(&mut self) {
-        let rested = now_ms() >= self.screen.typed_ms.saturating_add(REST_MS);
+        let rested = now_ms() >= self.screen.typed_ms.saturating_add(rest_ms());
         if !matches!(self.screen.mode, Mode::Search) || self.screen.typed_ms == 0 || !rested {
             return;
         }
@@ -137,7 +143,7 @@ mod tests {
     /// The rest is over.
     fn tick(pane: &mut Spotify) {
         if pane.screen.typed_ms > 0 {
-            pane.screen.typed_ms -= REST_MS;
+            pane.screen.typed_ms -= rest_ms();
         }
         pane.on_tick(1000);
     }

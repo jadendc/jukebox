@@ -1,6 +1,8 @@
 //! The best of a search for everything, which leads its rows.
 
 use super::Found;
+use crate::cover;
+use serde_json::Value;
 
 /// How well a name fits, the best first: the same, its start, part of it, or not at all.
 fn fit(name: &str, query: &str) -> u8 {
@@ -44,6 +46,34 @@ pub(super) fn lead(rows: &mut [Found], query: &str) {
     }
 }
 
+/// The least width of a picture that is good shown large.
+const LARGE: u64 = 200;
+
+/// Gives the first row a picture large enough for its card, of those that `body` has for it.
+pub(super) fn sharpen(rows: &mut [Found], body: &Value) {
+    let Some(row) = rows.first_mut() else {
+        return;
+    };
+    let groups = body.as_object().into_iter().flat_map(|all| all.values());
+    let mut items = groups.flat_map(|group| group["items"].as_array().into_iter().flatten());
+    let Some(item) = items.find(|item| item["uri"] == row.uri.as_str()) else {
+        return;
+    };
+    let images = if item["album"]["images"].is_array() {
+        &item["album"]["images"]
+    } else {
+        &item["images"]
+    };
+    let images = images.as_array().into_iter().flatten();
+    let urls = images.filter_map(|one| Some((one["width"].as_u64(), one["url"].as_str()?)));
+    let mut all: Vec<_> = urls.filter(|one| cover::from_spotify(one.1)).collect();
+    // Without sizes, as playlists have them, the first is the large one.
+    all.sort_by_key(|&(width, _)| width.map_or((true, 0), |width| (width < LARGE, width)));
+    if let Some(&(_, url)) = all.first() {
+        url.clone_into(&mut row.image);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,6 +92,34 @@ mod tests {
             .map(|row| row.name.as_str())
             .collect::<Vec<_>>()
             .join(",")
+    }
+
+    #[test]
+    fn the_first_row_gets_a_large_picture() {
+        let image = |width: Value, name: &str| serde_json::json!({ "width": width, "url": format!("https://i.scdn.co/{name}") });
+        let sharp = |images: Vec<Value>| {
+            let mut rows = [Found {
+                uri: "u".to_owned(),
+                image: "small".to_owned(),
+                ..Found::default()
+            }];
+            let item = serde_json::json!({ "uri": "u", "album": { "images": images } });
+            sharpen(
+                &mut rows,
+                &serde_json::json!({ "tracks": { "items": [null, item] } }),
+            );
+            rows[0].image.clone()
+        };
+        let all = vec![
+            image(640.into(), "a"),
+            image(300.into(), "b"),
+            image(64.into(), "c"),
+        ];
+        assert_eq!(sharp(all), "https://i.scdn.co/b");
+        let unsized_ones = vec![image(Value::Null, "d"), image(Value::Null, "e")];
+        assert_eq!(sharp(unsized_ones), "https://i.scdn.co/d");
+        assert_eq!(sharp(Vec::new()), "small");
+        sharpen(&mut [], &Value::Null);
     }
 
     #[test]

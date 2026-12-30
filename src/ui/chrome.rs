@@ -215,14 +215,18 @@ pub(super) fn corner(pane: u16) -> Vec<(u16, &'static str, &'static str)> {
 }
 
 /// The first column after the tabs and a gap.
-fn after_tabs(pane: u16) -> u16 {
+pub(super) fn after_tabs(pane: u16) -> u16 {
     let end = |(x, label, _): (u16, &str, &str)| x + cells(label);
     tabs(pane).last().map_or(1, end) + 1
 }
 
 /// Where the row of the tabs says where all this comes from, if it has room: before the buttons.
 fn credit_column(pane: u16) -> Option<u16> {
-    let right = corner(pane).first().map_or(pane, |button| button.0);
+    // The search box comes first.
+    let right = super::searchbox::place(pane).map_or_else(
+        || corner(pane).first().map_or(pane, |button| button.0),
+        |(x, _)| x,
+    );
     let x = right.checked_sub(cells(CREDIT) + 1)?;
     (x >= after_tabs(pane)).then_some(x)
 }
@@ -282,6 +286,9 @@ impl Spotify {
         }
         if let Some(x) = credit_column(frame.width) {
             frame.print_styled(x, TAB_ROW, CREDIT, Style::plain().dim());
+        }
+        if !self.searching() {
+            super::searchbox::draw(frame);
         }
     }
 
