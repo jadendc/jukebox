@@ -90,6 +90,9 @@ impl Spotify {
         if found.kind == "device" {
             return self.move_to(&found.uri);
         }
+        if let Some(source) = &listing.source {
+            self.note_pick(source, &found.uri, from_here[0]);
+        }
         if let Some(source) = &found.opens {
             // A part of the library can't be played by name, so open it to play what is in it.
             return self.open(source.clone());

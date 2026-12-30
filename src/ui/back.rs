@@ -1,14 +1,18 @@
-//! Going back to the playlist, album or Liked Songs that plays, where it was left.
+//! Going back to the playlist, album or Liked Songs that plays, at the song.
 //!
-//! Rows are loaded from the top, so only as many as reach that place are asked for, one page
-//! after the other. Without a kept place the list opens at the song that plays.
+//! That is the song that plays, or else the one last picked there, or else where the list was
+//! left. Rows are loaded from the top, so only as many as reach it are asked for, one page after
+//! the other. Until they are in, the place to go to is kept aside, as selecting a row that is not
+//! there would lose it.
 
 use rexkit_block::widgets::{truncate, width, List};
+use serde::{Deserialize, Serialize};
 
-use super::{up_next::around, Mode, Spotify, View};
+use super::{Mode, Spotify, View};
 use crate::{
     api::{Source, Window},
     state::UpNext,
+    store::now_ms,
 };
 
 /// The places kept.
@@ -16,12 +20,41 @@ const KEPT: usize = 8;
 /// The furthest row that is loaded up to. No song is looked for beyond it.
 const FURTHEST: usize = 1000;
 
+/// The rows that stay above the song.
+const LEAD: usize = 2;
+
+/// Where a list that is opening is to go.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Aim {
+    /// The song to select. Empty for a kept place.
+    uri: String,
+    /// Where it should be, counted from 0.
+    row: usize,
+    place: Option<List>,
+}
+
+/// The song last played from a list.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Picked {
+    source: Source,
+    uri: String,
+    row: usize,
+    at_ms: u64,
+}
+
 /// What a list's place is kept under, for those that can play.
 fn context_of(source: &Source) -> Option<&str> {
     match source {
         Source::Playlist { uri, .. } | Source::Album { uri, .. } => Some(uri),
         Source::Liked => Some(":collection"),
         _ => None,
+    }
+}
+
+fn is_of(source: &Source, context: &str) -> bool {
+    match source {
+        Source::Liked => context.ends_with(":collection"),
+        _ => context_of(source) == Some(context),
     }
 }
 
@@ -40,85 +73,137 @@ fn source_of(window: &Window) -> Option<Source> {
 impl Spotify {
     /// Keeps where the list on screen is. Called before a key or the mouse changes anything.
     pub(super) fn keep_place(&mut self) {
-        // Whoever acts has taken over from the search for the song.
-        self.screen.find = None;
         let browsing = self.screen.view == View::List && matches!(self.screen.mode, Mode::Browse);
-        if !browsing || self.screen.reordered() {
+        if !browsing || self.screen.reordered() || self.screen.aim.is_some() {
             return;
         }
-        let source = self.screen.trail.last();
-        let Some(context) = source.and_then(context_of).map(str::to_owned) else {
+        let Some(source) = self.screen.trail.last().cloned() else {
             return;
         };
-        if self.listing().rows.is_empty() {
+        if context_of(&source).is_none() || self.listing().rows.is_empty() {
             return;
         }
         let kept = &mut self.screen.kept;
-        kept.retain(|(of, _)| *of != context);
-        kept.push((context, self.screen.list.clone()));
+        kept.retain(|(of, _)| context_of(of) != context_of(&source));
+        kept.push((source, self.screen.list.clone()));
         if kept.len() > KEPT {
             kept.remove(0);
         }
     }
 
-    /// The list that plays and has the song, with where the song is in it.
-    pub(super) fn playing_list(&self) -> Option<(Source, usize)> {
-        let playing = self.report.playback.as_ref()?;
+    /// Notes the song that is being played from a list, at row `row` of it.
+    pub(super) fn note_pick(&mut self, source: &Source, uri: &str, row: usize) {
+        if context_of(source).is_some() {
+            self.screen.last_played = Some(Picked {
+                source: source.clone(),
+                uri: uri.to_owned(),
+                row,
+                at_ms: now_ms(),
+            });
+        }
+    }
+
+    /// The same for a song of the list that plays, clicked on the Now page.
+    pub(super) fn pick_from_window(&mut self, uri: &str) {
         let next = self.up_next.get(self.one_shot, UpNext::load);
-        let window = around(&next, playing).filter(|window| !window.name.is_empty())?;
-        Some((source_of(window)?, window.at as usize))
+        let row = next.window.rows.iter().find(|row| row.uri == uri);
+        if let (Some(source), Some(row)) = (source_of(&next.window), row) {
+            self.note_pick(&source, uri, row.at as usize);
+        }
+    }
+
+    /// The list that plays, with where to go in it.
+    pub(super) fn playing_list(&self) -> Option<(Source, Aim)> {
+        let playing = self.report.playback.as_ref()?;
+        let aim = |uri: &str, row| Aim {
+            uri: uri.to_owned(),
+            row,
+            place: None,
+        };
+        let picked = self.screen.last_played.as_ref();
+        // What Spotify said before the pick is about the song from before.
+        let newest =
+            picked.filter(|one| self.report.fetched_at_ms < one.at_ms || one.uri == playing.uri);
+        if let Some(one) = newest {
+            return Some((one.source.clone(), aim(&one.uri, one.row)));
+        }
+        let next = self.up_next.get(self.one_shot, UpNext::load);
+        let window = &next.window;
+        let context = if playing.context.is_empty() {
+            &window.context
+        } else {
+            &playing.context
+        };
+        let named = *context == window.context && !window.name.is_empty();
+        let rows = window.rows.iter().filter(|row| row.uri == playing.uri);
+        let row = rows.min_by_key(|row| row.at.abs_diff(window.at));
+        if let (true, Some(row), Some(source)) = (named, row, source_of(window)) {
+            return Some((source, aim(&row.uri, row.at as usize)));
+        }
+        if let Some(one) = picked.filter(|one| is_of(&one.source, &playing.context)) {
+            return Some((one.source.clone(), aim(&one.uri, one.row)));
+        }
+        let kept = self.screen.kept.iter().rev();
+        let (source, list) = kept
+            .into_iter()
+            .find(|(of, _)| is_of(of, &playing.context))?;
+        let place = Aim {
+            uri: String::new(),
+            row: list.selected,
+            place: Some(list.clone()),
+        };
+        Some((source.clone(), place))
     }
 
     /// Opens the list that plays.
     pub(super) fn return_to_list(&mut self) {
-        let Some((source, at)) = self.playing_list() else {
+        let Some((source, aim)) = self.playing_list() else {
             return;
         };
-        let context = context_of(&source);
-        let kept = self.screen.kept.iter();
-        let list = kept
-            .rev()
-            .find(|(of, _)| Some(of.as_str()) == context)
-            .map(|(_, list)| list.clone());
-        let song = list.is_none().then(|| self.uri().to_owned());
-        let list = list.unwrap_or_else(|| self.placed(at));
         self.show(View::List);
         self.screen.returns = None;
         self.screen.trail.clear();
         self.screen.trail.push(source);
-        self.load_until((list.selected + self.page()).min(FURTHEST));
-        self.screen.list = list;
-        self.screen.find = song;
+        self.load_until((aim.row + self.page()).min(FURTHEST));
+        self.screen.aim = Some(aim);
     }
 
-    /// A list with row `at` selected in the middle of the pane.
+    /// A list with row `at` selected, a couple of rows below the top.
     fn placed(&self, at: usize) -> List {
-        let page = self.page();
+        let page = self.page().max(1);
+        let lead = LEAD.min(page - 1).min(at);
         let mut list = List::default();
-        list.selected = at + page / 2;
+        list.selected = at - lead + page - 1;
         list.settle(usize::MAX, page);
         list.selected = at;
         list
     }
 
-    /// Selects the song once its rows are there, as some rows of a playlist don't show.
-    pub(super) fn find_row(&mut self) {
-        let Some(song) = &self.screen.find else {
+    /// Goes where the list is to go, once the row is there.
+    pub(super) fn take_aim(&mut self) {
+        if self.screen.view != View::List {
+            self.screen.aim = None;
+        }
+        let Some(aim) = &self.screen.aim else {
             return;
         };
         let listing = self.listing();
-        if listing.loading {
+        // Rows that don't show make it come earlier, never later.
+        if listing.loading && listing.rows.len() <= aim.row {
             return;
         }
-        let near = self.screen.list.selected;
+        let Some(last) = listing.rows.len().checked_sub(1) else {
+            return;
+        };
         let rows = listing.rows.iter().enumerate();
         let found = rows
-            .filter(|(_, row)| row.uri == *song)
-            .min_by_key(|(at, _)| at.abs_diff(near));
-        if let Some((at, _)) = found {
-            self.screen.list = self.placed(at);
-        }
-        self.screen.find = None;
+            .filter(|(_, row)| row.uri == aim.uri)
+            .map(|(at, _)| at)
+            .min_by_key(|at| at.abs_diff(aim.row));
+        let song = found.unwrap_or_else(|| aim.row.min(last));
+        let kept = aim.place.clone();
+        self.screen.list = kept.unwrap_or_else(|| self.placed(song));
+        self.screen.aim = None;
     }
 
     /// The button to the list that plays, with its column: on the right of a line that has
@@ -215,8 +300,49 @@ mod tests {
         back.cloned().unwrap_or_default()
     }
 
+    /// One event, as Rex has it done: by a new process that only has the saved state.
+    fn process(state: &mut Option<serde_json::Value>, event: impl FnOnce(&mut Spotify)) -> Spotify {
+        let mut pane = Spotify::load();
+        pane.on_init(state.clone().or_else(|| Some(serde_json::json!({}))));
+        event(&mut pane);
+        if let Some(saved) = pane.save_state() {
+            *state = Some(saved);
+        }
+        pane
+    }
+
     #[test]
-    fn opens_at_the_song_and_later_where_it_was_left() {
+    fn the_button_lands_on_song_237_through_the_events_that_rex_sends() {
+        drop(playing(LIST, 236));
+        let mut state = None;
+        process(&mut state, |pane| pane.on_key(testing::key("u")));
+        // The first page is in, and the mouse is let go of, or merely moves.
+        arrive(0..50);
+        Listing::update(|listing| listing.loading = true);
+        process(&mut state, |pane| {
+            pane.on_mouse(testing::mouse(MouseKind::Up, 70, 12));
+        });
+        arrive(0..300);
+        process(&mut state, |pane| pane.on_tick(1000));
+        let pane = process(&mut state, |pane| pane.on_resize(100, 40));
+        let shown = testing::screen(&pane);
+        assert_eq!(pane.screen.list.selected, 236, "{shown}");
+        let first = pane.screen.list.visible(300, pane.page()).start;
+        assert_eq!(first, 234, "{shown}");
+    }
+
+    /// The window as it is once song `at` plays.
+    fn now_plays(pane: &mut Spotify, at: u32) {
+        Report::update(|report| {
+            if let Some(playback) = &mut report.playback {
+                playback.uri = format!("spotify:track:{at}");
+            }
+        });
+        pane.report = Report::load();
+    }
+
+    #[test]
+    fn follows_the_song_that_plays_not_where_the_list_was_left() {
         let mut pane = playing(LIST, 300);
         assert_eq!(heading(&pane), "‹ Back to Road trip");
         pane.on_key(testing::key("u"));
@@ -224,24 +350,64 @@ mod tests {
             pane.screen.trail.last(),
             Some(Source::Playlist { .. })
         ));
-        assert!(
-            (300..400).contains(&Listing::load().until),
-            "{}",
-            Listing::load().until
-        );
-        assert_eq!(pane.screen.list.selected, 300);
+        assert!((300..400).contains(&Listing::load().until));
         // Two rows before it don't show.
         arrive(2..400);
         pane.on_tick(1000);
         assert_eq!(pane.screen.list.selected, 298);
         pane.on_key(testing::key("Down"));
-        pane.on_key(testing::key("Down"));
-        let left = pane.screen.list.clone();
         pane.on_key(testing::key("Esc"));
         assert_eq!(pane.screen.view, View::Player);
+        now_plays(&mut pane, 305);
         pane.on_key(testing::key("u"));
-        assert_eq!(pane.screen.list, left);
-        assert!(Listing::load().until > left.selected);
+        arrive(0..400);
+        pane.on_tick(1000);
+        assert_eq!(pane.screen.list.selected, 305);
+    }
+
+    #[test]
+    fn a_song_picked_in_the_list_or_on_the_now_page_is_the_target_until_it_plays() {
+        let mut pane = playing(LIST, 3);
+        pane.on_key(testing::key("u"));
+        arrive(0..40);
+        pane.on_tick(1000);
+        for _ in 0..20 {
+            pane.on_key(testing::key("Down"));
+        }
+        pane.on_key(testing::key("Enter"));
+        assert_eq!(pane.screen.view, View::Player);
+        // Spotify has not said yet that it plays.
+        pane.report.fetched_at_ms = 0;
+        pane.on_key(testing::key("u"));
+        arrive(0..40);
+        pane.on_tick(1000);
+        assert_eq!(pane.screen.list.selected, 23);
+        // Clicked in the timeline.
+        let mut pane = playing(LIST, 3);
+        pane.pick_from_window("spotify:track:9");
+        pane.report.fetched_at_ms = 0;
+        assert_eq!(pane.playing_list().map(|(_, aim)| aim.row), Some(9));
+    }
+
+    #[test]
+    fn a_queued_song_leaves_the_picked_one_or_else_the_kept_place() {
+        let mut pane = playing(LIST, 3);
+        now_plays(&mut pane, 999);
+        assert_eq!(pane.playing_list().map(|(_, aim)| aim.row), None);
+        let mut kept = List::default();
+        kept.selected = 7;
+        let source = Source::Playlist {
+            uri: LIST.to_owned(),
+            name: "Road trip".to_owned(),
+        };
+        pane.screen.kept.push((source.clone(), kept));
+        pane.on_key(testing::key("u"));
+        arrive(0..40);
+        pane.on_tick(1000);
+        assert_eq!(pane.screen.list.selected, 7);
+        pane.note_pick(&source, "spotify:track:11", 11);
+        pane.screen.view = View::Player;
+        assert_eq!(pane.playing_list().map(|(_, aim)| aim.row), Some(11));
     }
 
     #[test]
@@ -255,6 +421,8 @@ mod tests {
             pane.on_mouse(testing::mouse(MouseKind::Down, columns - 3, y));
             assert_eq!(pane.screen.view, View::List, "{context}");
             assert_eq!(pane.screen.trail.len(), 1);
+            arrive(0..10);
+            pane.on_tick(1000);
             assert_eq!(pane.screen.list.selected, 3);
         }
     }

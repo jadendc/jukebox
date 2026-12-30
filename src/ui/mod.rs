@@ -117,10 +117,13 @@ struct Screen {
     trail: Vec<Source>,
     /// Where the lists that can play were left, the last one last.
     #[serde(default)]
-    kept: Vec<(String, List)>,
-    /// The song to select once its rows arrive.
+    kept: Vec<(Source, List)>,
+    /// The song last played from one of them.
     #[serde(default)]
-    find: Option<String>,
+    last_played: Option<back::Picked>,
+    /// Where the list that is opening is to go.
+    #[serde(default)]
+    aim: Option<back::Aim>,
     /// What a second press of the same key will do.
     #[serde(default)]
     armed: Option<String>,
@@ -637,6 +640,8 @@ impl RexBlock for Spotify {
     fn on_resize(&mut self, width: u16, height: u16) {
         self.size = (width, height);
         self.thrown_away = false;
+        // A draw saves nothing, so this is done for each, until an event keeps it.
+        self.take_aim();
         // Rex says the size before each draw, when what will show is known.
         self.want_thumbs();
     }
@@ -651,6 +656,7 @@ impl RexBlock for Spotify {
 
     fn on_tick(&mut self, _elapsed_ms: u64) {
         self.thrown_away = true;
+        self.take_aim();
         if !self.logged_in || now_ms() < self.report.wait_until_ms {
             return;
         }
@@ -660,8 +666,7 @@ impl RexBlock for Spotify {
                 self.want_up_next();
             }
             View::Lyrics => self.want_lyrics(),
-            View::List => self.find_row(),
-            View::Info | View::Settings => {}
+            View::List | View::Info | View::Settings => {}
         }
         self.poll();
     }
@@ -673,7 +678,10 @@ impl RexBlock for Spotify {
         if !self.logged_in {
             return;
         }
+        self.take_aim();
         self.keep_place();
+        // Whoever types has taken over.
+        self.screen.aim = None;
         if self.screen.help {
             return self.help_key(&event);
         }
@@ -712,7 +720,17 @@ impl RexBlock for Spotify {
         if !self.logged_in {
             return;
         }
+        self.take_aim();
+        let acts = matches!(
+            event.kind,
+            MouseKind::Down | MouseKind::ScrollUp | MouseKind::ScrollDown
+        );
+        // A release or a move would select among the rows that are in so far.
+        if self.screen.aim.is_some() && !acts {
+            return;
+        }
         self.keep_place();
+        self.screen.aim = None;
         if self.screen.help {
             let link = help::SETTINGS_COLUMN..help::SETTINGS_COLUMN + 10;
             if event.kind == MouseKind::Down && event.y == 1 && link.contains(&event.x) {

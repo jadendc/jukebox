@@ -107,7 +107,7 @@ fn numbered(found: &Found, number: bool, width: u16, image: &str) -> Box<Found> 
 }
 
 /// The window, if it is of what plays and has the song.
-pub(super) fn around<'a>(next: &'a UpNext, playing: &Playback) -> Option<&'a Window> {
+fn around<'a>(next: &'a UpNext, playing: &Playback) -> Option<&'a Window> {
     let window = &next.window;
     let held = window
         .rows
@@ -369,6 +369,9 @@ impl Spotify {
             })
             .take(SENT)
             .collect();
+        if let Some(&first) = uris.first().filter(|_| !matches!(place, Place::Now)) {
+            self.pick_from_window(first);
+        }
         match place {
             Place::Now => {}
             // Not in what plays, so there is no place in it to go to.
