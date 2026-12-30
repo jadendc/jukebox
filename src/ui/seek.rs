@@ -1,7 +1,7 @@
 //! Seeking with the mouse, on the player's progress bar and the one under a list. A press and a drag
 //! only move what is shown. Letting go seeks, once.
 
-use super::{Mode, Spotify, View};
+use super::{Spotify, View};
 use crate::store::now_ms;
 use rexkit_block::{MouseEvent, MouseKind};
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,9 @@ const LOST_MS: u64 = 10_000;
 pub(super) struct Scrub {
     /// The song, so that the knob of the next one stays where it is.
     uri: String,
+    /// Whether it is the bar at the bottom.
+    #[serde(default)]
+    foot: bool,
     to_ms: u64,
     at_ms: u64,
 }
@@ -48,11 +51,12 @@ impl Spotify {
             .map_or_else(|| self.report.progress_ms(now_ms()), |scrub| scrub.to_ms)
     }
 
-    /// The bar of the view on screen that can be seeked on.
-    pub(super) fn seek_bar(&self, size: (u16, u16)) -> Option<Bar> {
+    /// The bar that can be seeked on: the one at the bottom with `foot`, else the player's.
+    pub(super) fn seek_bar(&self, foot: bool) -> Option<Bar> {
+        let covered = self.screen.help || self.screen.menu.is_some();
         let bar = match self.screen.view {
-            View::Player => self.player_bar(size),
-            View::List if !matches!(self.screen.mode, Mode::Edit(_)) => self.now_bar_progress(size),
+            _ if foot => self.now_bar_progress(self.size),
+            View::Player if !covered => self.player_bar(self.body()),
             _ => None,
         };
         bar.filter(|bar| bar.cells > 0 && self.can_seek())
@@ -66,14 +70,16 @@ impl Spotify {
         ) {
             return false;
         }
-        let held = self.scrubbed().is_some();
+        let held = self.scrubbed().map(|scrub| scrub.foot);
         // Any other press, or a release, ends a drag.
         self.screen.scrub = None;
         let Some(playback) = &self.report.playback else {
             return false;
         };
         let (duration, uri) = (playback.duration_ms, playback.uri.clone());
-        let Some(bar) = self.seek_bar(self.size) else {
+        let foot = held.unwrap_or_else(|| event.y >= self.body().1);
+        let held = held.is_some();
+        let Some(bar) = self.seek_bar(foot) else {
             return false;
         };
         let to_ms = bar.at(event.x, duration);
@@ -88,7 +94,12 @@ impl Spotify {
             _ => return false,
         }
         let at_ms = now_ms();
-        self.screen.scrub = Some(Scrub { uri, to_ms, at_ms });
+        self.screen.scrub = Some(Scrub {
+            uri,
+            foot,
+            to_ms,
+            at_ms,
+        });
         true
     }
 }
@@ -150,7 +161,7 @@ mod tests {
     }
 
     fn bar(pane: &Spotify) -> Bar {
-        let bar = pane.seek_bar(pane.size);
+        let bar = pane.seek_bar(pane.screen.view != View::Player);
         assert!(bar.is_some());
         bar.unwrap_or(Bar {
             x: 0,

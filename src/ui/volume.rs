@@ -6,7 +6,7 @@
 //! The knob follows a drag. Rex calls its moves `move`, which the installed Lua passes on (see
 //! `install`), although Rex's documentation doesn't name them.
 
-use super::{accent, chrome::bar_spans, Mode, Spotify, View};
+use super::{accent, chrome::bar_spans, Spotify, View};
 use rexkit_block::{Frame, MouseEvent, MouseKind, Span, Style};
 
 /// What a key or a turn of the wheel adds or takes.
@@ -96,12 +96,13 @@ impl Slider {
 }
 
 impl Spotify {
-    /// The slider of the view on screen. `None` where there is none, such as for a device without
-    /// a volume.
-    pub(super) fn slider(&self, size: (u16, u16)) -> Option<Slider> {
+    /// The slider of the bar at the bottom with `foot`, else the player's. `None` where there is
+    /// none, such as for a device without a volume.
+    pub(super) fn slider(&self, foot: bool) -> Option<Slider> {
+        let covered = self.screen.help || self.screen.menu.is_some();
         match self.screen.view {
-            View::Player => self.player_slider(size),
-            View::List if !matches!(self.screen.mode, Mode::Edit(_)) => self.bar_slider(size),
+            _ if foot => self.bar_slider(self.size),
+            View::Player if !covered => self.player_slider(self.body()),
             _ => None,
         }
     }
@@ -110,7 +111,14 @@ impl Spotify {
     /// event is none of these.
     pub(super) fn volume_mouse(&mut self, event: &MouseEvent) -> bool {
         let dragged = std::mem::take(&mut self.screen.dragging);
-        let Some(slider) = self.slider(self.size) else {
+        let in_bar = event.y >= self.body().1;
+        let foot = if dragged {
+            self.screen.dragging_bar
+        } else {
+            in_bar
+        };
+        self.screen.dragging_bar = foot;
+        let Some(slider) = self.slider(foot) else {
             return false;
         };
         let over = event.y == slider.y && (slider.x..slider.x + slider.width()).contains(&event.x);
@@ -206,7 +214,7 @@ mod tests {
     }
 
     fn found(pane: &Spotify) -> Slider {
-        let slider = pane.slider(pane.size);
+        let slider = pane.slider(pane.screen.view != View::Player);
         assert!(slider.is_some());
         slider.unwrap_or(Slider {
             x: 0,
@@ -335,11 +343,11 @@ mod tests {
         mouse(&mut narrow, MouseKind::ScrollUp, slider.x, slider.y);
         assert_eq!(volume(&narrow), Some(65));
         // No room for the number either, and no slider in the bar of a list this narrow.
-        assert!(pane(Some(60), 26).slider((26, 24)).is_none());
+        assert!(pane(Some(60), 26).slider(false).is_none());
         for columns in [44, 59] {
             let mut listed = pane(Some(60), columns);
             listed.on_key(testing::key("b"));
-            assert!(listed.slider(listed.size).is_none(), "{columns}");
+            assert!(listed.slider(true).is_none(), "{columns}");
         }
     }
 
@@ -348,7 +356,7 @@ mod tests {
         for view in ["w", "b", "l"] {
             let mut pane = pane(None, 80);
             pane.on_key(testing::key(view));
-            assert!(pane.slider(pane.size).is_none());
+            assert!(pane.slider(pane.screen.view != View::Player).is_none());
             assert!(!drawn(&pane).iter().any(|text| text.contains('%')));
             pane.on_key(testing::key("+"));
             assert_eq!(queued(), Vec::<String>::new());

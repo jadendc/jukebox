@@ -251,7 +251,7 @@ impl Spotify {
 
     /// Scrolls the timeline by one song or line.
     pub(super) fn scroll_up_next(&mut self, later: bool) {
-        let Some(section) = self.section(self.size) else {
+        let Some(section) = self.section(self.body()) else {
             return;
         };
         let first = section.shown.first().map_or(section.start, |&(_, at)| at);
@@ -288,7 +288,7 @@ impl Spotify {
 
     /// Whether row `y` is of the timeline.
     pub(super) fn over_up_next(&self, y: u16) -> bool {
-        self.section(self.size)
+        self.section(self.body())
             .is_some_and(|section| (section.top..section.end()).contains(&y))
     }
 
@@ -301,7 +301,7 @@ impl Spotify {
         if self.screen.view != View::Player || self.screen.help || waits || switching {
             return;
         }
-        if self.up_next_room(self.size).is_none() {
+        if self.up_next_room(self.body()).is_none() {
             return;
         }
         let uri = self.uri().to_owned();
@@ -372,7 +372,7 @@ impl Spotify {
     /// Opens the queue for a click on the heading, and plays a song that is clicked. `false` if it
     /// was elsewhere.
     pub(super) fn click_up_next(&mut self, x: u16, y: u16) -> bool {
-        let Some(section) = self.section(self.size) else {
+        let Some(section) = self.section(self.body()) else {
             return false;
         };
         if y == section.top {
@@ -478,7 +478,9 @@ mod tests {
         });
         assert!(store::write(&store::path("polled.json"), &(u64::MAX / 2)).is_ok());
         pane.report = Report::load();
-        pane.on_resize(columns, height);
+        // The bar at the bottom takes its lines on top of that.
+        let bar = if columns < 60 { 1 } else { 2 };
+        pane.on_resize(columns, height + bar);
         pane
     }
 
@@ -512,7 +514,8 @@ mod tests {
             (op.y, op.x, spans.collect::<String>())
         };
         // Below the tabs, one of which has the same name.
-        let all = frame.ops.iter().filter(|op| op.y > 1).map(text);
+        let body = 2..pane.body().1;
+        let all = frame.ops.iter().filter(|op| body.contains(&op.y)).map(text);
         all.skip_while(|(.., text)| text != "Queue" && !text.starts_with("Earlier"))
             .collect()
     }

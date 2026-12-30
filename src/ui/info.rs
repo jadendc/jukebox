@@ -226,7 +226,7 @@ impl Spotify {
 
     fn page_layout(&self) -> Layout {
         let uri = self.page_uri();
-        layout(uri, info::load(uri), self.size)
+        layout(uri, info::load(uri), self.body())
     }
 
     /// Opens the page of a song or an artist, and asks for what is not kept of it.
@@ -306,9 +306,9 @@ impl Spotify {
         let Some(playback) = self.report.playback.as_ref().filter(|_| rows > 0) else {
             return;
         };
-        let line = y.checked_sub(self.size.1 - rows);
+        let line = y.checked_sub(self.body().1);
         let title = width(&playback.title);
-        if self.size.0 < super::chrome::NARROW {
+        if super::chrome::slim(self.size) {
             // The title, a dot and the artist, on one line.
             let column = usize::from(x.saturating_sub(3));
             if line == Some(0) && x >= 3 {
@@ -358,7 +358,7 @@ impl Spotify {
 
     /// Scrolls by `by` lines, and over the photo at once.
     fn scroll_page(&mut self, page: &Layout, by: isize) {
-        let room = usize::from(self.size.1.saturating_sub(TOP + 1));
+        let room = usize::from(self.body().1.saturating_sub(TOP + 1));
         let most = page.lines.len().saturating_sub(room);
         let top = usize::from(self.screen.page_top);
         let mut to = top.saturating_add_signed(by);
@@ -381,7 +381,7 @@ impl Spotify {
         let Some(at) = page.lines.iter().position(of) else {
             return;
         };
-        let room = usize::from(self.size.1.saturating_sub(TOP + 1)).max(1);
+        let room = usize::from(self.body().1.saturating_sub(TOP + 1)).max(1);
         let top = usize::from(self.screen.page_top);
         if at < top || at >= top + room {
             let to = at.saturating_sub(room / 2);

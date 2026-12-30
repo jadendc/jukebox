@@ -77,7 +77,7 @@ Tabs on top lead to what is playing (Now), search, your library and the queue. C
 | `g`, `w` | About the song, about the artist |
 | `r` | Refresh |
 
-You can also click the buttons (lyrics among them), shuffle and repeat, the progress bar and the device's name. On the progress bar, here and under a list, you can also drag: the song moves once, where you let go.
+You can also click the buttons (lyrics among them), shuffle and repeat, the progress bar and the device's name. On the progress bar, here and in the bar, you can also drag: the song moves once, where you let go.
 
 On the volume slider, `♪ ━━━━━●─────  60%`, click or drag to set the volume and turn the wheel over it to step by 5%, as the keys do. A narrow pane shows only the number, and a device without a volume shows neither.
 
@@ -107,7 +107,7 @@ On the volume slider, `♪ ━━━━━●─────  60%`, click or dra
 
 Pressing the same again while it is under way, or within two seconds, does nothing: a burst of clicks starts a song once. A different song picked meanwhile wins.
 
-While something plays or is paused, a bar under a list shows it: on the left the cover, title (with `♥` when saved), artist and, for Soloist, the quality; in the middle shuffle, previous, play or pause, next and repeat over the progress bar; on the right lyrics, queue, devices and the volume slider. All of it can be clicked. A narrower pane drops the words on the right first, then shuffle and repeat. The row that plays is marked `▸`. In a pane narrower than 60 columns the bar is one row, and one shorter than 14 rows has none.
+While something plays or is paused, a bar at the bottom of every view shows it: on the left the cover, title (with `♥` when saved), artist and, for Soloist, the quality; in the middle shuffle, previous, play or pause, next and repeat over the progress bar; on the right lyrics, queue, devices and the volume slider. All of it can be clicked. A narrower pane drops the words on the right first, then shuffle and repeat. The row that plays is marked `▸`. In a pane narrower than 60 columns or shorter than 14 rows the bar is one row, and one shorter than 8 rows has none. `? help` and `, settings` are beside the tabs (`?` and `,` where there is less room).
 
 Unfollowing a playlist of your own is how Spotify deletes it.
 
@@ -138,7 +138,7 @@ Lists load 50 rows at a time as you scroll, and so does the playlist under the p
 
 ## About a song or an artist
 
-Click the title or an artist's name, in the player or in the bar under a list, or press `g` and `w`. `‹ back` or `esc` goes back to exactly where you were, `tab` picks a link, `enter` follows it, `y` copies its address, `o` opens the page in the Spotify app and `a` the article. Web addresses open in the browser, through `rex open` where it works.
+Click the title or an artist's name, in the player or in the bar, or press `g` and `w`. `‹ back` or `esc` goes back to exactly where you were, `tab` picks a link, `enter` follows it, `y` copies its address, `o` opens the page in the Spotify app and `a` the article. Web addresses open in the browser, through `rex open` where it works.
 
 A song has its credits, album, release date, track number, length and whether it is explicit. An artist has a photo, type, origin, years, members, genres, a biography and a link to the full one on Spotify. What can't be told says so.
 
@@ -151,7 +151,7 @@ They get the name and version of this app, and nothing about you or your account
 
 ## Settings
 
-Press `,`, or click `, settings` under the player (beside the title of the help in a narrow pane). Up and down choose, `enter` or left and right change, `esc` goes back. A change applies at once.
+Press `,`, or click `, settings` beside the tabs or the title of the help. Up and down choose, `enter` or left and right change, `esc` goes back. A change applies at once.
 
 - **Outside Spotify**: MusicBrainz, Wikipedia and lyrics, each off until you turn it on, and each saying what it sends. While one is off, nothing is sent to it.
 - **Looks**: accent color (presets, or six hex digits), high contrast (no dim text), plain ASCII symbols, words on the transport buttons, compact rows without covers, pictures.

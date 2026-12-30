@@ -89,9 +89,11 @@ impl Cover {
         if rgb.len() != BYTES {
             return;
         }
-        if shows_pictures && self.png && pictures() {
-            // The rows of characters that the picture replaces, and the space it has.
-            let rows = PIXELS / 2;
+        // The rows of characters that the picture replaces, and the space it has.
+        let rows = PIXELS / 2;
+        // A picture that would reach past the view would lie over the bar.
+        let fits = y + rows <= frame.height;
+        if shows_pictures && self.png && pictures() && fits {
             let path = store::path(&format!("{}.png", name(self.photo)));
             let marker = format!(
                 "{MARKER} {rows} {COLUMNS} {rows} {} {}",

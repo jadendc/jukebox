@@ -11,7 +11,6 @@ use super::{
 };
 use crate::{
     api::{About, Found, Source, Tab},
-    desktop,
     state::{Listing, ALL},
     thumbs::{self, Thumbs},
 };
@@ -33,9 +32,8 @@ const TEXT_X: u16 = 3 + thumbs::COLUMNS + 1;
 impl Spotify {
     /// The lines that the rows may take.
     fn lines(&self) -> u16 {
-        // The link takes the last line, and the bar what is above it.
-        let below = self.bar_rows(self.size) + 1;
-        self.size.1.saturating_sub(ROWS_FROM + below)
+        // A line is left under the rows, for the credit or to part them from the bar.
+        self.body().1.saturating_sub(ROWS_FROM + 1)
     }
 
     /// The lines of each row: two, with a small cover, where there is room for several.
@@ -289,44 +287,17 @@ impl Spotify {
                 frame.print_styled(3, row, truncate(&text, cells), style);
             }
         }
-        self.draw_now_bar(frame);
 
-        let footer = self.list_footer(frame.width);
-        line(frame, 3, frame.height.saturating_sub(1), &footer, dim);
-    }
-
-    /// The last line. What is in brackets is a link.
-    fn list_footer(&self, pane: u16) -> String {
-        if pane < columns::NARROW {
-            return "Spotify".to_owned();
+        // Where the row of the tabs has no room to say it.
+        if !credits_on_tabs(frame.width) {
+            line(
+                frame,
+                3,
+                frame.height.saturating_sub(1),
+                "Content from Spotify",
+                dim,
+            );
         }
-        let link = format!("[{}]", desktop::label(self.installed()));
-        let full = format!("Content from Spotify   {link}");
-        // The row of the tabs says it where there is room.
-        if !credits_on_tabs(pane) && width(&full) <= usize::from(pane.saturating_sub(4)) {
-            full
-        } else {
-            link
-        }
-    }
-
-    /// Follows the link of the last line, as the player's does. `false` if the click wasn't on it.
-    pub(super) fn click_list_footer(&self, event: &MouseEvent) -> bool {
-        if event.kind != MouseKind::Down || event.y != self.size.1.saturating_sub(1) {
-            return false;
-        }
-        let footer = self.list_footer(self.size.0);
-        let Some(at) = footer.find('[') else {
-            return false;
-        };
-        let link = 3 + width(&footer[..at])..3 + width(&footer);
-        if !link.contains(&usize::from(event.x)) {
-            return false;
-        }
-        if let Err(err) = desktop::visit(self.uri(), self.installed()) {
-            self.update_listing(|listing| listing.note = Some(err.to_string()));
-        }
-        true
     }
 
     /// The keys that work here.
@@ -528,6 +499,13 @@ impl Spotify {
 
     /// Opens the menu for the right button: of the row under it, or of the song that plays.
     pub(super) fn right_click(&mut self, event: &MouseEvent) -> bool {
+        if self.screen.menu.is_some() || self.screen.help {
+            return false;
+        }
+        if event.y >= self.body().1 {
+            self.playing_menu(false);
+            return true;
+        }
         match self.screen.view {
             View::Player => self.playing_menu(false),
             View::List => {
@@ -550,7 +528,6 @@ impl Spotify {
                         self.screen.list.selected = n;
                         self.row_menu();
                     }
-                    None if left.y >= top => self.playing_menu(false),
                     None => return false,
                 }
             }
@@ -788,11 +765,10 @@ mod tests {
         });
         let text = testing::screen(&pane);
         assert!(text.contains("Name · 1997"));
-        assert!(text.contains("Content from Spotify\n") && text.contains("[GET SPOTIFY FREE]"));
+        assert!(text.contains("Content from Spotify") && !text.contains("SPOTIFY FREE"));
         // Under the list where the tabs have no room for it.
-        assert!(drawn(&pane, 50).contains("Content from Spotify   [GET SPOTIFY FREE]"));
-        assert!(drawn(&pane, 44).contains("[GET SPOTIFY FREE]"));
-        assert!(!drawn(&pane, 44).contains("Content from"));
+        assert!(drawn(&pane, 50).contains("Content from Spotify"));
+        assert!(drawn(&pane, 44).contains("Content from Spotify"));
         let narrow = drawn(&pane, 40);
         assert!(narrow.ends_with("Spotify") && !narrow.contains("[GET"));
     }
@@ -978,23 +954,6 @@ mod tests {
             pane.screen.trail.last(),
             Some(Source::Playlist { .. })
         ));
-    }
-
-    #[test]
-    fn the_link_under_a_list_can_be_clicked() {
-        let mut pane = testing::pane();
-        open_with(&mut pane, Source::Liked, &["a"]);
-        // The pane is 80 by 24, so the link starts the last line but one.
-        for (x, y) in [(2, 23), (21, 23), (3, 22)] {
-            pane.on_mouse(testing::mouse(MouseKind::Down, x, y));
-        }
-        pane.on_mouse(testing::mouse(MouseKind::ScrollDown, 3, 23));
-        assert_eq!(testing::opened().len(), 0);
-        pane.on_mouse(testing::mouse(MouseKind::Down, 3, 23));
-        assert_eq!(testing::opened(), ["https://www.spotify.com/download"]);
-        testing::break_starting();
-        pane.on_mouse(testing::mouse(MouseKind::Down, 20, 23));
-        assert_eq!(Listing::load().note.as_deref(), Some("can't start"));
     }
 
     #[test]

@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 use std::{env, io, path::Path};
 
 const WEB: &str = "https://open.spotify.com";
-const DOWNLOAD: &str = "https://www.spotify.com/download";
 
 /// What `detect` found.
 #[derive(Serialize, Deserialize)]
@@ -58,15 +57,6 @@ pub(crate) fn found() -> Option<bool> {
     app().map(|app| app.installed)
 }
 
-/// The label of the link to Spotify.
-pub(crate) const fn label(installed: bool) -> &'static str {
-    if installed {
-        "OPEN SPOTIFY"
-    } else {
-        "GET SPOTIFY FREE"
-    }
-}
-
 /// The kind and ID of a `spotify:kind:id` URI. `None` for anything else.
 fn parts(uri: &str) -> Option<(&str, &str)> {
     let word = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric());
@@ -89,15 +79,6 @@ pub(crate) fn open(uri: &str, installed: bool) -> io::Result<()> {
         }
     }
     sys::open_url(web.as_deref().unwrap_or(WEB))
-}
-
-/// Does what the link with `label` says: opens `uri` in the app, or the page to get the app.
-pub(crate) fn visit(uri: &str, installed: bool) -> io::Result<()> {
-    if installed {
-        open(uri, true)
-    } else {
-        sys::open_url(DOWNLOAD)
-    }
 }
 
 /// The programs that take text for the clipboard, the first to try first.
@@ -264,11 +245,9 @@ mod tests {
         testing::program_says(true, "spotify.desktop");
         detect();
         assert_eq!(found(), Some(true));
-        assert_eq!(label(true), "OPEN SPOTIFY");
         testing::program_says(false, "");
         detect();
         assert_eq!(found(), Some(false));
-        assert_eq!(label(false), "GET SPOTIFY FREE");
         assert_eq!(testing::ran()[0][0], probe(env::consts::OS).0);
     }
 
@@ -276,19 +255,15 @@ mod tests {
     fn opens_the_app_or_the_web() {
         assert!(open("spotify:track:1", false).is_ok());
         assert!(open("junk & more", false).is_ok());
-        assert!(visit("spotify:track:1", false).is_ok());
         assert!(open("spotify:track:1", true).is_ok());
         assert!(open("", true).is_ok());
-        assert!(visit("spotify:album:2", true).is_ok());
         assert_eq!(
             testing::opened(),
             [
                 "https://open.spotify.com/track/1",
                 WEB,
-                DOWNLOAD,
                 "spotify:track:1",
                 "spotify:",
-                "spotify:album:2",
             ]
         );
         testing::break_starting();

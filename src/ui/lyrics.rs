@@ -145,7 +145,7 @@ impl Spotify {
                 self.screen.list.selected = (selected + 1).min(last);
             }
             "Pageup" | "Pagedown" => {
-                let page = rows(self.size.1);
+                let page = rows(self.body().1);
                 // The top line of the last page, so that paging back moves at once.
                 let last = self.lyrics().lines.len().saturating_sub(page);
                 let top = selected.min(last);

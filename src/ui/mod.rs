@@ -164,6 +164,9 @@ struct Screen {
     /// The mouse was pressed on the volume slider and hasn't been let go.
     #[serde(default)]
     dragging: bool,
+    /// It was the one of the bar.
+    #[serde(default)]
+    dragging_bar: bool,
     /// The same for a progress bar.
     #[serde(default)]
     scrub: Option<seek::Scrub>,
@@ -323,7 +326,7 @@ impl Spotify {
                 (list, self.list_thumbs(&listing))
             }
             View::Player => {
-                let Some(section) = self.section(self.size) else {
+                let Some(section) = self.section(self.body()) else {
                     return;
                 };
                 next = section;
@@ -604,6 +607,18 @@ impl Spotify {
             );
             return;
         }
+        // The view gets the rows above the bar, and the bar the rest.
+        let height = frame.height;
+        frame.height -= self.bar_rows((frame.width, height)).saturating_sub(1);
+        self.draw_view(frame);
+        if frame.height < height {
+            frame.ops.retain(|op| op.y < frame.height);
+        }
+        frame.height = height;
+        self.draw_now_bar(frame);
+    }
+
+    fn draw_view(&self, frame: &mut Frame) {
         if self.screen.help {
             return self.draw_help(frame);
         }
@@ -776,6 +791,18 @@ impl RexBlock for Spotify {
         }
         self.keep_place();
         self.screen.aim = None;
+        // Both, so that each hears that its drag has ended.
+        let seeks = self.seek_mouse(&event);
+        if self.volume_mouse(&event) || seeks {
+            return;
+        }
+        let right = event.kind == MouseKind::Down && event.button.as_deref() == Some("right");
+        if right && self.right_click(&event) {
+            return;
+        }
+        if self.click_now_bar(&event) {
+            return;
+        }
         if self.screen.help {
             let link = help::SETTINGS_COLUMN..help::SETTINGS_COLUMN + 10;
             if event.kind == MouseKind::Down && event.y == 1 && link.contains(&event.x) {
@@ -786,10 +813,6 @@ impl RexBlock for Spotify {
         }
         if self.screen.menu.is_some() {
             return self.menu_mouse(&event);
-        }
-        let right = event.kind == MouseKind::Down && event.button.as_deref() == Some("right");
-        if right && self.right_click(&event) {
-            return;
         }
         // Takes back what was armed, and any note. Not on release, which would end a new one.
         if self.screen.view == View::List && !matches!(event.kind, MouseKind::Up | MouseKind::Drag)
@@ -802,20 +825,11 @@ impl RexBlock for Spotify {
         if self.screen.view == View::Settings {
             return self.settings_mouse(&event);
         }
-        // Both, so that each hears that its drag has ended.
-        let seeks = self.seek_mouse(&event);
-        if self.volume_mouse(&event) || seeks {
-            return;
-        }
-        let in_bar = self.screen.view == View::List
-            && !matches!(self.screen.mode, Mode::Edit(_))
-            && self.click_now_bar(&event);
-        if in_bar || self.click_tabs(&event) {
+        if self.click_tabs(&event) {
             return;
         }
         match self.screen.view {
             View::Player => self.player_mouse(&event),
-            View::List if self.click_list_footer(&event) => {}
             View::List if matches!(self.screen.mode, Mode::Edit(_)) => self.edit_mouse(&event),
             View::List => self.list_mouse(&event),
             View::Lyrics if nav::over_back(&event) => self.go_back(),

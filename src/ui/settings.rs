@@ -410,7 +410,7 @@ impl Spotify {
                     return;
                 };
                 let (lines, chosen) = self.setting_lines(self.size.0);
-                let at = Self::settings_top(self.size.1, chosen) + usize::from(row);
+                let at = Self::settings_top(self.body().1, chosen) + usize::from(row);
                 let Some(&(.., clicked)) = lines.get(at).and_then(|line| line.first()) else {
                     return;
                 };
@@ -780,7 +780,7 @@ mod tests {
             }
             for (kind, by) in [(MouseKind::ScrollUp, 1), (MouseKind::ScrollUp, 1)] {
                 let drawn = process(&mut state, columns, move |pane| {
-                    let slider = pane.slider(pane.size);
+                    let slider = pane.slider(pane.screen.view != View::Player);
                     assert!(slider.is_some(), "a slider");
                     if let Some(slider) = slider {
                         pane.on_mouse(testing::mouse(kind, slider.x, slider.y));

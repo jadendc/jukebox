@@ -28,7 +28,15 @@ pub(super) const TAB_ROW: u16 = 1;
 /// Below this width, tabs have shorter names and the bar under a list is one row.
 pub(super) const NARROW: u16 = 60;
 /// A shorter pane has no bar under its lists.
+/// From this height, a wide pane's bar has all its lines.
 const BAR_FROM_HEIGHT: u16 = 14;
+/// With fewer lines than this, there is no bar at all.
+const BAR_AT_ALL: u16 = 8;
+/// The ways to the help and the settings, after the tabs: the longest that fits shows.
+const LINKS: [[(&str, &str); 2]; 2] = [
+    [("? help", "?"), (", settings", ",")],
+    [("?", "?"), (",", ",")],
+];
 const CREDIT: &str = "Content from Spotify";
 /// Where the title and artist of the wide bar start.
 pub(super) const BAR_TEXT: u16 = 3 + cover::TINY + 1;
@@ -76,6 +84,11 @@ fn readable_on(color: &str) -> &'static str {
     } else {
         "#ffffff"
     }
+}
+
+/// Whether the bar has one line only, for lack of width or height.
+pub(super) const fn slim((pane, height): (u16, u16)) -> bool {
+    pane < NARROW || height < BAR_FROM_HEIGHT
 }
 
 /// A block in the accent color. Both colors are set, so that it reads on any theme.
@@ -174,9 +187,38 @@ pub(super) fn print_to(frame: &mut Frame, (x, y): (u16, u16), end: u16, text: &s
 
 /// Whether the row of the tabs has room to say where all this comes from.
 pub(super) fn credits_on_tabs(pane: u16) -> bool {
-    let end = tabs(pane).last();
-    let end = end.map_or(0, |(x, label, _)| usize::from(x) + width(label));
+    let after = |(x, label, _): (u16, &str, &str)| usize::from(x) + width(label);
+    let end = links(pane).or_else(|| tabs(pane).last()).map_or(0, after);
     usize::from(pane).saturating_sub(width(CREDIT) + 1) > end + 1
+}
+
+/// The last of the links after the tabs, where there is room for them.
+fn links(pane: u16) -> Option<(u16, &'static str, &'static str)> {
+    link_row(pane).last().copied()
+}
+
+/// The links after the tabs, each with its column and key.
+fn link_row(pane: u16) -> Vec<(u16, &'static str, &'static str)> {
+    let end = tabs(pane).last();
+    let end = end.map_or(0, |(x, label, _)| {
+        x + u16::try_from(width(label)).unwrap_or(0)
+    });
+    LINKS
+        .iter()
+        .find_map(|links| {
+            let mut x = end + 1;
+            let row: Vec<_> = links
+                .iter()
+                .map(|&(label, key)| {
+                    let at = x;
+                    x += u16::try_from(width(label)).unwrap_or(0) + 1;
+                    (at, label, key)
+                })
+                .collect();
+            // A column is left at the right.
+            (x <= pane + 1 && tabs(pane).count() == TABS.len()).then_some(row)
+        })
+        .unwrap_or_default()
 }
 
 /// The tabs that fit whole, each with its column and key.
@@ -185,7 +227,7 @@ fn tabs(pane: u16) -> impl Iterator<Item = (u16, &'static str, &'static str)> {
     TABS.iter().map_while(move |&(name, short, key)| {
         let label = if pane < NARROW { short } else { name };
         // Without the space around them, all of them fit in a very narrow pane.
-        let label = if pane < 37 { label.trim() } else { label };
+        let label = if pane < 41 { label.trim() } else { label };
         let at = x;
         // No label is near the limits of `u16`.
         x += u16::try_from(width(label)).unwrap_or(0) + 1;
@@ -218,6 +260,9 @@ impl Spotify {
             };
             frame.print_styled(x, TAB_ROW, label, style);
         }
+        for (x, label, _) in link_row(frame.width) {
+            frame.print_styled(x, TAB_ROW, label, Style::plain().dim());
+        }
         if credits_on_tabs(frame.width) {
             let x = usize::from(frame.width).saturating_sub(width(CREDIT) + 1);
             let x = u16::try_from(x).unwrap_or(0);
@@ -232,6 +277,18 @@ impl Spotify {
         if !has_tabs || event.kind != MouseKind::Down || event.y != TAB_ROW {
             return false;
         }
+        match clicked(&link_row(self.size.0), event.x) {
+            Some("?") => {
+                self.screen.help = true;
+                self.screen.help_top = 0;
+                return true;
+            }
+            Some(_) => {
+                self.open_settings();
+                return true;
+            }
+            None => {}
+        }
         match clicked(&tabs(self.size.0).collect::<Vec<_>>(), event.x) {
             Some("") if self.screen.view != View::Player => {
                 self.screen.trail.clear();
@@ -243,23 +300,29 @@ impl Spotify {
         true
     }
 
-    /// How many rows the bar takes under a list, with the empty one above it.
-    pub(super) fn bar_rows(&self, (pane, height): (u16, u16)) -> u16 {
+    /// How many rows the bar takes at the bottom, with the empty one that is left below.
+    pub(super) fn bar_rows(&self, size: (u16, u16)) -> u16 {
         let Some(playback) = &self.report.playback else {
             return 0;
         };
-        if height < BAR_FROM_HEIGHT {
+        if size.1 < BAR_AT_ALL {
             0
-        } else if pane < NARROW {
+        } else if slim(size) {
             2
         } else {
             3 + u16::from(quality(playback).is_some())
         }
     }
 
+    /// The part of the pane above the bar, which is all that a view has.
+    pub(super) fn body(&self) -> (u16, u16) {
+        let bar = self.bar_rows(self.size).saturating_sub(1);
+        (self.size.0, self.size.1 - bar)
+    }
+
     /// The address of the small cover in the bar, where it has room for one.
     pub(super) fn bar_thumb(&self) -> Option<&str> {
-        let wide = self.size.0 >= NARROW && self.bar_rows(self.size) > 0;
+        let wide = !slim(self.size) && self.bar_rows(self.size) > 0;
         let playback = self.report.playback.as_ref().filter(|_| wide)?;
         Some(playback.thumb.as_str()).filter(|url| !url.is_empty())
     }
@@ -277,8 +340,10 @@ impl Spotify {
 
     /// Shuffle and repeat, on both sides of those, where the title keeps room. Each with its
     /// column, label, key and whether it is on.
-    fn bar_modes(&self, pane: u16) -> Vec<(u16, &'static str, &'static str, bool)> {
-        let Some(playback) = self.report.playback.as_ref().filter(|_| pane >= NARROW) else {
+    fn bar_modes(&self, size: (u16, u16)) -> Vec<(u16, &'static str, &'static str, bool)> {
+        let pane = size.0;
+        let playback = self.report.playback.as_ref();
+        let Some(playback) = playback.filter(|_| !slim(size)) else {
             return Vec::new();
         };
         let settings = crate::settings::get();
@@ -314,7 +379,7 @@ impl Spotify {
     pub(super) fn now_bar_progress(&self, (pane, height): (u16, u16)) -> Option<Bar> {
         let rows = self.bar_rows((pane, height));
         let playback = self.report.playback.as_ref()?;
-        if rows == 0 || pane < NARROW {
+        if rows == 0 || slim((pane, height)) {
             return None;
         }
         let time = u16::try_from(width(&clock(playback.duration_ms))).unwrap_or(0);
@@ -322,7 +387,7 @@ impl Spotify {
         let cells = (pane / 4).min(30).min(pane.saturating_sub(around)).max(5);
         Some(Bar {
             x: pane.saturating_sub(2 * time + cells + 2) / 2 + time + 1,
-            y: height - rows + 1,
+            y: height - rows + 2,
             cells,
         })
     }
@@ -381,14 +446,14 @@ impl Spotify {
     }
 
     /// Where the title and the artist of the bar must end.
-    fn bar_text_end(&self, pane: u16, line: u16) -> u16 {
+    fn bar_text_end(&self, size: (u16, u16), line: u16) -> u16 {
+        let pane = size.0;
         if line == 0 {
-            let first = self.bar_modes(pane).first().map(|mode| mode.0);
+            let first = self.bar_modes(size).first().map(|mode| mode.0);
             first
                 .unwrap_or_else(|| self.bar_buttons(pane)[0].0)
                 .saturating_sub(2)
         } else {
-            let size = (pane, self.size.1.max(BAR_FROM_HEIGHT));
             let bar = self.now_bar_progress(size);
             let playback = self.report.playback.as_ref();
             let time = playback.map_or(0, |now| width(&clock(now.duration_ms)));
@@ -399,12 +464,13 @@ impl Spotify {
 
     /// The heart and the menu's button in the bar, after the title, or after the artist on the one
     /// line of a narrow pane.
-    fn bar_marks(&self, pane: u16) -> Vec<(u16, &'static str, &'static str)> {
+    fn bar_marks(&self, size: (u16, u16)) -> Vec<(u16, &'static str, &'static str)> {
+        let pane = size.0;
         let Some(playback) = &self.report.playback else {
             return Vec::new();
         };
-        if pane >= NARROW {
-            let end = self.bar_text_end(pane, 0);
+        if !slim(size) {
+            let end = self.bar_text_end(size, 0);
             return after(BAR_TEXT, &playback.title, end, self.liked());
         }
         let text = format!("{} · {}", playback.title, playback.artist);
@@ -427,18 +493,19 @@ impl Spotify {
         };
         let dim = Style::plain().dim();
         let bold = Style::plain().bold();
-        let y = frame.height - rows;
+        let y = frame.height - rows + 1;
         let buttons = self.bar_buttons(frame.width);
         let start = buttons[0].0;
         draw_transport(frame, 0, y, buttons, playback);
         let progress = self.shown_progress();
         let accented = Style::plain().fg(accent());
-        let marks = self.bar_marks(frame.width);
+        let size = (frame.width, frame.height);
+        let marks = self.bar_marks(size);
         for &(x, label, _) in &marks {
             frame.print_styled(x, y, label, accented.clone());
         }
         let before = marks.first().map(|mark| mark.0 - 1);
-        if frame.width < NARROW {
+        if slim((frame.width, frame.height)) {
             let mut end = start - 1;
             if frame.width >= super::columns::NARROW {
                 let time = clock(progress);
@@ -450,13 +517,13 @@ impl Spotify {
             print_to(frame, (3, y), before.unwrap_or(end).min(end), &text, bold);
             return;
         }
-        let end = before.unwrap_or_else(|| self.bar_text_end(frame.width, 0));
+        let end = before.unwrap_or_else(|| self.bar_text_end(size, 0));
         print_to(frame, (BAR_TEXT, y), end, &playback.title, bold);
-        for (x, label, _, on) in self.bar_modes(frame.width) {
+        for (x, label, _, on) in self.bar_modes(size) {
             let style = if on { accented.clone() } else { dim.clone() };
             frame.print_styled(x, y, label, style);
         }
-        let end = self.bar_text_end(frame.width, 1);
+        let end = self.bar_text_end(size, 1);
         print_to(frame, (BAR_TEXT, y + 1), end, &playback.artist, dim.clone());
         if let Some(bar) = self.now_bar_progress((frame.width, frame.height)) {
             // The time so far goes before the bar.
@@ -495,26 +562,31 @@ impl Spotify {
         }
     }
 
-    /// Takes a click on the bar and the empty row above it. `false` if it was elsewhere.
+    /// Takes a click on the bar, or below it. `false` if it was above.
     pub(super) fn click_now_bar(&mut self, event: &MouseEvent) -> bool {
-        let rows = self.bar_rows(self.size);
-        let last = self.size.1.saturating_sub(1);
-        let top = last.saturating_sub(rows);
-        if event.kind != MouseKind::Down || !(top..last).contains(&event.y) {
+        let top = self.body().1;
+        if self.bar_rows(self.size) == 0 || event.y < top {
             return false;
         }
+        if event.kind != MouseKind::Down {
+            return true;
+        }
+        // What it opens takes the place of what lies over the view.
+        self.screen.help = false;
+        self.screen.menu = None;
         let pane = self.size.0;
-        let line = event.y.checked_sub(self.size.1 - rows);
+        let narrow = slim(self.size);
+        let line = (event.y < self.size.1).then(|| event.y - top);
         let at = |x: u16, label: &str| {
             (usize::from(x)..usize::from(x) + width(label)).contains(&usize::from(event.x))
         };
         // The cover, in a pane that has one.
-        if pane >= NARROW && line.is_some_and(|line| line < 2) && (3..7).contains(&event.x) {
+        if !narrow && line.is_some_and(|line| line < 2) && (3..7).contains(&event.x) {
             self.playing_menu(true);
             return true;
         }
         if line == Some(0) {
-            if let Some(key) = clicked(&self.bar_marks(pane), event.x) {
+            if let Some(key) = clicked(&self.bar_marks(self.size), event.x) {
                 self.player_key(key);
                 return true;
             }
@@ -523,7 +595,7 @@ impl Spotify {
                 return true;
             }
             let mode = self
-                .bar_modes(pane)
+                .bar_modes(self.size)
                 .into_iter()
                 .find(|mode| at(mode.0, mode.1));
             if let Some(key) = mode.map(|mode| mode.2) {
@@ -539,7 +611,7 @@ impl Spotify {
             }
         }
         // Names are only where they show.
-        if pane >= NARROW && line.is_some_and(|line| event.x >= self.bar_text_end(pane, line)) {
+        if !narrow && line.is_some_and(|line| event.x >= self.bar_text_end(self.size, line)) {
             return true;
         }
         self.click_bar_names(event.x, event.y);
@@ -765,7 +837,8 @@ mod tests {
         let pane = listed("b");
         assert_eq!(pane.bar_rows((100, 30)), 3);
         assert_eq!(pane.bar_rows((59, 30)), 2);
-        assert_eq!(pane.bar_rows((100, 13)), 0);
+        assert_eq!(pane.bar_rows((100, 13)), 2);
+        assert_eq!(pane.bar_rows((100, 7)), 0);
         for (columns, time) in [(100, true), (59, true), (44, true), (30, false)] {
             let text = dump(&frame(&pane, columns, 24));
             assert!(text.contains("A Fairly"), "{text}");
@@ -774,27 +847,68 @@ mod tests {
         // The tiny cover only has room in the wide bar, and is never a real picture.
         assert!(dump(&frame(&pane, 80, 24)).contains("▀▀▀▀"));
         assert!(!dump(&frame(&pane, 50, 24)).contains('▀'));
-        assert!(!dump(&frame(&pane, 80, 13)).contains("A Fairly"));
+        // A short pane has one line of it, and a tiny one none.
+        assert!(dump(&frame(&pane, 80, 13)).contains("A Fairly"));
+        assert!(!dump(&frame(&pane, 80, 7)).contains("A Fairly"));
         Report::default().save();
         assert_eq!(Spotify::load().bar_rows((100, 30)), 0);
+    }
+
+    #[test]
+    fn the_bar_is_under_every_view_and_takes_its_clicks_there() {
+        for (columns, height) in [(100, 30), (40, 30), (80, 10)] {
+            for key in ["?", ",", "l", "g", "b", "h", "."] {
+                crate::once::forget();
+                let mut pane = playing();
+                pane.on_resize(columns, height);
+                pane.on_key(testing::key(key));
+                let drawn = frame(&pane, columns, height);
+                assert_fits(&drawn);
+                let shown = dump(&drawn);
+                let at = format!("{key} {columns}x{height}\n{shown}");
+                assert!(!shown.contains("OPEN SPOTIFY"), "{at}");
+                // The first line of the bar, with its buttons.
+                let y = pane.body().1;
+                let row = shown.lines().nth(usize::from(y - 1)).unwrap_or_default();
+                assert!(row.contains("▸▸"), "{at}");
+                // Nothing of the view is below it.
+                let next = row.find("▸▸").map_or(0, |at| row[..at].chars().count());
+                let before = testing::started().len();
+                let x = u16::try_from(next + 1).unwrap_or(0);
+                pane.on_mouse(testing::mouse(MouseKind::Down, x, y));
+                let started = testing::started().split_off(before);
+                assert!(started.iter().any(|words| words == &["next"]), "{at}");
+                assert!(pane.screen.menu.is_none() && !pane.screen.help, "{at}");
+            }
+        }
+        // The settings are beside the tabs, however narrow.
+        for columns in [100, 60, 44, 40, 30] {
+            let mut pane = playing();
+            pane.on_resize(columns, 24);
+            let link = link_row(columns).into_iter().find(|link| link.2 == ",");
+            let x = link.map_or(0, |link| link.0);
+            assert!(x > 0 && x <= columns, "{columns}");
+            pane.on_mouse(testing::mouse(MouseKind::Down, x, TAB_ROW));
+            assert_eq!(pane.screen.view, View::Settings, "{columns}");
+        }
     }
 
     #[test]
     fn the_list_pages_above_the_bar() {
         let mut pane = listed("b");
         pane.on_resize(80, 24);
-        // Lines 5 to 19 have songs of two lines, then an empty row, the bar, and the link.
-        assert_eq!(pane.page(), 7);
+        // Lines 5 to 19 have songs of two lines, then an empty row and the bar.
+        assert_eq!(pane.page(), 8);
         let text = dump(&frame(&pane, 80, 24));
         assert!(
-            text.contains("Track 6") && !text.contains("Track 7"),
+            text.contains("Track 7") && !text.contains("Track 8"),
             "{text}"
         );
         pane.on_key(testing::key("Pagedown"));
-        assert_eq!(pane.screen.list.selected, 7);
+        assert_eq!(pane.screen.list.selected, 8);
         // A click on the empty row or the bar chooses no song.
         let before = testing::started().len();
-        for y in 20..23 {
+        for y in 21..24 {
             pane.on_mouse(testing::mouse(MouseKind::Down, 1, y));
         }
         assert_eq!(testing::started().len(), before);
@@ -836,14 +950,14 @@ mod tests {
             pane.on_resize(100, 30);
         }
         // Ten rows and the bar, of which the first two and the bar's are kept.
-        let wanted: Vec<String> = (2..10).map(thumbs::url).collect();
+        let wanted: Vec<String> = (2..11).map(thumbs::url).collect();
         assert_eq!(asked().len(), 1);
         assert_eq!(asked()[0][1..], wanted);
         // Scrolling asks for the new rows only.
         pane.on_key(testing::key("Pagedown"));
         pane.on_key(testing::key("Down"));
         pane.on_resize(100, 30);
-        assert_eq!(asked()[1][1..], [thumbs::url(10), thumbs::url(11)]);
+        assert_eq!(asked()[1][1..], [thumbs::url(11), thumbs::url(12)]);
         // Another list asks again for what failed.
         Listing::update(|listing| listing.generation += 1);
         pane.on_resize(100, 30);
@@ -858,7 +972,7 @@ mod tests {
     #[test]
     fn a_short_wide_pane_only_wants_the_cover_of_the_bar() {
         let mut pane = covered(0);
-        pane.on_resize(80, 16);
+        pane.on_resize(80, 15);
         assert_eq!(pane.page(), 7);
         assert_eq!(asked()[0][1..], [thumbs::url(1)]);
     }
@@ -880,8 +994,8 @@ mod tests {
             ..Default::default()
         }
         .save();
-        pane.on_resize(100, 30);
-        pane.on_resize(100, 30);
+        pane.on_resize(100, 32);
+        pane.on_resize(100, 32);
         assert_eq!(asked().len(), 1);
         // The song that plays is listed first, and has no cover here.
         assert_eq!(asked()[0].len(), 3);
@@ -892,7 +1006,7 @@ mod tests {
 
     #[test]
     fn prints_a_list_with_covers() {
-        let mut pane = covered(10);
+        let mut pane = covered(11);
         pane.shows_pictures = true;
         pane.on_resize(100, 30);
         let drawn = frame(&pane, 100, 30);
@@ -900,8 +1014,8 @@ mod tests {
             .ops
             .iter()
             .filter(|op| text(op).starts_with(crate::thumbs::MARKER));
-        // Ten rows and the bar.
-        assert_eq!(marks.count(), 11);
+        // Eleven rows and the bar.
+        assert_eq!(marks.count(), 12);
         // Without pictures there are only the characters, and no mark shows.
         pane.shows_pictures = false;
         let drawn = frame(&pane, 100, 30);
@@ -962,7 +1076,7 @@ mod tests {
 
     #[test]
     fn the_buttons_of_the_bar_can_be_clicked() {
-        for (columns, row) in [(100, 21), (44, 22)] {
+        for (columns, row) in [(100, 22), (44, 23)] {
             let mut pane = listed("b");
             pane.on_resize(columns, 24);
             let before = testing::started().len();
@@ -1023,13 +1137,9 @@ mod bar_tests {
         let (columns, height) = pane.size;
         let mut frame = Frame::new(columns, height);
         pane.render(&mut frame);
-        let from = height - pane.bar_rows(pane.size);
-        let mut rows = vec![vec![' '; usize::from(columns)]; usize::from(height - 1 - from)];
-        for op in frame
-            .ops
-            .iter()
-            .filter(|op| (from..height - 1).contains(&op.y))
-        {
+        let from = height - pane.bar_rows(pane.size) + 1;
+        let mut rows = vec![vec![' '; usize::from(columns)]; usize::from(height - from)];
+        for op in frame.ops.iter().filter(|op| (from..height).contains(&op.y)) {
             let letters = op.spans.iter().flat_map(|span| span.text.chars());
             for (x, c) in (usize::from(op.x)..).zip(letters) {
                 let row = &mut rows[usize::from(op.y - from)];
@@ -1109,7 +1219,7 @@ mod bar_tests {
         for columns in [80, 120, 160] {
             let probe = playing(columns, false, 434_000);
             let rows = bar(&probe);
-            let y = probe.size.1 - probe.bar_rows(probe.size);
+            let y = probe.size.1 - probe.bar_rows(probe.size) + 1;
             let click = |line: u16, part: &str| {
                 let x = column(&rows[usize::from(line)], part)?;
                 crate::once::forget();

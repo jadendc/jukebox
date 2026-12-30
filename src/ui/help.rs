@@ -15,7 +15,7 @@ const KEYS: &[(&str, &str)] = &[
     ("h", "history"),
     ("u", "back to the playing list"),
     (".", "actions: like, add, album, artist, copy"),
-    ("g  w  click a name", "about the song, about the artist"),
+    ("g  w  click name", "about the song, about the artist"),
     (",", "settings"),
     ("d", "devices"),
     ("r", "refresh"),
@@ -93,7 +93,7 @@ impl Spotify {
     }
 
     pub(super) fn help_key(&mut self, event: &KeyEvent) {
-        let page = Self::help_rows(self.size.1);
+        let page = Self::help_rows(self.body().1);
         let top = self.screen.help_top;
         match event.key.as_str() {
             "?" | "Esc" => self.screen.help = false,

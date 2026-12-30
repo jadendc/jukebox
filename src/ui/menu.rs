@@ -312,7 +312,7 @@ impl Spotify {
 
     /// The first choice that shows, so that the chosen one does.
     fn menu_top(&self, at: usize) -> usize {
-        at.saturating_sub(usize::from(self.size.1.saturating_sub(FROM + 1)))
+        at.saturating_sub(usize::from(self.body().1.saturating_sub(FROM + 1)))
     }
 
     pub(super) fn menu_mouse(&mut self, event: &MouseEvent) {
@@ -356,7 +356,7 @@ impl Spotify {
             line(
                 frame,
                 3,
-                frame.height,
+                frame.height.saturating_sub(1),
                 &truncate(says, room),
                 Style::plain().dim(),
             );

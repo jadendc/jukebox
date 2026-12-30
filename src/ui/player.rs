@@ -17,7 +17,11 @@
 //! A short pane leaves out the empty rows, and then what doesn't fit. What Spotify disallows is left
 //! out, and its key and click do nothing.
 
-use super::{accent, chrome::print_to, menu::after};
+use super::{
+    accent,
+    chrome::{credits_on_tabs, print_to},
+    menu::after,
+};
 use super::{
     chrome::{accent_fill, clicked, draw_transport, progress_spans, quiet_fill, transport},
     line,
@@ -160,24 +164,6 @@ pub(super) fn quality(playback: &Playback) -> Option<String> {
     })
 }
 
-/// The links on the last line, each with its column and the key that does the same.
-fn footer(installed: bool) -> [(u16, String, &'static str); 2] {
-    [
-        (3, "? help".to_owned(), "?"),
-        (11, format!("[{}]", desktop::label(installed)), ""),
-    ]
-}
-
-const SETTINGS: &str = ", settings";
-
-/// The column of the link to the settings, after the others, if it fits there.
-fn settings_link(pane: u16, installed: bool) -> Option<u16> {
-    let [_, (x, label, _)] = footer(installed);
-    let x = indent(pane) + x + u16::try_from(width(&label)).unwrap_or(0) + 2;
-    let end = x + u16::try_from(width(SETTINGS)).unwrap_or(0);
-    (end < pane).then_some(x)
-}
-
 /// Whether the buttons are the small ones, so that the link to the lyrics still fits beside them.
 const fn compact(pane_width: u16) -> bool {
     pane_width - indent(pane_width) < 36
@@ -300,25 +286,9 @@ impl Spotify {
                 line(frame, message.x, message.y + 1, message.rest, dim.clone());
             }
         }
-        if !self.links_covered(size) {
-            if let Some(x) = settings_link(frame.width, self.installed()) {
-                line(
-                    frame,
-                    x,
-                    frame.height.saturating_sub(1),
-                    SETTINGS,
-                    dim.clone(),
-                );
-            }
-            for (x, label, _) in footer(self.installed()) {
-                line(
-                    frame,
-                    indent + x,
-                    frame.height.saturating_sub(1),
-                    &label,
-                    dim.clone(),
-                );
-            }
+        if !self.links_covered(size) && !credits_on_tabs(frame.width) {
+            let y = frame.height.saturating_sub(1);
+            line(frame, left, y, "Content from Spotify", dim.clone());
         }
         let text = |frame: &mut Frame, y: u16, text: &str, style: Style| {
             if y < end {
@@ -500,14 +470,7 @@ impl Spotify {
         if event.kind != MouseKind::Down {
             return;
         }
-        let rows = rows(self.size.1);
-        if event.y == self.size.1.saturating_sub(1) {
-            let column = event.x.checked_sub(indent(self.size.0));
-            if let Some(column) = column.filter(|_| !self.links_covered(self.size)) {
-                self.click_footer(column);
-            }
-            return;
-        }
+        let rows = rows(self.body().1);
         if self.click_up_next(event.x, event.y) {
             return;
         }
@@ -519,13 +482,13 @@ impl Spotify {
             }
             return;
         };
-        if event.y < self.controls_end(self.size) && self.click_marks(event) {
+        if event.y < self.controls_end(self.body()) && self.click_marks(event) {
             return;
         }
-        if event.y < self.controls_end(self.size) && self.click_album(column, event.y) {
+        if event.y < self.controls_end(self.body()) && self.click_album(column, event.y) {
             return;
         }
-        if event.y < self.controls_end(self.size)
+        if event.y < self.controls_end(self.body())
             && self.click_names(column, event.y.checked_sub(rows.title))
         {
             return;
@@ -533,7 +496,7 @@ impl Spotify {
         let Some(playback) = &self.report.playback else {
             return;
         };
-        if event.y >= self.controls_end(self.size) {
+        if event.y >= self.controls_end(self.body()) {
         } else if event.y == rows.buttons {
             match clicked(&buttons(self.size.0, playback.playing), column) {
                 Some("l") => self.player_key("l"),
@@ -568,26 +531,6 @@ impl Spotify {
             volume: playback.volume?,
         };
         (y < self.controls_end(size) && slider.width() <= room).then_some(slider)
-    }
-
-    fn click_footer(&mut self, column: u16) {
-        let link = settings_link(self.size.0, self.installed());
-        let column_in_pane = indent(self.size.0) + column;
-        if link.is_some_and(|x| (x..x + 10).contains(&column_in_pane)) {
-            return self.open_settings();
-        }
-        let links = footer(self.installed());
-        let row = links
-            .each_ref()
-            .map(|(x, label, key)| (*x, label.as_str(), *key));
-        match clicked(&row, column) {
-            Some("?") => {
-                self.screen.help = true;
-                self.screen.help_top = 0;
-            }
-            Some(_) => self.opened(desktop::visit(self.uri(), self.installed())),
-            None => {}
-        }
     }
 
     pub(super) fn player_bar(&self, size: (u16, u16)) -> Option<Bar> {
@@ -673,7 +616,7 @@ impl Spotify {
         };
         let left = indent(self.size.0) + 3;
         let marks = after(left, &now.title, self.size.0, self.liked());
-        let under = event.y == rows(self.size.1).title;
+        let under = event.y == rows(self.body().1).title;
         let Some(key) = clicked(&marks, event.x).filter(|_| under) else {
             return false;
         };
@@ -687,7 +630,7 @@ impl Spotify {
             let here = (3..3 + width(&now.album)).contains(&usize::from(column));
             here && !now.album_uri.is_empty()
         });
-        if y != rows(self.size.1).title + 2 || album != Some(true) {
+        if y != rows(self.body().1).title + 2 || album != Some(true) {
             return false;
         }
         self.open_album();
@@ -722,6 +665,17 @@ fn draw_modes(frame: &mut Frame, y: u16, playback: &Playback) {
 
 #[cfg(test)]
 mod tests {
+    /// The column and row of a link beside the tabs.
+    fn at_top(pane: &Spotify, label: &str) -> (u16, u16) {
+        let mut frame = Frame::new(pane.size.0, pane.size.1);
+        pane.render(&mut frame);
+        let found = frame
+            .ops
+            .iter()
+            .find(|op| op.y == 1 && op.spans.iter().any(|span| span.text == label));
+        (found.map_or(0, |op| op.x), 1)
+    }
+
     use super::*;
     use crate::{api::Quality, soloist::Player, testing};
     use rexkit_block::RexBlock;
@@ -806,7 +760,6 @@ mod tests {
             "  50%",
             "on PC",
             "? help",
-            "[GET SPOTIFY FREE]",
         ] {
             assert!(screen.contains(text), "{text}");
         }
@@ -957,9 +910,9 @@ mod tests {
         click(&mut pane, 10, 23);
         assert_eq!(testing::opened(), Vec::<String>::new());
         assert_eq!(pane.screen.view, View::Player);
-        click(&mut pane, 11, 23);
-        assert_eq!(testing::opened(), ["https://www.spotify.com/download"]);
-        click(&mut pane, 3, 23);
+        // Help and settings are beside the tabs.
+        let (x, label) = at_top(&pane, "? help");
+        pane.on_mouse(testing::mouse(MouseKind::Down, x, label));
         assert!(pane.screen.help);
         pane.screen.help = false;
         click(&mut pane, 3, at.device);
@@ -1063,10 +1016,9 @@ mod tests {
             &serde_json::json!({ "installed": true })
         )
         .is_ok());
-        assert!(testing::screen(&pane).contains("[OPEN SPOTIFY]"));
+        assert!(!testing::screen(&pane).contains("OPEN SPOTIFY"));
         press(&mut pane, &["o", "r"]);
-        click(&mut pane, 11, 23);
-        assert_eq!(testing::opened(), ["spotify:track:1", "spotify:track:1"]);
+        assert_eq!(testing::opened(), ["spotify:track:1"]);
         assert_eq!(testing::started(), [["poll"]]);
         testing::break_starting();
         press(&mut pane, &["o"]);
@@ -1103,10 +1055,10 @@ mod tests {
         assert_eq!(at(80, 24), Some((UNDER_COVER, 3, true)));
         assert_eq!(at(79, 24), Some((rows(24).note, 3, true)));
         // Two rows, over the links where there is no room above them.
-        for (width, height, row, hidden) in [
-            (60, 24, rows(24).note, false),
-            (80, 14, rows(14).note, false),
-            (50, 12, 10, true),
+        for (width, height, row) in [
+            (60, 24, rows(24).note),
+            (80, 14, rows(14).note),
+            (50, 12, 10),
         ] {
             let drawn = drawn(&pane, width, height);
             let shown: String = drawn
@@ -1115,8 +1067,6 @@ mod tests {
                 .map(|(_, _, text)| text.as_str())
                 .collect();
             assert_eq!(shown.replace(' ', ""), note.replace(' ', ""));
-            let links = drawn.iter().any(|(_, _, text)| text == "? help");
-            assert_eq!(links, !hidden, "{width}x{height}");
         }
     }
 
