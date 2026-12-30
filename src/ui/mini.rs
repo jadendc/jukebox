@@ -189,7 +189,7 @@ impl Spotify {
             print_to(frame, (x, 1), title_end, text, bold);
         } else {
             let x = if height >= 4 && columns >= WITH_COVER {
-                Self::draw_mini_cover(frame, playback)
+                self.draw_mini_cover(frame, playback)
             } else {
                 1
             };
@@ -227,7 +227,12 @@ impl Spotify {
     }
 
     /// The small cover at the top left. Returns where the text then starts.
-    fn draw_mini_cover(frame: &mut Frame, playback: &Playback) -> u16 {
+    fn draw_mini_cover(&self, frame: &mut Frame, playback: &Playback) -> u16 {
+        let (thumb, pictures) = (&playback.thumb, self.marks_pictures());
+        if self.thumbs().draw(frame, 1, 1, thumb, pictures) {
+            return cover::TINY + 2;
+        }
+        // Until then, the big cover made small.
         let cover = Cover::load();
         // The kept cover may still be that of the song before.
         if cover.url != playback.image || cover.rgb().is_empty() {

@@ -415,28 +415,29 @@ impl Spotify {
 
     /// Has the small covers that are about to show, and aren't kept, downloaded.
     fn want_thumbs(&mut self) {
-        if !self.logged_in || self.screen.help {
+        if !self.logged_in {
             return;
         }
         // The list that they are of, so that one that failed is tried again for another.
         let listing;
         let next;
-        let (list, urls) = match self.screen.view {
-            View::List if !matches!(self.screen.mode, Mode::Edit(_)) => {
+        let (list, mut urls) = match self.screen.view {
+            View::List if !self.screen.help && !matches!(self.screen.mode, Mode::Edit(_)) => {
                 listing = self.listing();
                 let list = format!("list {}", listing.generation);
                 (list, self.list_thumbs(&listing))
             }
-            View::Player if !self.view_hidden() && !self.is_mini(self.size) => {
-                let Some(section) = self.section(self.body()) else {
-                    return;
-                };
-                next = section;
-                let list = format!("next {}", self.uri());
-                (list, next.covers())
+            View::Player
+                if !self.screen.help && !self.view_hidden() && !self.is_mini(self.size) =>
+            {
+                next = self.section(self.body());
+                let covers = next.as_ref().map(|next| next.covers());
+                (format!("next {}", self.uri()), covers.unwrap_or_default())
             }
-            _ => return,
+            _ => (format!("bar {}", self.uri()), Vec::new()),
         };
+        // The one in the bar shows whatever is above it.
+        urls.extend(self.bar_thumb());
         if urls.iter().all(|url| url.is_empty()) {
             return;
         }

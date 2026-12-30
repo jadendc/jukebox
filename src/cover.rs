@@ -85,77 +85,89 @@ impl Cover {
 
     /// `shows_pictures` says that the block's Lua can, and understands the marker.
     pub(crate) fn draw(&self, frame: &mut Frame, x: u16, y: u16, shows_pictures: bool) {
+        self.draw_sized(frame, x, y, COLUMNS, shows_pictures);
+    }
+
+    /// The same, `columns` wide and half as many rows. `columns` is even, and at most `COLUMNS`.
+    pub(crate) fn draw_sized(
+        &self,
+        frame: &mut Frame,
+        x: u16,
+        y: u16,
+        columns: u16,
+        shows_pictures: bool,
+    ) {
         let rgb = self.rgb();
-        if rgb.len() != BYTES {
+        if rgb.len() != BYTES || columns == 0 {
             return;
         }
         // The rows of characters that the picture replaces, and the space it has.
-        let rows = PIXELS / 2;
+        let rows = columns / 2;
         // A picture that would reach past the view would lie over the bar.
         let fits = y + rows <= frame.height;
         if shows_pictures && self.png && pictures() && fits {
             let path = store::path(&format!("{}.png", name(self.photo)));
             let marker = format!(
-                "{MARKER} {rows} {COLUMNS} {rows} {} {}",
+                "{MARKER} {rows} {columns} {rows} {} {}",
                 key(&self.url),
                 path.display()
             );
             frame.print(x, y, vec![Span::raw(marker)]);
         }
-        let across = usize::from(COLUMNS) * 3;
-        for (row, pair) in (y..).zip(rgb.chunks_exact(across * 2)) {
-            let (top, bottom) = pair.split_at(across);
-            let (top, bottom) = (top.as_chunks::<3>().0, bottom.as_chunks::<3>().0);
-            let cells: Vec<_> = top.iter().zip(bottom).collect();
-            // Cells of the same colors go as one span, which makes the reply to Rex smaller.
-            let spans: Vec<Span> = cells
-                .chunk_by(|one, next| one == next)
-                .map(|run| {
-                    let (top, bottom) = run[0];
-                    let style = Style::plain().fg(color(*top)).bg(color(*bottom));
-                    Span::styled("▀".repeat(run.len()), style)
-                })
-                .collect();
-            frame.print(x, row, spans);
-        }
+        draw_pixels(frame, x, y, &shrunk(&rgb, usize::from(columns)));
     }
 
     /// Draws the cover `TINY` cells wide, always with characters.
     pub(crate) fn draw_tiny(&self, frame: &mut Frame, x: u16, y: u16) {
-        let rgb = self.rgb();
-        if rgb.len() != BYTES {
-            return;
-        }
-        // Stored pixels along the side of one small one.
-        let side = usize::from(COLUMNS / TINY);
-        let mean = |left: usize, top: usize| {
-            let mut sum = [0_usize; 3];
-            for down in top * side..(top + 1) * side {
-                let from = (down * usize::from(COLUMNS) + left * side) * 3;
-                for pixel in rgb[from..from + side * 3].as_chunks::<3>().0 {
-                    for (sum, &byte) in sum.iter_mut().zip(pixel) {
-                        *sum += usize::from(byte);
-                    }
-                }
-            }
-            sum.map(|sum| u8::try_from(sum / (side * side)).unwrap_or(u8::MAX))
-        };
-        for (row, y) in (y..).take(usize::from(TINY / 2)).enumerate() {
-            let cells = 0..usize::from(TINY);
-            let spans: Vec<Span> = cells
-                .map(|column| {
-                    let top = color(mean(column, row * 2));
-                    let bottom = color(mean(column, row * 2 + 1));
-                    Span::styled("▀", Style::plain().fg(top).bg(bottom))
-                })
-                .collect();
-            frame.print(x, y, spans);
-        }
+        self.draw_sized(frame, x, y, TINY, false);
     }
 
     /// The bytes of the pixels. None if the file was not as expected.
     pub(crate) fn rgb(&self) -> Vec<u8> {
         STANDARD.decode(&self.pixels).unwrap_or_default()
+    }
+}
+
+/// The kept pixels as a square `side` pixels along, each the mean of those it stands for.
+fn shrunk(rgb: &[u8], side: usize) -> Vec<[u8; 3]> {
+    let kept = usize::from(COLUMNS);
+    let span = |at: usize| at * kept / side..(at + 1) * kept / side;
+    let mean = |left: usize, top: usize| {
+        let mut sum = [0_usize; 3];
+        let mut count = 0;
+        for down in span(top) {
+            for across in span(left) {
+                let from = (down * kept + across) * 3;
+                for (sum, &byte) in sum.iter_mut().zip(&rgb[from..from + 3]) {
+                    *sum += usize::from(byte);
+                }
+                count += 1;
+            }
+        }
+        sum.map(|sum| u8::try_from(sum / count.max(1)).unwrap_or(u8::MAX))
+    };
+    (0..side)
+        .flat_map(|top| (0..side).map(move |left| (left, top)))
+        .map(|(left, top)| mean(left, top))
+        .collect()
+}
+
+/// Draws a square of pixels, two rows of them to a row of cells.
+fn draw_pixels(frame: &mut Frame, x: u16, y: u16, pixels: &[[u8; 3]]) {
+    let side = pixels.len().isqrt();
+    for (row, pair) in (y..).zip(pixels.chunks_exact(side * 2)) {
+        let (top, bottom) = pair.split_at(side);
+        let cells: Vec<_> = top.iter().zip(bottom).collect();
+        // Cells of the same colors go as one span, which makes the reply to Rex smaller.
+        let spans: Vec<Span> = cells
+            .chunk_by(|one, next| one == next)
+            .map(|run| {
+                let (top, bottom) = run[0];
+                let style = Style::plain().fg(color(*top)).bg(color(*bottom));
+                Span::styled("▀".repeat(run.len()), style)
+            })
+            .collect();
+        frame.print(x, row, spans);
     }
 }
 
@@ -322,6 +334,21 @@ mod tests {
             .map(|span| span.text.chars().count())
             .collect();
         assert_eq!(runs, [1, 1, 30]);
+    }
+
+    #[test]
+    fn draws_smaller_where_asked() {
+        keep("https://i.scdn.co/image/ab12", &jpeg(64), false);
+        let cover = Cover::load();
+        let mut frame = Frame::new(80, 24);
+        cover.draw_sized(&mut frame, 3, 1, 10, true);
+        let marker = format!(
+            "\u{1}cover 5 10 5 ab12 {}",
+            store::path("cover.png").display()
+        );
+        assert_eq!(texts(&frame)[0], marker);
+        assert_eq!(frame.ops.len(), 6);
+        assert_eq!(texts(&frame)[1].chars().count(), 10);
     }
 
     #[test]

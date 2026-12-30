@@ -350,7 +350,9 @@ impl Spotify {
     /// The address of the small cover in the bar, where it has room for one.
     pub(super) fn bar_thumb(&self) -> Option<&str> {
         let wide = !slim(self.size) && self.bar_rows(self.size) > 0;
-        let playback = self.report.playback.as_ref().filter(|_| wide)?;
+        // The smallest layout has one too.
+        let shows = wide || self.is_mini(self.size);
+        let playback = self.report.playback.as_ref().filter(|_| shows)?;
         Some(playback.thumb.as_str()).filter(|url| !url.is_empty())
     }
 
@@ -1026,6 +1028,18 @@ mod tests {
         pane.on_key(testing::key("?"));
         pane.on_resize(100, 30);
         assert_eq!(asked().len(), 3);
+    }
+
+    #[test]
+    fn the_cover_of_the_bar_is_asked_for_away_from_a_list_too() {
+        let mut pane = covered(0);
+        pane.on_key(testing::key(","));
+        testing::started();
+        pane.on_resize(100, 30);
+        assert_eq!(
+            asked().last().map(|words| words[1..].to_vec()),
+            Some(vec![thumbs::url(1)])
+        );
     }
 
     #[test]
