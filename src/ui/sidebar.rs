@@ -57,9 +57,10 @@ pub(super) struct Browse {
 fn chips(wide: u16) -> impl Iterator<Item = (u16, u16, &'static str, Shelf)> {
     CHIPS
         .into_iter()
-        .scan((2, 2), move |(x, y), (label, shelf)| {
-            if *x > 2 && *x + super::cells(label) > wide {
-                (*x, *y) = (2, *y + 1);
+        // From the third column: Rex's padding takes the color of what starts in the second.
+        .scan((3, 2), move |(x, y), (label, shelf)| {
+            if *x > 3 && *x + super::cells(label) > wide {
+                (*x, *y) = (3, *y + 1);
             }
             let at = (*x, *y, label, shelf);
             *x += super::cells(label) + 1;
