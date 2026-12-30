@@ -88,6 +88,8 @@ const fn rows(height: u16) -> Rows {
 const BESIDE_COVER: u16 = 46;
 /// A cover smaller than this shows too little to be worth its room.
 const SMALLEST_COVER: u16 = 8;
+/// The narrowest pane whose names still have room beside a small cover.
+const SMALL_FROM: u16 = 30;
 const SEEK_MS: u64 = 10_000;
 /// Speech is skipped through in longer steps.
 const SPEECH_SEEK_MS: u64 = 15_000;
@@ -108,6 +110,16 @@ fn art((width, height): (u16, u16)) -> u16 {
         0
     } else {
         columns
+    }
+}
+
+/// The columns that the names move right for a cover as small as a list's, where the pane is too
+/// narrow for one beside the whole player.
+pub(super) fn inset(size: (u16, u16)) -> u16 {
+    if art(size) == 0 && size.0 >= SMALL_FROM {
+        cover::TINY + 2
+    } else {
+        0
     }
 }
 
@@ -367,12 +379,23 @@ impl Spotify {
                 cover.draw_sized(frame, 3, rows.title, art(size), self.shows_pictures);
             }
         }
-        let marks = after(left, &playback.title, frame.width, self.liked());
+        let names = left + inset(size);
+        if names > left && title + 1 < end {
+            let pictures = self.marks_pictures();
+            let thumbs = self.thumbs();
+            if !thumbs.draw(frame, left, title, &playback.thumb, pictures) {
+                let cover = Cover::load();
+                if cover.url == playback.image {
+                    cover.draw_tiny(frame, left, title);
+                }
+            }
+        }
+        let marks = after(names, &playback.title, frame.width, self.liked());
         let room = marks.first().map_or(frame.width, |mark| mark.0 - 1);
         if title < end {
             print_to(
                 frame,
-                (left, title),
+                (names, title),
                 room,
                 &playback.title,
                 Style::plain().bold(),
@@ -381,13 +404,18 @@ impl Spotify {
                 frame.print_styled(x, title, label, Style::plain().fg(accent()));
             }
         }
-        text(frame, title + 1, &playback.artist, Style::plain());
+        let beside = |frame: &mut Frame, y: u16, text: &str, style: Style| {
+            if y < end {
+                line(frame, names, y, text, style);
+            }
+        };
+        beside(frame, title + 1, &playback.artist, Style::plain());
         // A long name is cut before the year.
         let year = playback.year.map(|year| format!(" · {year}"));
         let year = year.unwrap_or_default();
-        let room = usize::from(frame.width.saturating_sub(left + 1));
+        let room = usize::from(frame.width.saturating_sub(names + 1));
         let album = truncate(&playback.album, room.saturating_sub(width(&year)));
-        text(frame, title + 2, &format!("{album}{year}"), dim.clone());
+        beside(frame, title + 2, &format!("{album}{year}"), dim.clone());
         if let (Some(y), Some(next)) = (self.next_row(size), self.following()) {
             let says = format!("Next: {} · {}", next.name, next.by);
             line(frame, left, y, &says, dim.clone());
@@ -565,10 +593,11 @@ impl Spotify {
             }
             return;
         };
+        let named = column.saturating_sub(inset(self.body()));
         if event.y >= self.controls_end(self.body())
             || self.click_marks(event)
-            || self.click_album(column, event.y)
-            || self.click_names(column, event.y.checked_sub(rows.title))
+            || self.click_album(named, event.y)
+            || self.click_names(named, event.y.checked_sub(rows.title))
         {
             return;
         }
@@ -706,7 +735,8 @@ impl Spotify {
             return false;
         };
         let pane = self.body().0;
-        let left = indent((pane, self.body().1)) + 3;
+        let size = (pane, self.body().1);
+        let left = indent(size) + 3 + inset(size);
         let marks = after(left, &now.title, pane, self.liked());
         let under = event.y == rows(self.body().1).title;
         let Some(key) = clicked(&marks, event.x).filter(|_| under) else {
@@ -880,7 +910,7 @@ mod tests {
         let cover = serde_json::json!({ "url": "url", "pixels": "A".repeat(32 * 32 * 4) });
         assert!(store::save("cover.json", &cover).is_ok());
         assert!(testing::screen(&pane).contains('▀'));
-        // Smaller in a narrower pane, and none where it would be too small to make out.
+        // Smaller in a narrower pane, then as small as a list's, then none.
         let across = |width| {
             let cover = drawn(&pane, width, 24);
             cover
@@ -889,8 +919,8 @@ mod tests {
                 .map(|(_, _, t)| t.chars().count())
         };
         assert_eq!(
-            [across(80), across(60), across(50)],
-            [Some(32), Some(14), None]
+            [across(80), across(60), across(50), across(25)],
+            [Some(32), Some(14), Some(4), None]
         );
         // And smaller in a shorter one.
         assert_eq!([art((100, 16)), art((100, 10))], [26, 14]);

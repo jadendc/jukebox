@@ -65,7 +65,7 @@ struct Places {
 
 impl Spotify {
     /// Whether what is playing shows, with nothing over it.
-    fn on_now(&self) -> bool {
+    pub(super) fn on_now(&self) -> bool {
         let screen = &self.screen;
         let over = screen.help || screen.menu.is_some() || screen.lyrics_open;
         screen.view == View::Player && !over && screen.tour.is_none()

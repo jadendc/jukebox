@@ -351,7 +351,9 @@ impl Spotify {
     pub(super) fn bar_thumb(&self) -> Option<&str> {
         let wide = !slim(self.size) && self.bar_rows(self.size) > 0;
         // The smallest layout has one too.
-        let shows = wide || self.is_mini(self.size);
+        // And so does a player too narrow for the big cover.
+        let narrow = self.on_now() && super::player::inset(self.body()) > 0;
+        let shows = wide || narrow || self.is_mini(self.size);
         let playback = self.report.playback.as_ref().filter(|_| shows)?;
         Some(playback.thumb.as_str()).filter(|url| !url.is_empty())
     }
