@@ -2,19 +2,26 @@
 
 Jukebox is a Spotify client for [Rex](https://www.superlogical.com/rex): a block that plays, searches and manages your music from a terminal pane.
 
-**Jukebox is not meant to replace Spotify.** It is a terminal-focused alternative for people who live in a terminal. It needs Spotify Premium, and it is not made or endorsed by Spotify. All music, podcasts, audiobooks, covers and information come from Spotify.
+**Jukebox is not meant to replace Spotify.** It is a terminal-focused alternative. It is not made or endorsed by Spotify. All music, podcasts, audiobooks, covers and information about them come from Spotify.
 
-It runs on macOS, Linux and Windows, and needs Rex 1.1.0-preview.4 or later. It plays no sound itself: a device does, such as the Spotify app, a tab with [the web player](https://open.spotify.com), a phone, a speaker or Spotify Soloist on this computer.
+It plays no sound itself. A device does, such as the Spotify app, a tab with [the web player](https://open.spotify.com), a phone, a speaker, or Spotify Soloist on this computer.
+
+## Requirements
+
+- Spotify Premium.
+- Your own Spotify developer app (below).
+- Rex 1.1.0-preview.4 or later, on macOS, Linux or Windows.
+- Rust 1.88 or later, to build. On Linux also the OpenSSL development files and `pkg-config`.
 
 ## Set up
 
-You need Spotify Premium, and your own Spotify app:
+Create the Spotify app:
 
 1. In [Spotify's dashboard](https://developer.spotify.com/dashboard), create an app for the **Web API**.
-2. Add the redirect URI `http://127.0.0.1:8888/callback`.
-3. Copy its **Client ID**. The block doesn't use the client secret.
+2. Add the redirect URI `http://127.0.0.1:8888/callback`, exactly so.
+3. Copy its **Client ID**. Jukebox doesn't use the client secret.
 
-Then, from the top of this repository:
+Then, from the top of this repository. The commands are the same on macOS, Linux and Windows:
 
 ```bash
 cargo install --path jukebox
@@ -24,49 +31,127 @@ rex config reload
 rex block new dev.rexkit.jukebox
 ```
 
-## Use
+`login` opens your browser and waits up to 5 minutes for the answer, on port 8888.
+
+### Update
+
+Get the new code, then:
+
+```bash
+cargo install --path jukebox
+rexkit-jukebox install
+rex config reload
+```
+
+Run `rexkit-jukebox install` after every update, because it writes the block's files for Rex. If you logged in before Jukebox could upload playlist covers, also run `rexkit-jukebox login CLIENT_ID` again.
+
+## Keys
+
+`?` shows the keys in the block.
+
+### Player
 
 | Key | What it does |
 | --- | --- |
 | `space` | Play or pause |
 | `n`, `p` | Next, previous |
-| left, right | Back or forward 10 seconds |
-| up, down | Volume, on devices that allow it |
+| left, right | Seek 10 seconds, or 15 in episodes and chapters |
+| up, down, `+`, `-` | Volume, on devices that allow it |
 | `s`, `x` | Shuffle, repeat |
-| `/` | Search for songs, albums, artists and playlists |
-| `b` | Your library: liked songs, albums, artists, recent and top, podcasts, audiobooks, playlists |
-| `i` | Add the song to a playlist |
+| `/` | Search |
+| `b` | Your library |
 | `q` | The queue: what plays next |
 | `d` | Devices: choose where it plays |
-| `a`, `t` | Album, artist of the song |
-| `f` | Save or unsave the song |
+| `a`, `t` | Album, first artist of the song |
+| `f` | Save the song, or remove it from your library |
+| `i` | Add the song to a playlist |
+| `o` | Open in the Spotify app, or on the web |
+| `y` | Copy the link |
+| `z` | Sleep timer: off, 15, 30, 45, 60 minutes |
 | `l` | Lyrics |
-| `o` | Open the song on the web |
 | `r` | Refresh |
 
-In a list, `enter` plays a song or opens a playlist, album or artist, `p` plays the row, `e` adds a song to the queue, `f` saves or unsaves, follows or unfollows an artist or playlist (press it twice), and `esc` goes back. `i` adds the row to a playlist. In your library, `c` makes a playlist and `m` edits one; `m` also edits the playlist that you are looking at. In a playlist, `x` removes a song (press it twice) and `[` `]` move it. More results load as you reach the bottom. Podcast episodes go on from where you left them. You can also click the buttons, the progress bar, a result and the device's name.
+You can also click the buttons, the tabs under them, the progress bar and the device's name.
 
-The edit form has the name, description, public or private, and a new cover. `tab`, up and down move between them, `space` changes public or private, `enter` saves and `esc` cancels. Only what you change is saved. A cover is the full path of a JPEG file (`~` and quotes are fine); up to 192 KB. A description can't be emptied here. Opened from your library, the form doesn't know the description or who sees the playlist, and keeps them unless you set them.
+### Lists
 
-In a pane 80 columns or wider, the cover is beside the player. On macOS and Linux it is Spotify's own picture, as it is, if Rex can show it: that needs Perl, and is experimental, because Rex's Lua has no public way to show pictures. `install` adds [RexKit](https://github.com/ZBGC/rexkit)'s Lua kit for that, so run `install` again after an update. Otherwise, and always on Windows, the cover is drawn with colored characters. `rexkit-jukebox pictures off` draws it everywhere.
+| Key | What it does |
+| --- | --- |
+| `enter` | Play a song, or open a playlist, album, artist and so on |
+| `esc` | Go back |
+| up, down, `j`, `k`, PgUp, PgDn, Home, End | Move |
+| `p` | Play the row |
+| `e` | Add the song or episode to the queue |
+| `f` | Save or remove. For an artist or playlist, follow or unfollow (press twice) |
+| `i` | Add the song or episode to a playlist |
+| `a`, `t` | Album, first artist of the row |
+| `o`, `y` | Open in Spotify, copy the link |
+| `s`, `S` | Sort by title, artist, time or year; reverse |
+| `v` | Filter: `enter` keeps it, `esc` clears it |
+| `/` | New search |
+| tab, left, right | Type of search result |
+| `c`, `m` | In your library: new playlist, edit playlist. `m` also edits the open playlist |
+| `x` | In a playlist: remove the song (press twice). Every copy of it goes |
+| `[`, `]` | In a playlist: move the song up or down, when it isn't sorted or filtered |
+| `z` | Sleep timer |
 
-While a pane is open, it asks Spotify what is playing every 10 seconds, or at the end of the song, every 30 seconds when paused and every minute when there is nothing. While Soloist plays, it doesn't ask: one background process listens to Soloist, which needs its local socket (no password, this computer only). Soloist is stopped after 10 minutes without music.
+`space`, `n` and the other playback keys work in the player, not in lists. Go back with `esc` to use them.
 
-## Play on this computer without the Spotify app
+Unfollowing a playlist of your own is how Spotify deletes it.
 
-[Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist) is Spotify's own player without a window, for Linux, Apple Silicon Macs and x86_64 Windows. Download it, save your Soloist key with its `setup-api-key` command, and tell the block where it is:
+## Features
+
+- Search for songs, albums, artists, playlists, podcasts, episodes and audiobooks.
+- Your library: liked songs, saved albums, followed artists, recently played, top songs and artists, saved episodes, podcasts, audiobooks and playlists. More rows load as you reach the bottom. Sort and filter cover up to the first 500.
+- Playlists: make one (private), add, remove and move songs, and change the name, description, public or private, and cover.
+- The queue, and a choice of device.
+- Episodes go on from where you left them.
+- A sleep timer that pauses the music.
+
+In the edit form, `tab`, up and down move between fields, `space` changes public or private, `enter` saves and `esc` cancels. A cover is the full path of a JPEG file (`~` and quotes are fine), up to 192 KB. A description can't be emptied here. Opened from your library, the form doesn't know the description or who sees the playlist, and keeps them unless you set them.
+
+## Covers
+
+In a pane 80 columns or wider, the cover is beside the player.
+
+- **macOS and Linux:** it can be Spotify's own picture. This is **experimental**: it needs Perl, and Rex's Lua has no public way to show pictures, so `install` adds [RexKit](https://github.com/ZBGC/rexkit)'s Lua kit for it. Where it isn't possible, the cover is drawn with colored characters. `rexkit-jukebox pictures off` draws it that way; `pictures on` goes back.
+- **Windows:** the cover is always drawn with colored characters.
+
+## Play on this computer with Soloist
+
+[Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist) is Spotify's own player without a window, for Linux, Apple Silicon Macs and x86_64 Windows. Download it, save your Soloist key with its `setup-api-key` command, and tell Jukebox where it is:
 
 ```bash
 rexkit-jukebox soloist PATH_TO_SOLOIST
 rexkit-jukebox player soloist
 ```
 
-Or choose it for one pane: `rex block new dev.rexkit.jukebox '{"player":"soloist"}'`. Then playing starts Soloist if it isn't running, and plays on this computer, as a device named Rex. The first time, pick Rex once in a Spotify app. `rexkit-jukebox player app` goes back.
+Or choose it for one pane: `rex block new dev.rexkit.jukebox '{"player":"soloist"}'`. `rexkit-jukebox player app` goes back.
+
+With Soloist chosen, playing starts it if it isn't running, and plays on this computer, as a device named Rex. The first time, you may have to pick Rex once in a Spotify app. A Soloist that Jukebox started is stopped after 10 minutes without music.
+
+`rexkit-jukebox normalize off|quiet|normal|loud|auto` sets its volume normalization, from the next time Jukebox starts it.
 
 ## Lyrics
 
-Lyrics are off. They come from [LRCLIB](https://lrclib.net), which gets the title, artist, album and length of each song whose lyrics you look at. **Spotify's [Developer Policy](https://developer.spotify.com/personal/documentation/policy) (III.5) doesn't allow lyrics from another service, so Spotify may end your app's access.** To turn them on anyway: `rexkit-jukebox lyrics on`.
+Lyrics are off. They come from [LRCLIB](https://lrclib.net), not from Spotify, and LRCLIB gets the title, artist, album and length of each song whose lyrics you look at. **Spotify's [Developer Policy](https://developer.spotify.com/personal/documentation/policy) (III.5) doesn't allow lyrics from another service, so Spotify may end your app's access.** To turn them on anyway: `rexkit-jukebox lyrics on`. `lyrics off` turns them off.
+
+## Not possible
+
+Spotify doesn't offer these to third-party apps, so Jukebox doesn't have them:
+
+- DJ, and AI or prompted playlists.
+- The home feed, made-for-you mixes, daylist, radio and Jam.
+- Friend activity and playlist folders.
+- The autoplay switch, smart shuffle, crossfade, equalizer and playback speed.
+- Video and canvas.
+- Offline listening.
+- Spotify's own lyrics.
+
+## How often it asks Spotify
+
+While a pane is open, it asks what is playing every 10 seconds or at the end of the song, every 30 seconds when paused, and every minute when there is nothing. While Soloist plays on this computer, a background process listens to Soloist instead. For that, Jukebox starts Soloist with a local socket that has no password and is reachable from this computer only.
 
 ## What it saves
 
-The tokens are in `tokens.json`, in `%APPDATA%\rexkit-jukebox` on Windows and `~/.config/rexkit-jukebox` elsewhere. The list on screen is kept there too. Anyone who can read it can control your playback. `rexkit-jukebox logout` deletes it. Spotify ends a login after 6 months; then log in again. Uploading a cover needs the `ugc-image-upload` permission: if you logged in before the edit form had a cover, run `rexkit-jukebox login CLIENT_ID` once more.
+Login tokens are in `tokens.json`, in `%APPDATA%\rexkit-jukebox` on Windows and `~/.config/rexkit-jukebox` elsewhere. Settings and the last thing shown are kept there too. Anyone who can read the tokens can control your playback. `rexkit-jukebox logout` deletes the login and what was saved about your account; settings stay. Spotify ends a login after 6 months; then log in again.
