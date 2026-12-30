@@ -16,8 +16,18 @@ use crate::{
 };
 use rexkit_block::{Frame, Span, Style};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, fmt::Write, fs, path::PathBuf};
+use std::{
+    collections::HashSet,
+    fmt::Write,
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering},
+    thread,
+};
 
+/// Covers got at the same time. A screen has about a dozen, and each is small. Tests fake the
+/// network and the folder per thread, so there all is done on the caller's.
+pub(crate) const AT_ONCE: usize = if cfg!(test) { 1 } else { 4 };
 /// The most kept, far more than any pane shows at once.
 const KEPT: usize = 200;
 pub(crate) const COLUMNS: u16 = 4;
@@ -149,17 +159,34 @@ impl Thumbs {
 /// Gets each of `urls` that isn't kept. This is the background process's work.
 pub(crate) fn fetch(urls: &[&str]) {
     let pictures = cover::pictures();
-    for url in urls {
+    each_at_once(urls, AT_ONCE, |url| {
         let key = cover::key(url);
         let got = (!Thumbs::load().complete(&key, pictures))
             .then(|| cover::download(url))
             .flatten()
             .and_then(|jpeg| Picture::decode(&jpeg));
-        let Some(picture) = got else {
-            continue;
-        };
-        keep(key, &picture, pictures);
-    }
+        if let Some(picture) = got {
+            keep(key, &picture, pictures);
+        }
+    });
+}
+
+/// Does `work` for each of `items`, `workers` at a time, the caller being one of them. They are
+/// taken in order, so those that show first are got first.
+fn each_at_once<T: Sync>(items: &[T], workers: usize, work: impl Fn(&T) + Sync) {
+    let next = AtomicUsize::new(0);
+    let worker = || {
+        while let Some(item) = items.get(next.fetch_add(1, Ordering::Relaxed)) {
+            work(item);
+        }
+    };
+    thread::scope(|scope| {
+        for _ in 1..workers.min(items.len()) {
+            // Where no thread can be had, the others do its share.
+            let _ = thread::Builder::new().spawn_scoped(scope, worker);
+        }
+        worker();
+    });
 }
 
 fn keep(key: String, picture: &Picture, pictures: bool) {
@@ -276,6 +303,22 @@ pub(crate) mod tests {
         assert!(cover::set_pictures(true).is_ok());
         fetch(&[URL]);
         assert_eq!(testing::requests().len(), 3);
+    }
+
+    #[test]
+    fn several_are_got_at_once_and_each_once() {
+        // Each waits for the other three, so this ends only if four run together.
+        let together = std::sync::Barrier::new(4);
+        let done = std::sync::Mutex::new(Vec::new());
+        each_at_once(&[0, 1, 2, 3, 4, 5, 6, 7], 4, |&item| {
+            together.wait();
+            if let Ok(mut done) = done.lock() {
+                done.push(item);
+            }
+        });
+        let mut done = done.into_inner().unwrap_or_default();
+        done.sort_unstable();
+        assert_eq!(done, [0, 1, 2, 3, 4, 5, 6, 7]);
     }
 
     #[test]

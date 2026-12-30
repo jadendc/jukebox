@@ -69,6 +69,8 @@ pub(crate) fn agent() -> Result<ureq::Agent, String> {
     let tls = native_tls::TlsConnector::new().map_err(|err| err.to_string())?;
     let builder = ureq::AgentBuilder::new()
         .tls_connector(Arc::new(tls))
+        // Or all but one of the connections of covers got at once would be closed after each.
+        .max_idle_connections_per_host(crate::thumbs::AT_ONCE)
         .timeout(Duration::from_secs(10));
     // Tests answer in place of the network.
     #[cfg(test)]
