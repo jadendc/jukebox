@@ -131,8 +131,11 @@ fn link(uri: &str) -> Option<String> {
 /// The status of Discord for `song`, `at` milliseconds into it. 2 is "Listening to".
 fn activity(song: &Playback, at: u64, share: &Share, now: u64) -> Value {
     let paused = if song.playing { "" } else { " (paused)" };
+    // The song is named where Discord would name the application, also in the member list.
     let mut activity = json!({
         "type": 2,
+        "name": fit(&song.title),
+        "status_display_type": 2,
         "details": fit(&song.title),
         "state": fit(&format!("{}{paused}", song.artist)),
     });
