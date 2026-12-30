@@ -22,7 +22,8 @@ const KEYS: &[(&str, &str)] = &[
     ("o", "open in the Spotify app, or on the web"),
     ("y", "copy the link"),
     ("z", "sleep timer: off, 15, 30, 45, 60 min"),
-    ("/  b  q  l", "search, library, queue, lyrics"),
+    ("/  b  q", "search, library, queue"),
+    ("l", "lyrics, on every screen"),
     ("click", "tabs, buttons, progress bar, device"),
     ("click wheel", "set or step the volume slider"),
     ("click − +", "volume by one step, set in settings"),
@@ -53,9 +54,9 @@ const KEYS: &[(&str, &str)] = &[
     ("ctrl+a  ctrl+e", "go to the start, the end"),
     ("down", "leave the search box"),
     ("", "Lyrics"),
-    ("up down", "scroll; also PgUp PgDn"),
-    ("space", "play or pause"),
-    ("l  esc", "go back"),
+    ("l  esc", "open and close, close"),
+    ("wheel", "scroll words that have no times"),
+    ("up down", "scroll in full view; also PgUp PgDn"),
 ];
 /// The first row of the keys.
 const KEYS_ROW: u16 = 3;

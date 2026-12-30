@@ -27,7 +27,7 @@ use super::{
     line,
     seek::Bar,
     volume::{self, Slider},
-    wrap, Spotify, View,
+    wrap, Spotify,
 };
 use crate::{
     api::{Playback, Source},
@@ -454,10 +454,7 @@ impl Spotify {
             }
             "a" => self.open_album(),
             "t" => self.open_artist(),
-            "l" => {
-                self.remember();
-                self.show(View::Lyrics);
-            }
+            "l" => self.toggle_overlay(),
             "u" => self.return_to_list(),
             "j" => self.scroll_up_next(true),
             "k" => self.scroll_up_next(false),
@@ -672,6 +669,7 @@ fn draw_modes(frame: &mut Frame, y: u16, playback: &Playback) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::View;
     /// The column and row of a button at the top.
     fn at_top(pane: &Spotify, label: &str) -> (u16, u16) {
         let mut frame = Frame::new(pane.size.0, pane.size.1);
@@ -872,7 +870,6 @@ mod tests {
             ("i", View::List),
             ("a", View::List),
             ("t", View::List),
-            ("l", View::Lyrics),
         ] {
             let mut pane = with(song());
             press(&mut pane, &[key]);
@@ -927,7 +924,7 @@ mod tests {
         assert_eq!(pane.screen.view, View::List);
         pane.show(View::Player);
         click(&mut pane, 25, at.buttons);
-        assert_eq!(pane.screen.view, View::Lyrics);
+        assert!(pane.screen.lyrics_open);
     }
 
     #[test]
@@ -943,10 +940,10 @@ mod tests {
                     drawn(&pane, columns, height)
                         .iter()
                         .any(|(row, ..)| *row == y)
-                        || pane.screen.view == View::Lyrics
+                        || pane.screen.lyrics_open
                 );
             }
-            assert_eq!(pane.screen.view, View::Lyrics);
+            assert!(pane.screen.lyrics_open);
             assert_eq!(testing::started().len(), before + 3);
         }
     }

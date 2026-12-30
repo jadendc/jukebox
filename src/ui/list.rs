@@ -565,7 +565,7 @@ impl Spotify {
                     None => return false,
                 }
             }
-            View::Lyrics | View::Info | View::Settings => return false,
+            View::Info | View::Settings => return false,
         }
         true
     }

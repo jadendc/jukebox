@@ -2,6 +2,7 @@
 
 use super::{
     chrome::accent_fill,
+    lyric_settings::{self, Lyric},
     nav::{draw_page_header, over_back},
     recent, Spotify, View,
 };
@@ -27,7 +28,7 @@ const TOP: u16 = 3;
 /// Where the values start.
 const VALUE: u16 = 24;
 
-const COLORS: [(&str, &str); 7] = [
+pub(super) const COLORS: [(&str, &str); 7] = [
     ("amber", settings::ACCENT),
     ("green", "#1db954"),
     ("blue", "#3b9cff"),
@@ -40,7 +41,9 @@ const STEPS: [i8; 4] = [1, 2, 5, 10];
 const LOUDNESS: [&str; 5] = ["auto", "off", "quiet", "normal", "loud"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Key {
+pub(super) enum Key {
+    /// One of how the lyrics look.
+    Lyric(Lyric),
     MusicBrainz,
     Wikipedia,
     Lyrics,
@@ -65,14 +68,14 @@ enum Key {
 type Line = Vec<(u16, String, Style, usize)>;
 
 /// A heading, or a setting that can be chosen.
-struct Row {
+pub(super) struct Row {
     key: Option<Key>,
     label: &'static str,
     value: String,
     notes: Vec<String>,
 }
 
-fn row(key: Key, label: &'static str, value: impl Into<String>, notes: &[&str]) -> Row {
+pub(super) fn row(key: Key, label: &'static str, value: impl Into<String>, notes: &[&str]) -> Row {
     Row {
         key: Some(key),
         label,
@@ -81,7 +84,7 @@ fn row(key: Key, label: &'static str, value: impl Into<String>, notes: &[&str]) 
     }
 }
 
-const fn heading(label: &'static str) -> Row {
+pub(super) const fn heading(label: &'static str) -> Row {
     Row {
         key: None,
         label,
@@ -90,7 +93,7 @@ const fn heading(label: &'static str) -> Row {
     }
 }
 
-const fn switch(on: bool) -> &'static str {
+pub(super) const fn switch(on: bool) -> &'static str {
     if on {
         "on"
     } else {
@@ -99,7 +102,7 @@ const fn switch(on: bool) -> &'static str {
 }
 
 /// The one `by` places on from `now` in `all`, going around.
-fn turn<T: Copy + PartialEq>(all: &[T], now: T, by: isize) -> T {
+pub(super) fn turn<T: Copy + PartialEq>(all: &[T], now: T, by: isize) -> T {
     let at = all.iter().position(|&one| one == now).unwrap_or(0);
     let count = isize::try_from(all.len()).unwrap_or(1);
     let to = (isize::try_from(at).unwrap_or(0) + by).rem_euclid(count);
@@ -110,6 +113,7 @@ fn turn<T: Copy + PartialEq>(all: &[T], now: T, by: isize) -> T {
 fn change(settings: &mut Settings, key: Key, by: isize) {
     let flip = |on: &mut bool| *on = !*on;
     match key {
+        Key::Lyric(key) => lyric_settings::change(&mut settings.lyric_look, key, by),
         Key::MusicBrainz => flip(&mut settings.musicbrainz),
         Key::Wikipedia => flip(&mut settings.wikipedia),
         Key::Lyrics => flip(&mut settings.lyrics),
@@ -233,6 +237,10 @@ impl Spotify {
             ),
             row(Key::Defaults, "Restore defaults", restore, &["You stay logged in."]),
         ];
+        // With the other looks, before what is about playing.
+        let playing_at = rows.iter().position(|row| row.label == "Playing");
+        let at = playing_at.unwrap_or(rows.len());
+        rows.splice(at..at, Self::lyric_rows());
         let mut about = heading("Not set here");
         about.notes = vec![
             "Audio quality: Soloist has no setting for it. Choose it in a Spotify app, under the device's quality settings.".to_owned(),
@@ -269,7 +277,12 @@ impl Spotify {
                     };
                     let after = u16::try_from(width(one.label)).unwrap_or(0) + 7;
                     let x = if columns >= VALUE + 16 { VALUE } else { after };
-                    let value = if key == Key::Accent {
+                    // A color of the lyrics shows what is being typed for it.
+                    let typed = &self.screen.hex;
+                    let typing = picked && matches!(key, Key::Lyric(_)) && !typed.is_empty();
+                    let value = if typing {
+                        typed.clone()
+                    } else if key == Key::Accent {
                         format!("‹ {} ›", one.value)
                     } else {
                         one.value
@@ -306,7 +319,7 @@ impl Spotify {
         (lines, chosen)
     }
 
-    fn picked_setting(&self) -> Option<Key> {
+    pub(super) fn picked_setting(&self) -> Option<Key> {
         let mut keys = self.setting_rows().into_iter().filter_map(|row| row.key);
         keys.nth(self.screen.setting)
     }
@@ -367,6 +380,8 @@ impl Spotify {
             }
             Some(key) => {
                 self.save(|settings| change(settings, key, by));
+                // A mode that takes all would hide this page.
+                self.uncover();
                 if key == Key::Explicit {
                     forget_lists();
                 }
@@ -375,24 +390,40 @@ impl Spotify {
         }
     }
 
-    /// Takes a digit of the custom color, and uses it as soon as it is whole.
+    /// Takes a digit of a color that can be typed, and uses it as soon as it is whole.
     pub(super) fn type_color(&mut self, text: &str) {
-        if self.picked_setting() != Some(Key::Custom) {
+        let Some(key) = self.picked_setting() else {
+            return;
+        };
+        let takes = matches!(
+            key,
+            Key::Custom | Key::Lyric(Lyric::Current | Lyric::Other | Lyric::Background)
+        );
+        if !takes {
             return;
         }
         if let Some(color) = settings::color(text) {
-            self.screen.hex.clone_from(&color);
-            return self.save(|settings| settings.set_accent(&color));
-        }
-        for letter in text.chars().filter(char::is_ascii_hexdigit) {
-            // A whole color starts anew.
-            if self.screen.hex.len() >= 7 || self.screen.hex.is_empty() {
-                "#".clone_into(&mut self.screen.hex);
+            self.screen.hex = color;
+        } else {
+            for letter in text.chars().filter(char::is_ascii_hexdigit) {
+                // A whole color starts anew.
+                if self.screen.hex.len() >= 7 || self.screen.hex.is_empty() {
+                    "#".clone_into(&mut self.screen.hex);
+                }
+                self.screen.hex.push(letter);
             }
-            self.screen.hex.push(letter);
         }
+        // Part of a color changes nothing.
         let typed = self.screen.hex.clone();
-        self.save(|settings| settings.set_accent(&typed));
+        if settings::color(&typed).is_none() {
+            return;
+        }
+        self.save(|settings| match key {
+            Key::Lyric(key) => {
+                lyric_settings::set_color(&mut settings.lyric_look, key, &typed);
+            }
+            _ => settings.set_accent(&typed),
+        });
     }
 
     pub(super) fn settings_key(&mut self, key: &str) {
@@ -888,6 +919,6 @@ mod tests {
         let mut pane = pane();
         pane.on_options(serde_json::json!({ "player": "app" }));
         press(&mut pane, &[","]);
-        assert!(testing::screen_of(&pane, 80, 60).contains("this pane was opened with"));
+        assert!(testing::screen_of(&pane, 80, 90).contains("this pane was opened with"));
     }
 }
