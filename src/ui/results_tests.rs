@@ -95,6 +95,8 @@ fn clicks_choose_the_card_and_rows_but_not_headings() {
         Some(Source::Artist { .. })
     ));
     let mut second = pane(Layout::Spotify, (100, 30), Tab::All);
+    // The first click of a song only selects it.
+    click(&mut second, "Solo");
     click(&mut second, "Solo");
     let started = testing::started();
     assert!(started

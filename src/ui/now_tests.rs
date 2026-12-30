@@ -269,7 +269,7 @@ fn the_card_asks_other_hosts_only_for_a_biography() {
 #[test]
 fn a_wide_view_without_a_panel_has_the_queue_beside_the_player() {
     set(Layout::Compact, true, false);
-    let mut pane = pane(130, 30);
+    let mut pane = pane(170, 30);
     let (_, buttons) = found(&pane, "▮▮", true);
     let (x, y) = found(&pane, "Later 1", true);
     // Below its heading and column names.

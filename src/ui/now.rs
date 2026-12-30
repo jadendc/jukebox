@@ -23,7 +23,7 @@ use crate::{
 use rexkit_block::{widgets::truncate, Frame, Style};
 
 /// From this width, the queue goes beside the player.
-const SPLIT_FROM: u16 = 100;
+const SPLIT_FROM: u16 = 130;
 /// The columns that the player then asks for, which have room for the whole cover, and the fewest
 /// that are left to the queue.
 const PLAYER: u16 = 78;
