@@ -500,11 +500,11 @@ mod tests {
         // Spotify still says what it said before.
         testing::reply(200, &at_volume("d", 50));
         assert!(run(&["queued"]));
-        assert_eq!(volume(), Some(60));
+        assert_eq!(volume(), Some(55));
         // So the next press counts from what was set.
         let mut pane = crate::ui::Spotify::load();
         pane.on_key(testing::key("Up"));
-        assert_eq!(volume(), Some(70));
+        assert_eq!(volume(), Some(60));
     }
 
     #[test]

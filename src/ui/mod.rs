@@ -803,7 +803,7 @@ mod tests {
         assert_eq!(testing::started(), [["queued"], ["queued"], ["poll"]]);
         assert_eq!(
             Queue::pop(),
-            Some(vec!["volume".to_owned(), "70".to_owned()])
+            Some(vec!["volume".to_owned(), "60".to_owned()])
         );
         assert_eq!(Queue::pop(), None);
     }

@@ -31,7 +31,7 @@ const CREDIT: &str = "Content from Spotify";
 /// Where the title and artist of the wide bar start.
 const BAR_TEXT: u16 = 3 + cover::TINY + 1;
 /// The columns of the title that the volume slider leaves at least.
-const BAR_TITLE: u16 = 24;
+const BAR_TITLE: u16 = 28;
 /// Each tab: its name, its name in a narrow pane, and the player's key that does the same. The
 /// player itself has none.
 const TABS: [(&str, &str, &str); 4] = [

@@ -1,15 +1,18 @@
 //! The volume slider, on the player and in the bar under a list: `♪ ━━━━━●─────  60%`.
 //!
-//! Rex says when the mouse is pressed, let go and turned, but not when it moves. So a drag sets the
-//! volume where it starts and where it ends. Moves are followed too, should Rex ever send them.
+//! The knob takes whole cells. Between two, the line after it is heavy for half a cell, `●╾`, which
+//! doubles the places that show.
+//!
+//! Rex documents presses, releases and the wheel for a block, so a drag sets the volume where it
+//! starts and where it ends. The knob follows moves too, where Rex passes them on.
 
 use super::{chrome::bar_spans, Mode, Spotify, View, ACCENT};
 use rexkit_block::{Frame, MouseEvent, MouseKind, Span, Style};
 
 /// What a key or a turn of the wheel adds or takes.
-pub(super) const STEP: i8 = 10;
+pub(super) const STEP: i8 = 5;
 /// The fewest and the most cells of the bar.
-const CELLS: (u16, u16) = (5, 12);
+const CELLS: (u16, u16) = (5, 20);
 /// The columns around the bar: the note and its space, then a space and the number.
 const AROUND: u16 = 7;
 
@@ -70,7 +73,20 @@ impl Slider {
         }
         let dim = Style::plain().dim();
         let mut spans = vec![Span::styled("♪ ", dim.clone())];
-        spans.extend(bar_spans(u64::from(self.volume.min(100)), 100, self.cells));
+        // In halves of a cell, from the first to the last.
+        let last = u64::from(self.cells - 1);
+        let halves = u64::from(self.volume.min(100)) * 2 * last / 100;
+        let [done, rest] = bar_spans(halves / 2, last, self.cells);
+        spans.push(done);
+        if halves % 2 == 1 {
+            spans.push(Span::styled("╾", accent));
+            spans.push(Span {
+                text: rest.text.chars().skip(1).collect(),
+                ..rest
+            });
+        } else {
+            spans.push(rest);
+        }
         spans.push(Span::styled(format!(" {:>4}", self.number()), dim));
         frame.print(self.x, self.y, spans);
     }
@@ -103,9 +119,13 @@ impl Spotify {
                 self.screen.dragging = true;
                 self.set_volume(slider.at(event.x));
             }
-            MouseKind::Drag | MouseKind::Up if dragged => {
-                self.screen.dragging = event.kind == MouseKind::Drag;
-                self.set_volume(slider.at(event.x));
+            MouseKind::Up if dragged => self.set_volume(slider.at(event.x)),
+            MouseKind::Drag if dragged => {
+                self.screen.dragging = true;
+                // Only along the slider: after a release that got lost, the mouse may roam.
+                if event.y == slider.y {
+                    self.set_volume(slider.at(event.x));
+                }
             }
             _ => return false,
         }
@@ -211,7 +231,46 @@ mod tests {
             }
             assert_eq!((slider.at(0), slider.at(99)), (0, 100));
         }
-        assert_eq!([cells(11), cells(12), cells(40)], [0, 5, 12]);
+        assert_eq!([cells(11), cells(12), cells(40)], [0, 5, 20]);
+    }
+
+    fn bar_at(volume: u8, cells: u16) -> String {
+        let mut frame = Frame::new(40, 2);
+        Slider {
+            x: 1,
+            y: 1,
+            cells,
+            volume,
+        }
+        .draw(&mut frame);
+        frame.ops[0]
+            .spans
+            .iter()
+            .map(|one| one.text.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn every_step_moves_the_bar_where_it_is_long_enough() {
+        assert_eq!(bar_at(50, 11), "♪ ━━━━━●─────  50%");
+        assert_eq!(bar_at(55, 11), "♪ ━━━━━●╾────  55%");
+        assert_eq!(bar_at(100, 11), "♪ ━━━━━━━━━━● 100%");
+        for cells in 11..=CELLS.1 {
+            let bars: std::collections::BTreeSet<String> = (0..=20)
+                .map(|step| {
+                    bar_at(step * 5, cells)
+                        .chars()
+                        .take(usize::from(cells) + 2)
+                        .collect()
+                })
+                .collect();
+            assert_eq!(bars.len(), 21, "{cells}");
+        }
+        for volume in 0..=100 {
+            let shown = bar_at(volume, 12);
+            assert_eq!(shown.chars().count(), 12 + 7, "{shown}");
+            println!("{shown}");
+        }
     }
 
     #[test]
@@ -236,13 +295,15 @@ mod tests {
             mouse(&mut pane, MouseKind::Down, bar + 1, y);
             mouse(&mut pane, MouseKind::Drag, bar + 2, y);
             mouse(&mut pane, MouseKind::Drag, bar, y);
+            // Not off its row.
+            mouse(&mut pane, MouseKind::Drag, end, y - 1);
             mouse(&mut pane, MouseKind::Up, bar, y);
             assert_eq!(queued(), ["volume 0"]);
             // The wheel, anywhere over it.
             mouse(&mut pane, MouseKind::ScrollUp, slider.x, y);
             mouse(&mut pane, MouseKind::ScrollUp, end + 3, y);
             mouse(&mut pane, MouseKind::ScrollDown, bar, y);
-            assert_eq!(volume(&pane), Some(10));
+            assert_eq!(volume(&pane), Some(5));
             // Not beside it, and not a release or a move that began elsewhere.
             queued();
             for kind in [MouseKind::ScrollUp, MouseKind::Down] {
@@ -264,7 +325,7 @@ mod tests {
         mouse(&mut narrow, MouseKind::Down, slider.x, slider.y);
         assert_eq!(volume(&narrow), Some(60));
         mouse(&mut narrow, MouseKind::ScrollUp, slider.x, slider.y);
-        assert_eq!(volume(&narrow), Some(70));
+        assert_eq!(volume(&narrow), Some(65));
         // No room for the number either, and no slider in the bar of a list this narrow.
         assert!(pane(Some(60), 26).slider((26, 24)).is_none());
         for columns in [50, 60] {
