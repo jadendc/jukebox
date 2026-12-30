@@ -425,6 +425,86 @@ mod tests {
     }
 
     #[test]
+    fn each_choice_does_what_it_says() {
+        let mut pane = pane();
+        testing::program_says(true, "");
+        let says = |pane: &Spotify| {
+            let menu = pane.screen.menu.as_ref();
+            let choices = menu.map_or_else(Vec::new, |menu| pane.choices(menu));
+            choices
+                .into_iter()
+                .map(|choice| choice.1)
+                .collect::<Vec<_>>()
+        };
+        let choose = |pane: &mut Spotify, what: &str| {
+            pane.screen.view = View::Player;
+            pane.on_key(testing::key("."));
+            let at = says(pane).iter().position(|one| one == what);
+            assert!(at.is_some(), "{what}: {:?}", says(pane));
+            for _ in 0..at.unwrap_or_default() {
+                pane.on_key(testing::key("j"));
+            }
+            pane.on_key(testing::key("Enter"));
+        };
+        for what in [
+            "Play",
+            "Like",
+            "Add to queue",
+            "Copy link",
+            "Copy cover",
+            "Open in Spotify",
+        ] {
+            choose(&mut pane, what);
+            assert!(pane.screen.menu.is_none(), "{what}");
+        }
+        for (what, view) in [
+            ("Add to a playlist", View::List),
+            ("Go to artist", View::List),
+            ("About it", View::Info),
+        ] {
+            choose(&mut pane, what);
+            assert_eq!(pane.screen.view, view, "{what}");
+        }
+        // The cover's own choices, in a short pane that they scroll in.
+        choose(&mut pane, "Show the cover");
+        pane.on_mouse(testing::mouse(MouseKind::ScrollDown, 3, 5));
+        pane.on_mouse(testing::mouse(MouseKind::ScrollUp, 3, 5));
+        pane.on_key(testing::key("Up"));
+        pane.on_key(testing::key("x"));
+        pane.on_resize(100, 5);
+        pane.on_key(testing::key("Down"));
+        pane.on_key(testing::key("Down"));
+        assert!(testing::screen(&pane).contains("Open in browser"));
+        click_on(&mut pane, "Open in browser");
+        let done = started().join("\n");
+        for words in ["start spotify:track:t", "save ", "queue ", "open-url "] {
+            assert!(done.contains(words), "{words}: {done}");
+        }
+        // A show's episode goes to the show, and a playlist is followed only on a second choice.
+        pane.on_resize(100, 30);
+        let item = |kind: &str, uri: &str| Found {
+            kind: kind.to_owned(),
+            name: "N".to_owned(),
+            uri: uri.to_owned(),
+            album_uri: "spotify:show:s".to_owned(),
+            ..Found::default()
+        };
+        pane.menu_of(item("episode", "spotify:episode:e"), String::new());
+        click_on(&mut pane, "Go to album");
+        assert!(matches!(
+            pane.screen.trail.last(),
+            Some(Source::Podcast { .. })
+        ));
+        pane.menu_of(item("playlist", "spotify:playlist:q"), String::new());
+        click_on(&mut pane, "Follow or unfollow");
+        assert!(pane.screen.menu.is_some());
+        click_on(&mut pane, "choose again");
+        assert!(started().join("\n").contains("save spotify:playlist:q"));
+        pane.menu_of(item("", ""), String::new());
+        assert!(pane.screen.menu.is_none());
+    }
+
+    #[test]
     fn a_heart_fills_at_once_and_repeats_are_ignored() {
         let mut pane = pane();
         click_on(&mut pane, "♡");
