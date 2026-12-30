@@ -4,7 +4,7 @@
 #![allow(clippy::redundant_pub_crate)]
 
 use crate::{
-    api::{About, End, Found, Page, Playback, Source},
+    api::{About, Found, Page, Playback, Source, Window},
     store::{self, Lock},
     thumbs,
 };
@@ -235,15 +235,9 @@ pub(crate) struct UpNext {
     /// The song that played when this was asked for.
     pub(crate) after: String,
     pub(crate) rows: Vec<Found>,
-    /// What played before it, the oldest first.
+    /// Where it is in the playlist or album that plays.
     #[serde(default)]
-    pub(crate) before: Vec<Found>,
-    /// The song itself, to be the one before the next.
-    #[serde(default)]
-    pub(crate) now: Found,
-    /// Where what plays ends.
-    #[serde(default)]
-    pub(crate) end: End,
+    pub(crate) window: Window,
 }
 
 impl UpNext {
@@ -328,6 +322,7 @@ pub(crate) fn forget() {
         "queue.json",
         "sleep.json",
         "upnext.json",
+        "places.json",
     ] {
         let _ = fs::remove_file(store::path(name));
     }

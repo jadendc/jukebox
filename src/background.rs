@@ -4,7 +4,7 @@
 #![allow(clippy::redundant_pub_crate)]
 
 use crate::{
-    api::{self, Error, Found, Playback, Source},
+    api::{self, Error, Found, Playback, Source, Window},
     cover, desktop, info, live, lyrics, sleep, soloist,
     state::{setting, Listing, Queue, Report, UpNext, ALL},
     store::{now_ms, Lock},
@@ -20,9 +20,8 @@ const RESUME_WAIT: Duration = Duration::from_secs(1);
 /// Times to look for the song that a jump was to play.
 const LOOKS: u32 = 3;
 
-/// The most songs kept of what plays next, and of what played before.
+/// The most songs kept of what plays next.
 pub(crate) const UP_NEXT: usize = 20;
-const BEFORE: usize = 10;
 
 /// Put before a command that plays music, to play it with Soloist. It goes first, where no text of
 /// the user's can be, such as a playlist's name.
@@ -150,69 +149,44 @@ fn landed(uri: &str, before: &str) -> bool {
     false
 }
 
-/// Asks what plays after the song `after`, which the pane noted before it started this, and what
-/// played before it.
+/// Asks what plays after the song `after`, which the pane noted before it started this, and where
+/// the song is in what plays.
 fn up_next(after: &str) {
-    match api::list(&Source::Queue, 0) {
-        Ok(mut page) => {
-            let old = UpNext::load();
-            if old.after != after {
-                return;
-            }
-            page.rows.truncate(UP_NEXT);
-            let playing = Report::load().playback.filter(|now| now.uri == after);
-            let before = played_before(old.now, after);
-            let context = playing.as_ref().map(context_of).unwrap_or_default();
-            // Asked once for each, and kept when Spotify no longer says what plays.
-            let end = if context.is_empty() || context == old.end.context {
-                old.end
+    let asked = api::list(&Source::Queue, 0).and_then(|mut page| {
+        let old = UpNext::load();
+        if old.after != after {
+            return Ok(());
+        }
+        page.rows.truncate(UP_NEXT);
+        let playing = Report::load().playback.filter(|now| now.uri == after);
+        let context = playing.as_ref().map(context_of).unwrap_or_default();
+        // Kept when Spotify no longer says what plays.
+        let window = if context.is_empty() {
+            let holds = old.window.rows.iter().any(|row| row.uri == after);
+            if holds {
+                old.window
             } else {
-                api::end_of(&context).unwrap_or_default()
-            };
-            let next = UpNext {
-                after: after.to_owned(),
-                rows: page.rows,
-                before,
-                now: playing.map(|now| found(&now)).unwrap_or_default(),
-                end,
-            };
-            // Another song may have started meanwhile, or the queue changed.
-            if UpNext::load().after == after {
-                next.save();
+                Window::default()
             }
+        } else {
+            api::window(&context, after, &old.window)?
+        };
+        let next = UpNext {
+            after: after.to_owned(),
+            rows: page.rows,
+            window,
+        };
+        // Another song may have started meanwhile, or the queue changed.
+        if UpNext::load().after == after {
+            next.save();
         }
-        Err(Error::Wait(seconds)) => {
-            Report::update(|report| report.wait_until_ms = now_ms() + seconds * 1000);
-            UpNext::stale();
-        }
-        // Not asked again before the next song.
-        Err(_) => {}
+        Ok(())
+    });
+    // Any other failure is not asked about again before the next song.
+    if let Err(Error::Wait(seconds)) = asked {
+        Report::update(|report| report.wait_until_ms = now_ms() + seconds * 1000);
+        UpNext::stale();
     }
-}
-
-/// What the song plays in. The player on this computer does not say, so Spotify is asked then.
-fn context_of(playing: &Playback) -> String {
-    if !playing.context.is_empty() {
-        return playing.context.clone();
-    }
-    let told = api::playback().ok().flatten();
-    told.filter(|told| told.uri == playing.uri)
-        .map(|told| told.context)
-        .unwrap_or_default()
-}
-
-/// What played before the song `after`: what Spotify says, and the song `seen` last here, which it
-/// leaves out when that was skipped early.
-fn played_before(seen: Found, after: &str) -> Vec<Found> {
-    let mut before = api::played().unwrap_or_default();
-    let missing = before.last().is_none_or(|last| last.uri != seen.uri);
-    if !seen.uri.is_empty() && missing {
-        before.push(seen);
-    }
-    while before.last().is_some_and(|last| last.uri == after) {
-        before.pop();
-    }
-    before.split_off(before.len().saturating_sub(BEFORE))
 }
 
 /// The song that plays, as a row.
@@ -227,6 +201,17 @@ pub(crate) fn found(playback: &Playback) -> Found {
         image: playback.thumb.clone(),
         ..Found::default()
     }
+}
+
+/// What the song plays in. The player on this computer does not say, so Spotify is asked then.
+fn context_of(playing: &Playback) -> String {
+    if !playing.context.is_empty() {
+        return playing.context.clone();
+    }
+    let told = api::playback().ok().flatten();
+    told.filter(|told| told.uri == playing.uri)
+        .map(|told| told.context)
+        .unwrap_or_default()
 }
 
 /// Does the queued commands, one at a time, so that they arrive in order.
@@ -892,126 +877,113 @@ mod tests {
         assert!(Report::load().wait_until_ms > now_ms());
     }
 
+    /// A page of `count` songs from `from` of a list of `total`.
+    fn songs(from: u32, count: u32, total: u32) -> String {
+        let items: Vec<String> = (from..from + count)
+            .map(|n| {
+                format!(r#"{{"item":{{"type":"track","name":"{n}","uri":"spotify:track:{n}"}}}}"#)
+            })
+            .collect();
+        format!(r#"{{"total":{total},"items":[{}]}}"#, items.join(","))
+    }
+
     #[test]
-    fn asks_what_played_before_and_where_it_ends_once() {
+    fn keeps_the_window_of_the_playlist_around_the_song() {
         testing::login();
-        report_playing("spotify:album:z");
-        let played = |ids: &[&str]| {
-            let item = |id: &&str| {
-                format!(
-                    r#"{{"track":{{"type":"track","name":"{id}","uri":"spotify:track:{id}"}}}}"#
-                )
-            };
-            let items: Vec<String> = ids.iter().map(item).collect();
-            format!(r#"{{"items":[{}]}}"#, items.join(","))
-        };
-        let note = |after: &str| {
-            let mut next = UpNext::load();
-            next.after = after.to_owned();
-            next.save();
-        };
-        note("spotify:track:a");
-        testing::reply(200, r#"{"queue":[]}"#);
-        // The newest first.
-        testing::reply(200, &played(&["a", "y", "x"]));
-        testing::reply(200, r#"{"name":"Z","tracks":{"total":9}}"#);
-        testing::reply(
-            200,
-            r#"{"items":[{"uri":"spotify:track:8"},{"uri":"spotify:track:9"}]}"#,
-        );
-        assert!(run(&["up-next", "spotify:track:a"]));
-        let kept = UpNext::load();
-        let names =
-            |rows: &[api::Found]| rows.iter().map(|row| row.name.clone()).collect::<String>();
-        // The song that plays is not also one before.
-        assert_eq!(names(&kept.before), "xy");
+        testing::reply(200, r#"{"name":"Mix"}"#);
+        for page in 0..2 {
+            testing::reply(200, &songs(page * 50, 50, 300));
+        }
+        testing::reply(200, &songs(40, 50, 300));
+        let window = api::window(MIX_URI, "spotify:track:60", &api::Window::default());
+        let window = window.unwrap_or_default();
         assert_eq!(
-            (kept.end.name.as_str(), kept.end.last.as_str()),
-            ("Z", "spotify:track:9")
+            (window.name.as_str(), window.at, window.total),
+            ("Mix", 60, 300)
         );
+        assert_eq!(window.rows.first().map(|row| row.at), Some(40));
         assert!(urls()
             .last()
-            .is_some_and(|url| url.ends_with("limit=2&offset=7")));
-        // The next song of the same album: the one seen last is before it, though Spotify leaves
-        // a skipped song out, and the end is not asked for again.
-        report_playing_song("spotify:album:z", "spotify:track:b");
-        note("spotify:track:b");
+            .is_some_and(|url| url.ends_with("limit=50&offset=40")));
+        // The next song is in it already.
         let asked = testing::requests().len();
-        testing::reply(200, r#"{"queue":[]}"#);
-        testing::reply(200, &played(&["y"]));
-        assert!(run(&["up-next", "spotify:track:b"]));
-        assert_eq!(testing::requests().len(), asked + 2);
-        assert_eq!(names(&UpNext::load().before), "yS");
+        let next = api::window(MIX_URI, "spotify:track:61", &window).unwrap_or_default();
+        assert_eq!((next.at, testing::requests().len()), (61, asked));
+        // Far from there, its place is known, so one page is enough.
+        testing::reply(200, &songs(0, 50, 300));
+        let back = api::window(MIX_URI, "spotify:track:2", &next).unwrap_or_default();
+        assert_eq!((back.at, testing::requests().len()), (2, asked + 1));
+        // What has no order, or may not be read, has none.
+        let none = api::Window::default();
+        assert_eq!(
+            api::window("spotify:artist:a", "u", &none),
+            Ok(none.clone())
+        );
+        testing::reply(403, "");
+        assert_eq!(api::window("spotify:album:z", "u", &none), Ok(none));
+    }
+
+    #[test]
+    fn looks_again_in_a_list_that_was_changed_and_keeps_places_of_what_it_cannot_read() {
+        testing::login();
+        let liked = "spotify:user:me:collection";
+        testing::reply(
+            200,
+            r#"{"total":2,"items":[{"track":null},{"track":{"type":"track","uri":"b"}}]}"#,
+        );
+        testing::reply(
+            200,
+            r#"{"total":2,"items":[{"track":null},{"track":{"type":"track","uri":"b"}}]}"#,
+        );
+        let window = api::window(liked, "b", &api::Window::default()).unwrap_or_default();
+        assert_eq!(
+            (window.name.as_str(), window.at, window.rows.len()),
+            ("Liked Songs", 1, 1)
+        );
+        // It moved to the front.
+        let moved = r#"{"total":1,"items":[{"track":{"type":"track","uri":"b"}}]}"#;
+        testing::reply(200, r#"{"total":1,"items":[]}"#);
+        testing::reply(200, moved);
+        testing::reply(200, moved);
+        let none = api::Window::default();
+        assert_eq!(
+            api::window(liked, "b", &none).map(|window| window.at),
+            Ok(0)
+        );
+    }
+
+    fn report_playing(context: &str) {
+        Report::update(|report| {
+            report.playback = Some(Playback {
+                uri: "spotify:track:1".to_owned(),
+                context: context.to_owned(),
+                ..Playback::default()
+            });
+        });
+        let mut next = UpNext::load();
+        next.after = "spotify:track:1".to_owned();
+        next.save();
     }
 
     #[test]
     fn asks_for_the_context_that_the_player_here_does_not_tell() {
         testing::login();
         report_playing("");
-        let mut next = UpNext::load();
-        next.after = "spotify:track:a".to_owned();
-        next.save();
         testing::reply(200, r#"{"queue":[]}"#);
-        testing::reply(200, r#"{"items":[]}"#);
         testing::reply(
             200,
-            r#"{"item":{"type":"track","name":"S","uri":"spotify:track:a"},"context":{"uri":"spotify:album:z"}}"#,
-        );
-        testing::reply(200, r#"{"name":"Z","tracks":{"total":1}}"#);
-        testing::reply(200, r#"{"items":[{"uri":"spotify:track:a"}]}"#);
-        assert!(run(&["up-next", "spotify:track:a"]));
-        assert_eq!(UpNext::load().end.name, "Z");
-    }
-
-    fn report_playing(context: &str) {
-        report_playing_song(context, "spotify:track:a");
-    }
-
-    fn report_playing_song(context: &str, uri: &str) {
-        Report::update(|report| {
-            report.playback = Some(Playback {
-                title: "S".to_owned(),
-                uri: uri.to_owned(),
-                context: context.to_owned(),
-                ..Playback::default()
-            });
-        });
-    }
-
-    #[test]
-    fn finds_the_end_of_liked_songs_and_of_a_playlist() {
-        testing::login();
-        let last = r#"{"items":[{"track":{"uri":"p"}},{"track":{"uri":"q"}}]}"#;
-        testing::reply(200, r#"{"total":2}"#);
-        testing::reply(200, last);
-        let end = api::end_of("spotify:user:me:collection").unwrap_or_default();
-        assert_eq!(
-            (
-                end.name.as_str(),
-                end.before_last.as_str(),
-                end.last.as_str()
-            ),
-            ("Liked Songs", "p", "q")
+            r#"{"item":{"type":"track","name":"S","uri":"spotify:track:1"},"context":{"uri":"spotify:playlist:p"}}"#,
         );
         testing::reply(200, r#"{"name":"Mix"}"#);
-        testing::reply(200, r#"{"total":1}"#);
-        testing::reply(200, r#"{"items":[{"item":{"uri":"only"}}]}"#);
-        let end = api::end_of(MIX_URI).unwrap_or_default();
-        assert_eq!(
-            (
-                end.name.as_str(),
-                end.before_last.as_str(),
-                end.last.as_str()
-            ),
-            ("Mix", "", "only")
-        );
-        // What may not be read has no known end, and what has no order has none either.
-        testing::reply(403, "");
-        assert_eq!(api::end_of(MIX_URI).map(|end| end.last), Ok(String::new()));
-        assert_eq!(
-            api::end_of("spotify:artist:a").map(|end| end.last),
-            Ok(String::new())
-        );
+        testing::reply(200, &songs(0, 3, 3));
+        testing::reply(200, &songs(0, 3, 3));
+        assert!(run(&["up-next", "spotify:track:1"]));
+        assert_eq!(UpNext::load().window.name, "Mix");
+        // Once Spotify says nothing of it, it is kept.
+        testing::reply(200, r#"{"queue":[]}"#);
+        testing::reply(204, "");
+        assert!(run(&["up-next", "spotify:track:1"]));
+        assert_eq!(UpNext::load().window.name, "Mix");
     }
 
     const MIX_URI: &str = "spotify:playlist:p";

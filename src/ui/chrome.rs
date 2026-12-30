@@ -34,11 +34,12 @@ pub(super) const BAR_TEXT: u16 = 3 + cover::TINY + 1;
 const BAR_TITLE: u16 = 28;
 /// Each tab: its name, its name in a narrow pane, and the player's key that does the same. The
 /// player itself has none.
-const TABS: [(&str, &str, &str); 4] = [
+const TABS: [(&str, &str, &str); 5] = [
     (" Now ", " Now ", ""),
     (" Search ", " Find ", "/"),
     (" Library ", " Lib ", "b"),
     (" Queue ", " Queue ", "q"),
+    (" History ", " Hist ", "h"),
 ];
 
 /// A block in the accent color. Both colors are set, so that it reads on any theme.
@@ -141,6 +142,8 @@ fn tabs(pane: u16) -> impl Iterator<Item = (u16, &'static str, &'static str)> {
     let mut x = 3;
     TABS.iter().map_while(move |&(name, short, key)| {
         let label = if pane < NARROW { short } else { name };
+        // Without the space around them, all of them fit in a very narrow pane.
+        let label = if pane < 37 { label.trim() } else { label };
         let at = x;
         // No label is near the limits of `u16`.
         x += u16::try_from(width(label)).unwrap_or(0) + 1;
@@ -158,6 +161,7 @@ impl Spotify {
             None | Some(Source::Search { .. }) => "/",
             Some(Source::Library) => "b",
             Some(Source::Queue) => "q",
+            Some(Source::Recent) => "h",
             Some(_) => "",
         }
     }
@@ -532,11 +536,11 @@ mod tests {
                     assert_eq!(pane.current_tab(), key, "{columns} {label}");
                 }
             }
-            assert_eq!(tabs(columns).count(), 4);
+            assert_eq!(tabs(columns).count(), 5);
             pane.on_mouse(testing::mouse(MouseKind::Down, 3, TAB_ROW));
             assert_eq!(pane.screen.view, View::Player);
         }
-        assert_eq!(tabs(20).count(), 2);
+        assert_eq!(tabs(20).count(), 3);
         // Not on the lyrics or the form, which have none.
         let mut pane = playing();
         pane.on_key(testing::key("l"));

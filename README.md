@@ -71,6 +71,7 @@ Tabs on top lead to what is playing (Now), search, your library and the queue. C
 | `y` | Copy the link |
 | `z` | Sleep timer: off, 15, 30, 45, 60 minutes |
 | `l` | Lyrics |
+| `h` | History |
 | `g`, `w` | About the song, about the artist |
 | `r` | Refresh |
 
@@ -109,9 +110,10 @@ Unfollowing a playlist of your own is how Spotify deletes it.
 ## Features
 
 - Search for songs, albums, artists, playlists, podcasts, episodes and audiobooks.
+- A History tab (`h`): the songs played last, as Spotify keeps them, which leaves out those skipped early and shows each once.
 - Your library: liked songs, saved albums, followed artists, recently played, top songs and artists, saved episodes, podcasts, audiobooks and playlists. More rows load as you reach the bottom. Sort and filter cover up to the first 500.
 - Playlists: make one (private), add, remove and move songs, and change the name, description, public or private, and cover.
-- The queue, and a choice of device. A tall player also has a timeline under it: what played before, the song that plays (`▸`), and what plays next. Scroll it with the wheel or `j` and `k`; it returns when the song changes. Click a song to play it, or the heading to open the queue. With shuffle off, a line marks where the playlist, album or Liked Songs ends. The songs before come from Spotify's recently played, which leaves out what was skipped early. A song picked from the queue, there or in its list, plays at once: within the playlist or album if that has it, and else followed by the songs listed after it.
+- The queue, and a choice of device. A tall player also lists the songs around the one that plays (`▸`): those of the playlist, album or Liked Songs, in its own order and numbered. Scroll with the wheel or `j` and `k`; it returns when the song changes. Click a song to play it, or the heading to open the queue. A line marks where the list ends, when its last song shows. With shuffle on, the songs before stay in the list's order under "Earlier in …", and what follows is the queue, under "Up next · shuffled"; without a playlist or album, only the queue shows. A song picked from the queue, there or in its list, plays at once: within the playlist or album if that has it, and else followed by the songs listed after it.
 - A song from a playlist or album plays within it, and a liked one within Liked Songs. Recently played, top songs, and episodes go on with the next 50 of their list.
 - Episodes go on from where you left them.
 - A sleep timer that pauses the music.

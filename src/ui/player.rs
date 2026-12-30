@@ -446,6 +446,10 @@ impl Spotify {
                 self.screen.trail.clear();
                 self.open(Source::Queue);
             }
+            "h" => {
+                self.screen.trail.clear();
+                self.open(Source::Recent);
+            }
             "a" => self.open_album(),
             "t" => self.open_artist(),
             "l" => self.show(View::Lyrics),

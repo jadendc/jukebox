@@ -2,6 +2,7 @@
 
 use super::{clean, is_saved, player, send, thumb_url, Error, API};
 use crate::auth;
+use crate::store;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -372,78 +373,175 @@ fn about(source: &Source) -> Option<About> {
     })
 }
 
-/// Where the music of a playlist, album or Liked Songs ends, in Spotify's own order.
+/// The songs of a playlist, album or Liked Songs around one of them, in its own order.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct End {
+pub(crate) struct Window {
     pub(crate) context: String,
     pub(crate) name: String,
-    /// The last song, and the one before it, which is empty without one.
-    pub(crate) last: String,
-    pub(crate) before_last: String,
+    /// All the songs of it.
+    pub(crate) total: u32,
+    /// Where the song is, counted from 0.
+    pub(crate) at: u32,
+    /// Each with its place in `at`.
+    pub(crate) rows: Vec<Found>,
 }
 
-/// The songs played last, the oldest first. Spotify leaves out what was skipped early.
-pub(crate) fn played() -> Result<Vec<Found>, Error> {
-    let url = format!("{API}/me/player/recently-played?limit={PLAYED}");
-    let body = send("GET", &url, None)?;
-    let mut rows = library_page(&body, Some("track"), 0, PLAYED).rows;
-    rows.reverse();
-    Ok(rows)
+/// What is known of where each song of a context is, so that it is only looked through once.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Places {
+    context: String,
+    name: String,
+    total: u32,
+    /// The address of each song from the first on, as far as it was looked.
+    uris: Vec<String>,
 }
 
-/// The name of a playlist, album or Liked Songs, and its last two songs. They are left empty where
-/// there is no order to end, or it may not be read.
-pub(crate) fn end_of(context: &str) -> Result<End, Error> {
-    let mut end = End {
-        context: context.to_owned(),
-        ..End::default()
-    };
-    match last_two(context, &mut end) {
-        Ok(()) | Err(Error::Other(_)) => Ok(end),
-        Err(err) => Err(err),
+/// The songs shown before the one sought, the pages of them, and the most that are looked through.
+const BEHIND: u32 = 20;
+const FARTHEST: usize = 1000;
+
+impl Places {
+    /// The place of `uri` that is nearest to `near`, as a song may be there twice.
+    fn find(&self, uri: &str, near: u32) -> Option<u32> {
+        let places = self.uris.iter().zip(0_u32..);
+        let found = places.filter(|(one, _)| *one == uri).map(|(_, at)| at);
+        found.min_by_key(|at| at.abs_diff(near))
     }
 }
 
-fn last_two(context: &str, end: &mut End) -> Result<(), Error> {
-    let get = |path: String| send("GET", &format!("{API}/{path}"), None);
-    let total = |body: &Value| body["total"].as_u64().unwrap_or_default();
-    let (name, songs, count) = if context.ends_with(":collection") {
-        let count = total(&get("me/tracks?limit=1".to_owned())?);
-        ("Liked Songs".to_owned(), "me/tracks?".to_owned(), count)
+/// The path of the songs of `context`. `None` where they have no order of their own.
+fn songs_of(context: &str) -> Option<String> {
+    if context.ends_with(":collection") {
+        Some("me/tracks?".to_owned())
     } else if context.starts_with("spotify:album:") {
-        let album = get(format!("albums/{}", id(context)))?;
-        let songs = format!("albums/{}/tracks?", id(context));
-        (text(&album["name"]), songs, total(&album["tracks"]))
-    } else if context.contains(":playlist:") {
-        let playlist = format!("playlists/{}", id(context));
-        let name = text(&get(format!("{playlist}?fields=name"))?["name"]);
-        let count = total(&get(format!("{playlist}/items?fields=total&limit=1"))?);
-        let songs = format!("{playlist}/items?fields=items(item(uri))&");
-        (name, songs, count)
+        Some(format!("albums/{}/tracks?", id(context)))
     } else {
-        return Ok(());
-    };
-    let offset = count.saturating_sub(2);
-    let body = get(format!("{songs}limit=2&offset={offset}"))?;
-    let mut uris = body["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|one| {
-            let song = [&one["item"], &one["track"], one];
-            song.iter().find_map(|song| song["uri"].as_str())
-        })
-        .rev();
-    uris.next().unwrap_or_default().clone_into(&mut end.last);
-    uris.next()
-        .unwrap_or_default()
-        .clone_into(&mut end.before_last);
-    end.name = name;
-    Ok(())
+        let list = context.contains(":playlist:");
+        list.then(|| format!("playlists/{}/items?", id(context)))
+    }
 }
 
-/// The most songs asked for that played before.
-const PLAYED: u32 = 10;
+fn name_of(context: &str) -> Result<String, Error> {
+    let path = if context.starts_with("spotify:album:") {
+        format!("albums/{}", id(context))
+    } else if context.contains(":playlist:") {
+        format!("playlists/{}?fields=name", id(context))
+    } else {
+        return Ok("Liked Songs".to_owned());
+    };
+    Ok(text(&send("GET", &format!("{API}/{path}"), None)?["name"]))
+}
+
+/// A page of the songs from `offset`, and how many there are. What can't be read keeps its place.
+fn songs_at(path: &str, offset: u32) -> Result<(u32, Vec<Found>), Error> {
+    let url = format!("{API}/{path}limit={LIBRARY_PAGE}&offset={offset}");
+    let body = send("GET", &url, None)?;
+    let total = body["total"]
+        .as_u64()
+        .and_then(|total| total.try_into().ok());
+    let items = body["items"].as_array().into_iter().flatten();
+    let rows = items
+        .zip(offset..)
+        .map(|(one, at)| {
+            let song = ["item", "track"].iter().find_map(|field| one.get(field));
+            let found = row(song.unwrap_or(one)).unwrap_or_default();
+            Found { at, ..found }
+        })
+        .collect();
+    Ok((total.unwrap_or_default(), rows))
+}
+
+/// The window around `uri`. `old` is the one before, kept while it still reaches far enough. Empty
+/// when `context` has no order, may not be read or doesn't hold the song.
+pub(crate) fn window(context: &str, uri: &str, old: &Window) -> Result<Window, Error> {
+    if old.context == context {
+        let near = old.rows.iter().filter(|row| row.uri == uri);
+        if let Some(row) = near.min_by_key(|row| row.at.abs_diff(old.at + 1)) {
+            let behind = old.rows.first().map_or(0, |first| first.at);
+            let ahead = old.rows.last().map_or(0, |last| last.at);
+            let reaches = (behind == 0 || row.at >= behind + 3)
+                && (ahead + 1 >= old.total || ahead >= row.at + 10);
+            if reaches {
+                return Ok(Window {
+                    at: row.at,
+                    ..old.clone()
+                });
+            }
+        }
+    }
+    let Some(path) = songs_of(context) else {
+        return Ok(Window::default());
+    };
+    let near = if old.context == context {
+        old.at + 1
+    } else {
+        0
+    };
+    // Looked for again from the start when it is not where it was, as the list was changed.
+    for again in [false, true] {
+        match look(context, &path, uri, near, again) {
+            Ok(Some(window)) => return Ok(window),
+            Ok(None) => {}
+            Err(Error::Other(_)) => break,
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(Window::default())
+}
+
+fn look(
+    context: &str,
+    path: &str,
+    uri: &str,
+    near: u32,
+    again: bool,
+) -> Result<Option<Window>, Error> {
+    let file = store::path("places.json");
+    let kept: Option<Places> = store::read(&file);
+    let mut places = match kept.filter(|kept| !again && kept.context == context) {
+        Some(places) => places,
+        None => Places {
+            context: context.to_owned(),
+            name: name_of(context)?,
+            total: u32::MAX,
+            uris: Vec::new(),
+        },
+    };
+    let mut looked = false;
+    let at = loop {
+        if let Some(at) = places.find(uri, near) {
+            break Some(at);
+        }
+        let from = places.uris.len();
+        let all = usize::try_from(places.total).unwrap_or(usize::MAX);
+        if from >= all.min(FARTHEST) {
+            break None;
+        }
+        let (total, rows) = songs_at(path, u32::try_from(from).unwrap_or(u32::MAX))?;
+        places.total = if rows.is_empty() { 0 } else { total };
+        places.uris.extend(rows.into_iter().map(|row| row.uri));
+        looked = true;
+    };
+    if looked {
+        let _ = store::write(&file, &places);
+    }
+    let Some(at) = at else {
+        return Ok(None);
+    };
+    let (total, mut rows) = songs_at(path, at.saturating_sub(BEHIND))?;
+    if !rows.iter().any(|row| row.at == at && row.uri == uri) {
+        return Ok(None);
+    }
+    rows.retain(|row| !row.uri.is_empty());
+    Ok(Some(Window {
+        context: context.to_owned(),
+        name: places.name,
+        total,
+        at,
+        rows,
+    }))
+}
+
 /// The pages of a playlist or album that are looked through for a song.
 const PAGES_LOOKED_THROUGH: u32 = 4;
 
