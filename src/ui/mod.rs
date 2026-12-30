@@ -9,6 +9,7 @@ mod chrome;
 mod columns;
 mod edit;
 mod help;
+mod info;
 mod list;
 mod lyrics;
 mod player;
@@ -59,6 +60,8 @@ enum View {
     Player,
     List,
     Lyrics,
+    /// The page of a song or artist.
+    Info,
 }
 
 /// What the keys do in a list.
@@ -116,6 +119,18 @@ struct Screen {
     scroll: i16,
     #[serde(default)]
     scrolled: String,
+    /// The pages of songs and artists opened one from another, the one that shows last.
+    #[serde(default)]
+    pages: Vec<String>,
+    /// The view that they were opened from, and that a list opened from one returns to.
+    #[serde(default)]
+    from: View,
+    #[serde(default)]
+    returns: Option<usize>,
+    #[serde(default)]
+    page_top: u16,
+    #[serde(default)]
+    picked: usize,
     /// The mouse was pressed on the volume slider and hasn't been let go.
     #[serde(default)]
     dragging: bool,
@@ -428,6 +443,14 @@ impl Spotify {
             return false;
         }
         let slept = match event.key.as_str() {
+            "g" => {
+                self.song_page();
+                return true;
+            }
+            "w" => {
+                self.artist_page();
+                return true;
+            }
             "?" => {
                 self.screen.help = true;
                 self.screen.help_top = 0;
@@ -580,6 +603,7 @@ impl RexBlock for Spotify {
             View::List if matches!(self.screen.mode, Mode::Edit(_)) => self.draw_edit(frame),
             View::List => self.draw_list(frame),
             View::Lyrics => self.draw_lyrics(frame),
+            View::Info => self.draw_info(frame),
         }
     }
 
@@ -594,7 +618,7 @@ impl RexBlock for Spotify {
                 self.want_up_next();
             }
             View::Lyrics => self.want_lyrics(),
-            View::List => {}
+            View::List | View::Info => {}
         }
         self.poll();
     }
@@ -618,6 +642,7 @@ impl RexBlock for Spotify {
             _ if event.ctrl || event.alt => {}
             View::Player => self.player_key(&event.key),
             View::Lyrics => self.lyrics_key(&event.key),
+            View::Info => self.info_key(&event.key),
         }
     }
 
@@ -644,6 +669,9 @@ impl RexBlock for Spotify {
         {
             self.disarm();
         }
+        if self.screen.view == View::Info {
+            return self.info_mouse(&event);
+        }
         // Both, so that each hears that its drag has ended.
         let seeks = self.seek_mouse(&event);
         if self.volume_mouse(&event) || seeks {
@@ -660,7 +688,7 @@ impl RexBlock for Spotify {
             View::List if self.click_list_footer(&event) => {}
             View::List if matches!(self.screen.mode, Mode::Edit(_)) => self.edit_mouse(&event),
             View::List => self.list_mouse(&event),
-            View::Lyrics => {}
+            View::Lyrics | View::Info => {}
         }
     }
 

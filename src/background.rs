@@ -5,7 +5,7 @@
 
 use crate::{
     api::{self, Error, Found, Playback, Source},
-    cover, desktop, live, lyrics, sleep, soloist,
+    cover, desktop, info, live, lyrics, sleep, soloist,
     state::{setting, Listing, Queue, Report, UpNext, ALL},
     store::{now_ms, Lock},
     sys, thumbs,
@@ -59,6 +59,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
             refresh(done.err());
         }
         ["up-next", after] => up_next(after),
+        ["info", uri] => info::fetch(uri),
         ["thumbs", ref urls @ ..] => thumbs::fetch(urls),
         ["queued"] => drain(),
         [HERE, ref command @ ..] => return play_here(command),

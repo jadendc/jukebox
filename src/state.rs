@@ -320,6 +320,9 @@ pub(crate) fn forget() {
     for name in [
         "cover.json",
         "cover.png",
+        "info.json",
+        "photo.json",
+        "photo.png",
         "lyrics.json",
         "lyrics-asked.json",
         "queue.json",

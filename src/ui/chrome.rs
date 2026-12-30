@@ -24,12 +24,12 @@ use rexkit_block::{
 
 pub(super) const TAB_ROW: u16 = 1;
 /// Below this width, tabs have shorter names and the bar under a list is one row.
-const NARROW: u16 = 60;
+pub(super) const NARROW: u16 = 60;
 /// A shorter pane has no bar under its lists.
 const BAR_FROM_HEIGHT: u16 = 14;
 const CREDIT: &str = "Content from Spotify";
 /// Where the title and artist of the wide bar start.
-const BAR_TEXT: u16 = 3 + cover::TINY + 1;
+pub(super) const BAR_TEXT: u16 = 3 + cover::TINY + 1;
 /// The columns of the title that the volume slider leaves at least.
 const BAR_TITLE: u16 = 28;
 /// Each tab: its name, its name in a narrow pane, and the player's key that does the same. The
@@ -323,8 +323,10 @@ impl Spotify {
         if event.y == self.size.1 - rows {
             if let Some(command) = clicked(&self.bar_buttons(self.size.0), event.x) {
                 self.command(command);
+                return true;
             }
         }
+        self.click_bar_names(event.x, event.y);
         true
     }
 }
@@ -576,7 +578,7 @@ mod tests {
         // A click on the empty row or the bar chooses no song.
         let before = testing::started().len();
         for y in 20..23 {
-            pane.on_mouse(testing::mouse(MouseKind::Down, 10, y));
+            pane.on_mouse(testing::mouse(MouseKind::Down, 1, y));
         }
         assert_eq!(testing::started().len(), before);
     }

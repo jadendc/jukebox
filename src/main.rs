@@ -16,6 +16,7 @@ mod auth;
 mod background;
 mod cover;
 mod desktop;
+mod info;
 mod install;
 mod live;
 mod lyrics;
@@ -139,6 +140,9 @@ mod tests {
             "tokens.json",
             "cover.json",
             "cover.png",
+            "info.json",
+            "photo.json",
+            "photo.png",
             "lyrics.json",
             "lyrics-asked.json",
             "queue.json",

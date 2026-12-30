@@ -86,6 +86,11 @@ fn snapshot(state: &Value, device_id: &str, now: u64) -> Option<Playback> {
     Some(Playback {
         title: name_of(item),
         artist_name: artists.first().cloned().unwrap_or_default(),
+        artists: artists
+            .iter()
+            .cloned()
+            .zip(creators.iter().map(|one| text(&one["entity"]["uri"])))
+            .collect(),
         // An episode has a show, and no artists.
         artist: if artists.is_empty() {
             name_of(parent)

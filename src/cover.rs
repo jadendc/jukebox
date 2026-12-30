@@ -37,6 +37,9 @@ pub(crate) struct Cover {
     /// Whether `cover.png` has this picture.
     #[serde(default)]
     png: bool,
+    /// Whether this is the photo of an artist's page, which is kept apart from the song's cover.
+    #[serde(default)]
+    photo: bool,
 }
 
 /// Whether to get covers as pictures. On unless the user turned it off.
@@ -83,7 +86,12 @@ pub(crate) fn key(url: &str) -> String {
 
 impl Cover {
     pub(crate) fn load() -> Self {
-        store::read(&store::path("cover.json")).unwrap_or_default()
+        Self::load_as(false)
+    }
+
+    pub(crate) fn load_as(photo: bool) -> Self {
+        let file = format!("{}.json", name(photo));
+        store::read(&store::path(&file)).unwrap_or_default()
     }
 
     /// `shows_pictures` says that the block's Lua can, and understands the marker.
@@ -95,7 +103,7 @@ impl Cover {
         if shows_pictures && self.png && pictures() {
             // The rows of characters that the picture replaces, and the space it has.
             let rows = PIXELS / 2;
-            let path = store::path("cover.png");
+            let path = store::path(&format!("{}.png", name(self.photo)));
             let marker = format!(
                 "{MARKER} {rows} {COLUMNS} {rows} {} {}",
                 key(&self.url),
@@ -164,22 +172,40 @@ fn color([red, green, blue]: [u8; 3]) -> String {
     format!("#{red:02x}{green:02x}{blue:02x}")
 }
 
+/// The name of the files that a picture is kept in.
+const fn name(photo: bool) -> &'static str {
+    if photo {
+        "photo"
+    } else {
+        "cover"
+    }
+}
+
 /// Writes the picture at its full size, for Rex to show. Says whether it did.
-fn save_png(picture: &Picture) -> bool {
-    picture
-        .png()
-        .is_some_and(|png| store::write_bytes(&store::path("cover.png"), &png).is_ok())
+fn save_png(picture: &Picture, photo: bool) -> bool {
+    picture.png().is_some_and(|png| {
+        store::write_bytes(&store::path(&format!("{}.png", name(photo))), &png).is_ok()
+    })
 }
 
 /// Gets the cover, unless it is the one already kept. Without it, the player has no picture.
 pub(crate) fn fetch(url: &str) {
-    let kept = Cover::load();
+    fetch_as(url, false);
+}
+
+/// The same for the photo of an artist.
+pub(crate) fn fetch_photo(url: &str) {
+    fetch_as(url, true);
+}
+
+fn fetch_as(url: &str, photo: bool) {
+    let kept = Cover::load_as(photo);
     let complete = kept.rgb().len() == BYTES && (kept.png || !pictures());
     if kept.url == url && complete {
         return;
     }
     if let Some(jpeg) = download(url) {
-        keep(url, &jpeg);
+        keep(url, &jpeg, photo);
     }
 }
 
@@ -195,7 +221,7 @@ pub(crate) fn download(url: &str) -> Option<Vec<u8>> {
     Some(jpeg)
 }
 
-fn keep(url: &str, jpeg: &[u8]) {
+fn keep(url: &str, jpeg: &[u8], photo: bool) {
     let Some(picture) = Picture::decode(jpeg) else {
         return;
     };
@@ -204,9 +230,11 @@ fn keep(url: &str, jpeg: &[u8]) {
         url: url.to_owned(),
         pixels: STANDARD.encode(small),
         // Before `cover.json`, which says that it is there.
-        png: pictures() && save_png(&picture),
+        png: pictures() && save_png(&picture, photo),
+        photo,
     };
-    let _ = store::write(&store::path("cover.json"), &cover);
+    let file = format!("{}.json", name(photo));
+    let _ = store::write(&store::path(&file), &cover);
 }
 
 #[cfg(test)]
@@ -252,9 +280,9 @@ mod tests {
 
     #[test]
     fn keeps_a_picture_shrunk_and_ignores_other_bytes() {
-        keep("url", b"not a picture");
+        keep("url", b"not a picture", false);
         assert_eq!(Cover::load().url, "");
-        keep("url", &jpeg(64));
+        keep("url", &jpeg(64), false);
         let cover = Cover::load();
         assert_eq!((cover.url.as_str(), cover.rgb().len()), ("url", BYTES));
     }
@@ -265,6 +293,7 @@ mod tests {
             url: String::new(),
             pixels: STANDARD.encode([255, 0, 16].repeat(BYTES / 3)),
             png: false,
+            photo: false,
         };
         let mut frame = Frame::new(80, 24);
         cover.draw(&mut frame, 3, 1, true);
@@ -292,6 +321,7 @@ mod tests {
             url: String::new(),
             pixels: STANDARD.encode(rgb),
             png: false,
+            photo: false,
         };
         let mut frame = Frame::new(80, 24);
         cover.draw(&mut frame, 1, 1, false);
@@ -305,7 +335,7 @@ mod tests {
 
     #[test]
     fn keeps_the_picture_at_full_size_and_marks_its_place() {
-        keep("https://i.scdn.co/image/ab12", &jpeg(300));
+        keep("https://i.scdn.co/image/ab12", &jpeg(300), false);
         let png = image::open(store::path("cover.png")).map(|png| (png.width(), png.height()));
         assert_eq!(png.ok(), Some((300, 300)));
         let cover = Cover::load();
@@ -330,7 +360,7 @@ mod tests {
         assert!(set_pictures(false).is_ok());
         assert!(set_pictures(false).is_ok());
         assert!(!pictures());
-        keep("url", &jpeg(64));
+        keep("url", &jpeg(64), false);
         assert!(!store::path("cover.png").exists());
         assert!(set_pictures(true).is_ok());
         assert!(set_pictures(true).is_ok());
@@ -352,7 +382,7 @@ mod tests {
 
         // A cover kept while pictures were off has none, so it is fetched again when they are on.
         assert!(set_pictures(false).is_ok());
-        keep(url, &jpeg(64));
+        keep(url, &jpeg(64), false);
         fetch(url);
         assert_eq!(testing::requests().len(), 2);
         assert!(set_pictures(true).is_ok());

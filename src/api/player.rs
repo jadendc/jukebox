@@ -14,6 +14,9 @@ pub(crate) struct Playback {
     /// The first artist's name, which may have a comma in it. Empty for an episode.
     #[serde(default)]
     pub(crate) artist_name: String,
+    /// Each artist's name and URI.
+    #[serde(default)]
+    pub(crate) artists: Vec<(String, String)>,
     pub(crate) playing: bool,
     pub(crate) progress_ms: u64,
     pub(crate) duration_ms: u64,
@@ -121,6 +124,12 @@ fn parse(body: &Value) -> Option<Playback> {
         title: text(&item["name"]),
         artist,
         artist_name: text(&item["artists"][0]["name"]),
+        artists: item["artists"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|artist| (text(&artist["name"]), text(&artist["uri"])))
+            .collect(),
         playing: body["is_playing"].as_bool().unwrap_or_default(),
         progress_ms: body["progress_ms"].as_u64().unwrap_or_default(),
         duration_ms: item["duration_ms"].as_u64().unwrap_or_default(),

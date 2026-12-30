@@ -127,12 +127,17 @@ impl Spotify {
     /// Shows `source`, and asks Spotify for its rows.
     pub(super) fn open(&mut self, source: Source) {
         self.show(View::List);
+        // A list opened anew is not one from a page.
+        let depth = self.screen.trail.len();
+        if self.screen.returns.is_some_and(|at| depth <= at) {
+            self.screen.returns = None;
+        }
         self.screen.trail.push(source);
         self.load_top();
     }
 
     /// Loads the list that is last on the trail.
-    fn load_top(&mut self) {
+    pub(super) fn load_top(&mut self) {
         let Some(source) = self.screen.trail.last().cloned() else {
             return;
         };
@@ -157,7 +162,10 @@ impl Spotify {
 
     fn back(&mut self) {
         self.screen.trail.pop();
-        if self.screen.trail.is_empty() || matches!(self.screen.mode, Mode::Search) {
+        if self.screen.returns == Some(self.screen.trail.len()) {
+            self.screen.returns = None;
+            self.show(View::Info);
+        } else if self.screen.trail.is_empty() || matches!(self.screen.mode, Mode::Search) {
             self.screen.trail.clear();
             self.show(View::Player);
         } else {

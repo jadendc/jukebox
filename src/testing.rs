@@ -30,6 +30,8 @@ pub(crate) struct Request {
     pub(crate) url: String,
     /// The `Authorization` header.
     pub(crate) authorization: Option<String>,
+    /// The `User-Agent` header.
+    pub(crate) agent: Option<String>,
     /// The JSON body of a request to the Web API.
     pub(crate) body: Option<Value>,
 }
@@ -193,6 +195,7 @@ pub(crate) fn http(
             method: request.method().to_owned(),
             url: request.url().to_owned(),
             authorization: request.header("Authorization").map(str::to_owned),
+            agent: request.header("User-Agent").map(str::to_owned),
             body: None,
         });
         fake.replies.pop_front().flatten()

@@ -480,6 +480,11 @@ impl Spotify {
         let Some(column) = event.x.checked_sub(indent(self.size.0)) else {
             return;
         };
+        if event.y < self.controls_end(self.size)
+            && self.click_names(column, event.y.checked_sub(rows.title))
+        {
+            return;
+        }
         let Some(playback) = &self.report.playback else {
             return;
         };
@@ -613,7 +618,7 @@ impl Spotify {
     }
 
     /// Says why the browser or the app didn't open.
-    fn opened(&mut self, done: io::Result<()>) {
+    pub(super) fn opened(&mut self, done: io::Result<()>) {
         if let Err(err) = done {
             self.report.problem = Some(err.to_string());
         }

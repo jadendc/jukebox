@@ -114,6 +114,11 @@ fn send(method: &str, url: &str, body: Option<&Value>) -> Result<Value, Error> {
     exchange(method, url, body.map(Body::Json))
 }
 
+/// Reads what the Web API has at `path`.
+pub(crate) fn get(path: &str) -> Result<Value, Error> {
+    send("GET", &format!("{API}/{path}"), None)
+}
+
 /// Uploads a picture.
 fn send_jpeg(url: &str, base64: &str) -> Result<(), Error> {
     exchange("PUT", url, Some(Body::Jpeg(base64))).map(drop)

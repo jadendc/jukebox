@@ -6,6 +6,7 @@
 #![allow(clippy::redundant_pub_crate)]
 
 use crate::{
+    info,
     state::{Listing, Report},
     store, sys,
 };
@@ -108,12 +109,30 @@ fn clipboards(os: &str) -> &'static [(&'static str, &'static [&'static str])] {
     }
 }
 
+/// Whether `url` is a page of Spotify's, or an article, with nothing odd in it.
+fn safe(url: &str) -> bool {
+    let plain = |rest: &str, more: &[u8]| {
+        rest.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || more.contains(&b))
+    };
+    url.strip_prefix(WEB).is_some_and(|rest| plain(rest, b"/"))
+        || url
+            .strip_prefix(info::WIKIPEDIA)
+            .is_some_and(|rest| plain(rest, b"/-._~%"))
+}
+
+/// Opens an article in the browser.
+pub(crate) fn read(url: &str) -> io::Result<()> {
+    if safe(url) {
+        sys::open_url(url)
+    } else {
+        Ok(())
+    }
+}
+
 /// Puts `url` on the clipboard, and says how it went. Runs in the background.
 pub(crate) fn copy(url: &str) {
-    let safe = url
-        .strip_prefix(WEB)
-        .is_some_and(|rest| rest.bytes().all(|b| b == b'/' || b.is_ascii_alphanumeric()));
-    if !safe {
+    if !safe(url) {
         return;
     }
     let copied = clipboards(env::consts::OS).iter().any(|&(program, args)| {

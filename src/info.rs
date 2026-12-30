@@ -1,0 +1,675 @@
+//! What the page of a song or an artist says.
+//!
+//! Spotify tells little of either, so credits and an artist's life come from `MusicBrainz`, and the
+//! biography from `Wikipedia`, by way of the `Wikidata` entry that `MusicBrainz` links to. Both are only
+//! asked when a page is opened, and what they said is kept. Nothing is shown of a match that is not
+//! certain: a song must agree by ISRC or by name, artist and length, and an artist by the Spotify
+//! link that `MusicBrainz` has, never by name.
+
+// Clippy wants `pub`, which `unreachable_pub` rejects.
+#![allow(clippy::redundant_pub_crate)]
+
+use crate::{
+    api::{self, clean},
+    auth::encode,
+    cover, desktop,
+    store::{self, now_ms, Lock},
+    sys,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::time::Duration;
+
+const MUSICBRAINZ: &str = "https://musicbrainz.org/ws/2";
+const WIKIDATA: &str = "https://www.wikidata.org/w/api.php";
+pub(crate) const WIKIPEDIA: &str = "https://en.wikipedia.org/";
+/// Names the app and its version, as `MusicBrainz` and Wikimedia ask, and nothing of the user.
+const AGENT: &str = concat!("rexkit-jukebox/", env!("CARGO_PKG_VERSION"));
+/// `MusicBrainz` allows one request a second.
+const GAP_MS: u64 = 1100;
+/// The most pages kept.
+const KEPT: usize = 30;
+/// The most characters of a biography.
+const BIO: usize = 3000;
+/// How far the length may be off: with the same ISRC, and without one.
+const SAME_ISRC_MS: u64 = 5000;
+const SAME_NAME_MS: u64 = 3000;
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Fact {
+    pub(crate) label: String,
+    /// Empty for a heading.
+    pub(crate) value: String,
+    /// Where a click on it goes, if anywhere.
+    pub(crate) uri: String,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub(crate) struct Info {
+    pub(crate) uri: String,
+    pub(crate) title: String,
+    pub(crate) facts: Vec<Fact>,
+    pub(crate) bio: String,
+    /// The article that the biography is from.
+    pub(crate) source: String,
+    pub(crate) image: String,
+    pub(crate) problem: String,
+    /// Whether everything was asked, so that it is not asked again.
+    pub(crate) whole: bool,
+}
+
+impl Info {
+    fn fact(&mut self, label: &str, value: &str, uri: &str) {
+        self.facts.push(Fact {
+            label: label.to_owned(),
+            value: clean(value),
+            uri: uri.to_owned(),
+        });
+    }
+
+    fn heading(&mut self, label: &str) {
+        self.fact(label, "", "");
+    }
+
+    /// A fact that says so when there is nothing to tell.
+    fn told(&mut self, label: &str, values: &[String]) {
+        let value = values.join(", ");
+        let value = if value.is_empty() { "unknown" } else { &value };
+        self.fact(label, value, "");
+    }
+}
+
+fn all() -> Vec<Info> {
+    store::read(&store::path("info.json")).unwrap_or_default()
+}
+
+/// What is kept of the page of `uri`.
+pub(crate) fn load(uri: &str) -> Option<Info> {
+    all().into_iter().find(|info| info.uri == uri)
+}
+
+fn keep(info: &Info) {
+    let _lock = Lock::brief("info.lock");
+    let mut pages = all();
+    pages.retain(|page| page.uri != info.uri);
+    pages.push(info.clone());
+    let spare = pages.len().saturating_sub(KEPT);
+    let _ = store::write(&store::path("info.json"), &pages[spare..].to_vec());
+}
+
+/// Gets the page of a song or artist. Runs in the background.
+pub(crate) fn fetch(uri: &str) {
+    let mut info = Info {
+        uri: uri.to_owned(),
+        ..Info::default()
+    };
+    let id = encode(uri.rsplit(':').next().unwrap_or_default());
+    let done = if uri.starts_with("spotify:track:") {
+        song(&mut info, &id)
+    } else {
+        artist(&mut info, &id)
+    };
+    match done {
+        Ok(()) => info.whole = true,
+        Err(why) => info.problem = why,
+    }
+    keep(&info);
+}
+
+fn spotify(path: &str) -> Result<Value, String> {
+    api::get(path).map_err(|err| err.to_string())
+}
+
+fn text(value: &Value) -> String {
+    clean(value.as_str().unwrap_or_default())
+}
+
+fn list(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
+}
+
+/// Asks a host outside Spotify. `None` when it has no such thing.
+fn outside(url: &str) -> Result<Option<Value>, String> {
+    let host = url.split('/').nth(2).unwrap_or_default();
+    let agent = api::agent()?;
+    let request = agent.get(url).set("User-Agent", AGENT);
+    match request.call() {
+        Ok(response) => response
+            .into_json()
+            .map(Some)
+            .map_err(|_| format!("{host}: unreadable answer.")),
+        Err(ureq::Error::Status(404, _)) => Ok(None),
+        Err(ureq::Error::Status(status, _)) => Err(format!("{host}: HTTP {status}.")),
+        Err(_) => Err(format!("Can't reach {host}.")),
+    }
+}
+
+/// Asks `MusicBrainz`, no sooner after the last time than it allows, whichever process that was.
+fn musicbrainz(path: &str) -> Result<Option<Value>, String> {
+    {
+        let _lock = Lock::brief("musicbrainz.lock");
+        let stamp = store::path("musicbrainz.json");
+        let last: u64 = store::read(&stamp).unwrap_or_default();
+        let wait = (last + GAP_MS).saturating_sub(now_ms()).min(GAP_MS);
+        if wait > 0 {
+            sys::sleep(Duration::from_millis(wait));
+        }
+        let _ = store::write(&stamp, &now_ms());
+    }
+    let and = if path.contains('?') { '&' } else { '?' };
+    outside(&format!("{MUSICBRAINZ}/{path}{and}fmt=json"))
+}
+
+/// Only letters and digits, to compare names by.
+fn plain(name: &str) -> String {
+    let letters = name.chars().filter(|c| c.is_alphanumeric());
+    letters.flat_map(char::to_lowercase).collect()
+}
+
+/// What a recording must agree with.
+struct Sought<'a> {
+    title: &'a str,
+    artists: &'a [String],
+    length: u64,
+}
+
+/// The ID of the recording among `found` that is closest in length of those that agree.
+fn matching(found: &Value, sought: &Sought<'_>, by_isrc: bool) -> Option<String> {
+    let off = |one: &Value| one["length"].as_u64().map(|ms| ms.abs_diff(sought.length));
+    let agrees = |one: &&Value| {
+        let credited = list(&one["artist-credit"]).any(|credit| {
+            let name = plain(&text(&credit["name"]));
+            sought.artists.iter().any(|artist| plain(artist) == name)
+        });
+        let near = if by_isrc {
+            off(one).is_none_or(|off| off <= SAME_ISRC_MS)
+        } else {
+            plain(&text(&one["title"])) == plain(sought.title)
+                && off(one).is_some_and(|off| off <= SAME_NAME_MS)
+        };
+        credited && near
+    };
+    list(&found["recordings"])
+        .filter(agrees)
+        .min_by_key(|one| off(one).unwrap_or(u64::MAX))
+        .map(|one| encode(&text(&one["id"])))
+}
+
+fn recording(isrc: &str, sought: &Sought<'_>) -> Result<Option<String>, String> {
+    if !isrc.is_empty() {
+        let path = format!("isrc/{}?inc=artist-credits", encode(isrc));
+        let found = musicbrainz(&path)?;
+        if let Some(id) = found.and_then(|found| matching(&found, sought, true)) {
+            return Ok(Some(id));
+        }
+    }
+    let quoted = |words: &str| format!("\"{}\"", words.replace(['"', '\\'], " "));
+    let Some(artist) = sought.artists.first() else {
+        return Ok(None);
+    };
+    let query = format!(
+        "recording:{} AND artist:{}",
+        quoted(sought.title),
+        quoted(artist)
+    );
+    let found = musicbrainz(&format!("recording?query={}&limit=25", encode(&query)))?;
+    Ok(found.and_then(|found| matching(&found, sought, false)))
+}
+
+/// Who wrote, composed, produced and played.
+#[derive(Default)]
+struct Credits([Vec<String>; 5]);
+
+const ROLES: [&str; 5] = ["Writer", "Composer", "Lyricist", "Producer", "Performers"];
+
+impl Credits {
+    fn add(&mut self, role: usize, name: String) {
+        if !name.is_empty() && !self.0[role].contains(&name) {
+            self.0[role].push(name);
+        }
+    }
+
+    fn read(recording: &Value) -> Self {
+        let mut credits = Self::default();
+        for relation in list(&recording["relations"]) {
+            let name = text(&relation["artist"]["name"]);
+            match relation["type"].as_str() {
+                Some("producer") => credits.add(3, name),
+                Some("instrument" | "vocal" | "performer") => {
+                    let played: Vec<String> = list(&relation["attributes"]).map(text).collect();
+                    let played = played.join(", ");
+                    let with = if played.is_empty() {
+                        name
+                    } else {
+                        format!("{name} ({played})")
+                    };
+                    credits.add(4, with);
+                }
+                _ => {}
+            }
+            for relation in list(&relation["work"]["relations"]) {
+                let role = match relation["type"].as_str() {
+                    Some("writer") => 0,
+                    Some("composer") => 1,
+                    Some("lyricist") => 2,
+                    _ => continue,
+                };
+                credits.add(role, text(&relation["artist"]["name"]));
+            }
+        }
+        credits
+    }
+}
+
+fn song(info: &mut Info, id: &str) -> Result<(), String> {
+    let song = spotify(&format!("tracks/{id}"))?;
+    info.title = text(&song["name"]);
+    let artists: Vec<String> = list(&song["artists"])
+        .map(|one| text(&one["name"]))
+        .collect();
+    for artist in list(&song["artists"]) {
+        info.fact("Artist", &text(&artist["name"]), &text(&artist["uri"]));
+    }
+    let album = &song["album"];
+    info.fact("Album", &text(&album["name"]), &text(&album["uri"]));
+    info.told("Released", &told(&album["release_date"]));
+    let number = song["track_number"].as_u64();
+    let track = number.map(|number| match song["disc_number"].as_u64() {
+        Some(disc @ 2..) => format!("{number}, disc {disc}"),
+        _ => number.to_string(),
+    });
+    info.told("Track", &track.into_iter().collect::<Vec<_>>());
+    let length = song["duration_ms"].as_u64().unwrap_or_default();
+    let seconds = length / 1000;
+    let clock = format!("{}:{:02}", seconds / 60, seconds % 60);
+    info.fact("Length", &clock, "");
+    let explicit = song["explicit"]
+        .as_bool()
+        .map(|yes| if yes { "yes" } else { "no" });
+    let explicit: Vec<String> = explicit.map(str::to_owned).into_iter().collect();
+    info.told("Explicit", &explicit);
+    // What Spotify says shows while MusicBrainz is asked.
+    keep(info);
+
+    let sought = Sought {
+        title: &info.title.clone(),
+        artists: &artists,
+        length,
+    };
+    let isrc = text(&song["external_ids"]["isrc"]);
+    let recording = match recording(&isrc, &sought)? {
+        Some(id) => musicbrainz(&format!(
+            "recording/{id}?inc=artist-rels+work-rels+work-level-rels"
+        ))?,
+        None => None,
+    };
+    info.heading("Credits from MusicBrainz");
+    let Some(recording) = recording else {
+        info.fact("Credits", "unknown: no certain match", "");
+        return Ok(());
+    };
+    for (role, names) in ROLES.iter().zip(&Credits::read(&recording).0) {
+        info.told(role, names);
+    }
+    Ok(())
+}
+
+/// A text of Spotify's or `MusicBrainz`'s, if there is one.
+fn told(value: &Value) -> Vec<String> {
+    Some(text(value))
+        .filter(|text| !text.is_empty())
+        .into_iter()
+        .collect()
+}
+
+fn artist(info: &mut Info, id: &str) -> Result<(), String> {
+    let artist = spotify(&format!("artists/{id}"))?;
+    info.title = text(&artist["name"]);
+    let images = list(&artist["images"]).next();
+    let image = images.map(|image| text(&image["url"])).unwrap_or_default();
+    if cover::from_spotify(&image) {
+        cover::fetch_photo(&image);
+        info.image = image;
+    }
+    // Spotify has stopped telling apps this, but may again, or to some.
+    if let Some(followers) = artist["followers"]["total"].as_u64() {
+        info.fact("Followers", &grouped(followers), "");
+    }
+    let albums = format!("albums:spotify:artist:{id}");
+    info.fact("Albums", "on Spotify", &albums);
+    keep(info);
+
+    let link = desktop::link(&info.uri).unwrap_or_default();
+    let path = format!("url?resource={}&inc=artist-rels", encode(&link));
+    let found = musicbrainz(&path)?.unwrap_or_default();
+    let mbid = list(&found["relations"]).find_map(|one| one["artist"]["id"].as_str());
+    info.heading("From MusicBrainz");
+    let known = match mbid {
+        Some(mbid) => {
+            let inc = "url-rels+artist-rels+genres";
+            musicbrainz(&format!("artist/{}?inc={inc}", encode(mbid)))?
+        }
+        None => None,
+    };
+    let Some(known) = known else {
+        info.fact("Artist", "unknown: not linked to this Spotify artist", "");
+        let genres: Vec<String> = list(&artist["genres"]).map(text).collect();
+        info.told("Genres", &genres);
+        return Ok(());
+    };
+    life(info, &known);
+    let page = list(&known["relations"])
+        .filter(|one| one["type"] == "wikidata")
+        .find_map(|one| one["url"]["resource"].as_str());
+    if let Some(page) = page {
+        biography(info, page)?;
+    }
+    Ok(())
+}
+
+/// What `MusicBrainz` knows of an artist.
+fn life(info: &mut Info, known: &Value) {
+    let person = known["type"] == "Person";
+    info.told("Type", &told(&known["type"]));
+    let places = [&known["begin-area"]["name"], &known["area"]["name"]];
+    let mut origin: Vec<String> = places.iter().flat_map(|place| told(place)).collect();
+    origin.dedup();
+    info.told("Origin", &origin);
+    let span = &known["life-span"];
+    let begin = text(&span["begin"]);
+    let end = text(&span["end"]);
+    let ended = span["ended"].as_bool().unwrap_or_default();
+    let years = match (begin.get(..4), end.get(..4), ended) {
+        (Some(begin), Some(end), _) => vec![format!("{begin} to {end}")],
+        (Some(begin), None, false) if !person => vec![format!("{begin} to now")],
+        (Some(begin), None, _) => vec![begin.to_owned()],
+        _ => Vec::new(),
+    };
+    // A person's span is their life, not their years of music.
+    info.told(if person { "Lived" } else { "Active" }, &years);
+    if !person {
+        let mut members: Vec<String> = Vec::new();
+        for one in list(&known["relations"]) {
+            if one["type"] != "member of band" || one["direction"] != "backward" {
+                continue;
+            }
+            let mut name = text(&one["artist"]["name"]);
+            if one["ended"] == true {
+                name.push_str(" (former)");
+            }
+            if !members.contains(&name) {
+                members.push(name);
+            }
+        }
+        info.told("Members", &members);
+    }
+    let mut genres: Vec<&Value> = list(&known["genres"]).collect();
+    genres.sort_by_key(|genre| std::cmp::Reverse(genre["count"].as_u64()));
+    let genres: Vec<String> = genres
+        .iter()
+        .take(8)
+        .map(|one| text(&one["name"]))
+        .collect();
+    info.told("Genres", &genres);
+}
+
+/// The start of the English article that a Wikidata entry links to.
+fn biography(info: &mut Info, wikidata: &str) -> Result<(), String> {
+    let item = wikidata.rsplit('/').next().unwrap_or_default();
+    let digits = item.strip_prefix('Q').unwrap_or_default();
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok(());
+    }
+    let asked = format!(
+        "{WIKIDATA}?action=wbgetentities&props=sitelinks&sitefilter=enwiki&format=json&ids={item}"
+    );
+    let entry = outside(&asked)?.unwrap_or_default();
+    let title = text(&entry["entities"][item]["sitelinks"]["enwiki"]["title"]);
+    if title.is_empty() {
+        return Ok(());
+    }
+    let title = encode(&title.replace(' ', "_"));
+    let summary = outside(&format!("{WIKIPEDIA}api/rest_v1/page/summary/{title}"))?;
+    let Some(summary) = summary.filter(|summary| summary["type"] != "disambiguation") else {
+        return Ok(());
+    };
+    info.bio = text(&summary["extract"]).chars().take(BIO).collect();
+    if !info.bio.is_empty() {
+        info.source = format!("{WIKIPEDIA}wiki/{title}");
+    }
+    Ok(())
+}
+
+/// `1234567` as `1,234,567`.
+fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing;
+
+    const TRACK: &str = "spotify:track:t";
+    const ARTIST: &str = "spotify:artist:a1";
+
+    fn value(info: &Info, label: &str) -> String {
+        let fact = info.facts.iter().find(|fact| fact.label == label);
+        fact.map_or_else(String::new, |fact| fact.value.clone())
+    }
+
+    fn urls() -> Vec<String> {
+        testing::requests()
+            .into_iter()
+            .map(|request| request.url)
+            .collect()
+    }
+
+    fn track(isrc: &str) {
+        testing::reply(
+            200,
+            &format!(
+                r#"{{"name":"So Long","duration_ms":200000,"explicit":false,"track_number":3,
+                "disc_number":2,"external_ids":{{"isrc":"{isrc}"}},
+                "artists":[{{"name":"The Band","uri":"{ARTIST}"}},{{"name":"Guest","uri":"spotify:artist:g"}}],
+                "album":{{"name":"First","uri":"spotify:album:f","release_date":"1999-05-01"}}}}"#
+            ),
+        );
+    }
+
+    fn found(title: &str, artist: &str, length: u64) -> String {
+        format!(
+            r#"{{"recordings":[{{"id":"r1","title":"{title}","length":{length},
+            "artist-credit":[{{"name":"{artist}"}}]}}]}}"#
+        )
+    }
+
+    const CREDITS: &str = r#"{"relations":[
+        {"type":"producer","artist":{"name":"Pat"}},
+        {"type":"instrument","attributes":["guitar"],"artist":{"name":"Gil"}},
+        {"type":"vocal","artist":{"name":"Val"}},
+        {"type":"performance","work":{"relations":[
+            {"type":"writer","artist":{"name":"Wes"}},
+            {"type":"composer","artist":{"name":"Cam"}},
+            {"type":"composer","artist":{"name":"Cam"}},
+            {"type":"publishing"}]}}]}"#;
+
+    #[test]
+    fn a_song_has_what_spotify_says_and_credits_by_isrc() {
+        testing::login();
+        track("US123");
+        testing::reply(200, &found("So Long (live)", "The Band", 201_000));
+        testing::reply(200, CREDITS);
+        fetch(TRACK);
+        let info = load(TRACK).unwrap_or_default();
+        assert!(info.whole, "{}", info.problem);
+        for (label, expected) in [
+            ("Artist", "The Band"),
+            ("Album", "First"),
+            ("Released", "1999-05-01"),
+            ("Track", "3, disc 2"),
+            ("Length", "3:20"),
+            ("Explicit", "no"),
+            ("Writer", "Wes"),
+            ("Composer", "Cam"),
+            ("Lyricist", "unknown"),
+            ("Producer", "Pat"),
+            ("Performers", "Gil (guitar), Val"),
+        ] {
+            assert_eq!(value(&info, label), expected, "{label}");
+        }
+        assert!(urls()[1].contains("/isrc/US123?inc=artist-credits&fmt=json"));
+        assert!(urls()[2].contains("/recording/r1?inc=artist-rels+work-rels"));
+        // Named, and nothing of the user.
+        let asked = testing::requests();
+        assert_eq!(asked[1].agent.as_deref(), Some(AGENT));
+        assert!(asked[1].authorization.is_none());
+    }
+
+    #[test]
+    fn a_song_without_a_certain_match_has_no_credits() {
+        testing::login();
+        for (title, artist, length) in [
+            ("So Long", "Another", 200_000),
+            ("So Long", "The Band", 260_000),
+            ("So Long Again", "The Band", 200_000),
+        ] {
+            track("");
+            testing::reply(200, &found(title, artist, length));
+            fetch(TRACK);
+            let info = load(TRACK).unwrap_or_default();
+            assert_eq!(value(&info, "Credits"), "unknown: no certain match");
+            assert_eq!(value(&info, "Writer"), "");
+        }
+        assert!(urls()[1].contains("/recording?query=recording%3A%22So%20Long%22"));
+        // The name, artist and length agree, after an ISRC that MusicBrainz lacks.
+        track("US9");
+        testing::reply(404, "");
+        testing::reply(200, &found("so long!", "the band", 202_000));
+        testing::reply(200, "{}");
+        fetch(TRACK);
+        assert_eq!(value(&load(TRACK).unwrap_or_default(), "Writer"), "unknown");
+    }
+
+    #[test]
+    fn an_artist_has_facts_and_a_biography_reached_by_links() {
+        testing::login();
+        testing::reply(
+            200,
+            r#"{"name":"The Band","followers":{"total":1234567},"images":[{"url":"https://i.scdn.co/image/p"}]}"#,
+        );
+        testing::reply(200, "not a picture");
+        testing::reply(200, r#"{"relations":[{"artist":{"id":"m1"}}]}"#);
+        testing::reply(
+            200,
+            r#"{"type":"Group","begin-area":{"name":"Leeds"},"area":{"name":"England"},
+            "life-span":{"begin":"1990-02","ended":false},
+            "genres":[{"name":"pop","count":1},{"name":"rock","count":5}],
+            "relations":[
+              {"type":"member of band","direction":"backward","artist":{"name":"Ann"}},
+              {"type":"member of band","direction":"backward","ended":true,"artist":{"name":"Bo"}},
+              {"type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q42"}}]}"#,
+        );
+        testing::reply(
+            200,
+            r#"{"entities":{"Q42":{"sitelinks":{"enwiki":{"title":"The Band (group)"}}}}}"#,
+        );
+        testing::reply(200, r#"{"type":"standard","extract":"A band from Leeds."}"#);
+        fetch(ARTIST);
+        let info = load(ARTIST).unwrap_or_default();
+        assert!(info.whole, "{}", info.problem);
+        for (label, expected) in [
+            ("Followers", "1,234,567"),
+            ("Type", "Group"),
+            ("Origin", "Leeds, England"),
+            ("Active", "1990 to now"),
+            ("Members", "Ann, Bo (former)"),
+            ("Genres", "rock, pop"),
+        ] {
+            assert_eq!(value(&info, label), expected, "{label}");
+        }
+        assert_eq!(info.bio, "A band from Leeds.");
+        assert_eq!(
+            info.source,
+            "https://en.wikipedia.org/wiki/The_Band_%28group%29"
+        );
+        let asked = urls();
+        assert!(asked[2].contains("url?resource=https%3A%2F%2Fopen.spotify.com%2Fartist%2Fa1"));
+        assert!(asked[5].ends_with("/page/summary/The_Band_%28group%29"));
+    }
+
+    #[test]
+    fn an_artist_that_musicbrainz_does_not_link_is_not_guessed_at() {
+        testing::login();
+        testing::reply(200, r#"{"name":"Solo","genres":["folk"]}"#);
+        testing::reply(404, "");
+        fetch(ARTIST);
+        let info = load(ARTIST).unwrap_or_default();
+        assert!(info.whole && info.bio.is_empty() && info.image.is_empty());
+        assert_eq!(
+            value(&info, "Artist"),
+            "unknown: not linked to this Spotify artist"
+        );
+        assert_eq!(value(&info, "Genres"), "folk");
+        assert_eq!(value(&info, "Followers"), "");
+        assert_eq!(urls().len(), 2);
+    }
+
+    #[test]
+    fn a_person_has_a_life_and_no_members() {
+        let mut info = Info::default();
+        let known = serde_json::json!({"type": "Person", "life-span": {"begin": "1950-01-01"}});
+        life(&mut info, &known);
+        assert_eq!(value(&info, "Lived"), "1950");
+        assert_eq!(value(&info, "Members"), "");
+        assert_eq!(value(&info, "Origin"), "unknown");
+        let mut info = Info::default();
+        life(
+            &mut info,
+            &serde_json::json!({"life-span": {"begin": "1950", "end": "1960"}}),
+        );
+        assert_eq!(value(&info, "Active"), "1950 to 1960");
+        assert_eq!(grouped(1000), "1,000");
+        assert_eq!(grouped(12), "12");
+    }
+
+    #[test]
+    fn keeps_what_it_got_when_a_host_fails_and_only_so_many_pages() {
+        testing::login();
+        track("");
+        testing::reply(503, "");
+        fetch(TRACK);
+        let info = load(TRACK).unwrap_or_default();
+        assert!(!info.whole);
+        assert_eq!(info.problem, "musicbrainz.org: HTTP 503.");
+        assert_eq!(value(&info, "Album"), "First");
+        // No network at all, and an answer that can't be read.
+        fetch(TRACK);
+        assert_ne!(load(TRACK).unwrap_or_default().problem, "");
+        testing::reply(200, "nonsense");
+        assert_eq!(
+            outside("https://musicbrainz.org/x"),
+            Err("musicbrainz.org: unreadable answer.".to_owned())
+        );
+        assert_eq!(
+            outside("https://musicbrainz.org/x"),
+            Err("Can't reach musicbrainz.org.".to_owned())
+        );
+        for n in 0..KEPT + 2 {
+            keep(&Info {
+                uri: format!("spotify:track:{n}"),
+                ..Info::default()
+            });
+        }
+        assert_eq!(all().len(), KEPT);
+        assert!(load("spotify:track:0").is_none());
+    }
+}

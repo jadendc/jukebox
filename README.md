@@ -71,6 +71,7 @@ Tabs on top lead to what is playing (Now), search, your library and the queue. C
 | `y` | Copy the link |
 | `z` | Sleep timer: off, 15, 30, 45, 60 minutes |
 | `l` | Lyrics |
+| `g`, `w` | About the song, about the artist |
 | `r` | Refresh |
 
 You can also click the buttons (lyrics among them), shuffle and repeat, the progress bar and the device's name. On the progress bar, here and under a list, you can also drag: the song moves once, where you let go.
@@ -116,6 +117,19 @@ Unfollowing a playlist of your own is how Spotify deletes it.
 - A sleep timer that pauses the music.
 
 In the edit form, `tab`, up and down move between fields, `space` changes public or private, `enter` saves and `esc` cancels. A cover is the full path of a JPEG file (`~` and quotes are fine), up to 192 KB. A description can't be emptied here. Opened from your library, the form doesn't know the description or who sees the playlist, and keeps them unless you set them.
+
+## About a song or an artist
+
+Click the title or an artist's name, in the player or in the bar under a list, or press `g` and `w`. `esc` goes back, `tab` picks a link, `enter` follows it, `y` copies its address, `o` opens the page on Spotify and `a` the article.
+
+A song has its credits, album, release date, track number, length and whether it is explicit. An artist has a photo, type, origin, years, members, genres, a biography and a link to the full one on Spotify. What can't be told says so.
+
+Spotify has no credits or biography, so opening a page asks others, and only then:
+
+- [MusicBrainz](https://musicbrainz.org): for a song, its ISRC, and if that finds nothing its title and first artist; for an artist, the address of their Spotify page. At most one request a second.
+- [Wikidata](https://www.wikidata.org) and [Wikipedia](https://en.wikipedia.org) (text under CC BY-SA): the entry and English article that MusicBrainz links to, never one found by name.
+
+They get the name and version of this app, and nothing about you or your account. The last 30 pages are kept in `info.json`.
 
 ## Covers
 
