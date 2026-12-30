@@ -83,11 +83,7 @@ pub(crate) fn thumb_url(images: &Value) -> String {
         .into_iter()
         .flatten()
         .rev()
-        .filter(|one| {
-            one["url"]
-                .as_str()
-                .is_some_and(|url| url.starts_with(cover::HOST))
-        })
+        .filter(|one| one["url"].as_str().is_some_and(cover::from_spotify))
         .min_by_key(|one| one["width"].as_u64().unwrap_or(u64::MAX));
     clean(
         smallest

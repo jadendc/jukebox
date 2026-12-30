@@ -83,7 +83,7 @@ impl Thumbs {
             .copied()
             .filter(|url| {
                 let key = cover::key(url);
-                url.starts_with(cover::HOST)
+                cover::from_spotify(url)
                     && !self.complete(&key, pictures)
                     && !(self.list == list && self.asked.contains(&key))
                     && seen.insert(key)

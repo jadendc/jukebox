@@ -513,7 +513,7 @@ mod tests {
         let images = json!([
             { "url": "https://i.scdn.co/image/large", "width": 640 },
             { "url": "https://i.scdn.co/image/small", "width": 64 },
-            { "url": "https://mosaic.scdn.co/64/a", "width": 10 },
+            { "url": "https://example.com/64/a", "width": 10 },
         ]);
         let unsized_ones = json!([
             { "url": "https://i.scdn.co/image/large" },

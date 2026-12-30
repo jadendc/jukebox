@@ -12,6 +12,7 @@ use crate::{api, picture::Picture, store};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rexkit_block::{Frame, Span, Style};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{self, Read},
@@ -24,8 +25,6 @@ const PIXELS: u16 = COLUMNS;
 pub(crate) const TINY: u16 = 4;
 /// Red, green and blue for each pixel.
 const BYTES: usize = COLUMNS as usize * PIXELS as usize * 3;
-/// Where Spotify keeps its pictures. Nothing else is fetched.
-pub(crate) const HOST: &str = "https://i.scdn.co/";
 /// How the marker starts. No text from Spotify has control characters.
 pub(crate) const MARKER: &str = "\u{1}cover";
 
@@ -60,11 +59,22 @@ pub(crate) fn set_pictures(on: bool) -> Result<String, String> {
     Ok(format!("Pictures are {}.", if on { "on" } else { "off" }))
 }
 
+/// Whether Spotify serves this picture. Nothing else is fetched. Albums are on `i.scdn.co`; playlist
+/// grids and covers of the user's own are on other hosts of the same two domains.
+pub(crate) fn from_spotify(url: &str) -> bool {
+    let rest = url.strip_prefix("https://").unwrap_or_default();
+    let host = rest.split_once('/').map_or("", |(host, _)| host);
+    host.ends_with(".scdn.co") || host.ends_with(".spotifycdn.com")
+}
+
 /// The end of the address, which tells one picture from another.
 pub(crate) fn key(url: &str) -> String {
     let end = url.rsplit('/').next().unwrap_or_default();
     let key: String = end.chars().filter(char::is_ascii_alphanumeric).collect();
-    if key.is_empty() {
+    // A grid's name is four long ids, too long for a file name in a deep folder.
+    if key.len() > 64 {
+        format!("{:x}", Sha256::digest(key))
+    } else if key.is_empty() {
         "0".to_owned()
     } else {
         key
@@ -175,7 +185,7 @@ pub(crate) fn fetch(url: &str) {
 
 /// The bytes of a picture of Spotify's, and of no other host.
 pub(crate) fn download(url: &str) -> Option<Vec<u8>> {
-    if !url.starts_with(HOST) {
+    if !from_spotify(url) {
         return None;
     }
     let response = api::agent().ok()?.get(url).call().ok()?;
@@ -220,6 +230,24 @@ mod tests {
             .iter()
             .map(|op| op.spans[0].text.as_str())
             .collect()
+    }
+
+    #[test]
+    fn fetches_only_from_spotify() {
+        for host in ["i.scdn.co", "mosaic.scdn.co", "image-cdn-ak.spotifycdn.com"] {
+            assert!(from_spotify(&format!("https://{host}/a")), "{host}");
+        }
+        for url in [
+            "http://i.scdn.co/a",
+            "https://scdn.co.example.com/a",
+            "https://example.com/.scdn.co/a",
+            "https://notscdn.co/a",
+            "",
+        ] {
+            assert!(!from_spotify(url), "{url}");
+        }
+        let grid = format!("https://mosaic.scdn.co/60/{}", "ab".repeat(80));
+        assert_eq!(key(&grid).len(), 64);
     }
 
     #[test]
