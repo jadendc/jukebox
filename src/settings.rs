@@ -14,7 +14,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{cell::RefCell, io, rc::Rc};
 
-pub(crate) use crate::theme::ACCENT;
+pub(crate) use crate::{presence::Share, theme::ACCENT};
 const VOLUME_STEP: i8 = 5;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +58,7 @@ pub(crate) struct Settings {
     /// Empty leaves it to Soloist.
     pub(crate) normalize: String,
     pub(crate) lyric_look: LyricLook,
+    pub(crate) share: Share,
     pub(crate) layout: Layout,
     pub(crate) hide_side: bool,
     pub(crate) hide_panel: bool,
@@ -296,7 +297,8 @@ fn from_before() -> Settings {
     }
 }
 
-fn read() -> Settings {
+/// As the file has it now, for a process that runs for long.
+pub(crate) fn read() -> Settings {
     store::load("settings.json").unwrap_or_else(from_before)
 }
 

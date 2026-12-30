@@ -436,6 +436,13 @@ impl Spotify {
         });
     }
 
+    /// Starts the process that says what plays to other programs, if asked for and not there.
+    fn want_presence(&mut self) {
+        if crate::settings::get().share.on() && !crate::presence::Status::load().running() {
+            self.start(&["presence"]);
+        }
+    }
+
     fn lyrics(&self) -> Rc<Lyrics> {
         self.lyrics.get(self.one_shot, Lyrics::load)
     }
@@ -945,6 +952,7 @@ impl RexBlock for Spotify {
         self.take_aim();
         if self.logged_in {
             self.want_popup();
+            self.want_presence();
         }
         if !self.logged_in || now_ms() < self.report.wait_until_ms {
             return;

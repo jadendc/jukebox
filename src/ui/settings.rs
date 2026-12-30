@@ -12,6 +12,7 @@ use super::{
 };
 use crate::{
     cover, kept_lists,
+    presence::Status,
     settings::{self, Layout, Settings},
     sleep,
     soloist::Player,
@@ -36,19 +37,21 @@ pub(super) enum Section {
     Playing,
     Lyrics,
     Online,
+    Sharing,
     More,
 }
 
 /// Each section, with its name in a wide pane and in a narrow one.
-const SECTIONS: [(Section, &str, &str); 5] = [
+const SECTIONS: [(Section, &str, &str); 6] = [
     (Section::Looks, " Looks ", "Looks"),
     (Section::Playing, " Playing ", "Play"),
     (Section::Lyrics, " Lyrics ", "Lyrics"),
     (Section::Online, " Online ", "Online"),
+    (Section::Sharing, " Sharing ", "Share"),
     (Section::More, " More ", "More"),
 ];
 /// From this width, the wide names all fit.
-const WIDE_TABS: u16 = 46;
+const WIDE_TABS: u16 = 56;
 
 /// The rows of the tabs and of the first line under them.
 const fn places(height: u16) -> (u16, u16) {
@@ -103,6 +106,13 @@ pub(super) enum Key {
     MusicBrainz,
     Wikipedia,
     Lyrics,
+    Discord,
+    ShareFile,
+    ShareAlbum,
+    ShareCover,
+    ShareTime,
+    ShareLink,
+    SharePaused,
     Layout,
     Sidebar,
     Panel,
@@ -197,6 +207,13 @@ fn change(settings: &mut Settings, key: Key, by: isize) {
         Key::MusicBrainz => flip(&mut settings.musicbrainz),
         Key::Wikipedia => flip(&mut settings.wikipedia),
         Key::Lyrics => flip(&mut settings.lyrics),
+        Key::Discord => flip(&mut settings.share.discord),
+        Key::ShareFile => flip(&mut settings.share.file),
+        Key::ShareAlbum => flip(&mut settings.share.album),
+        Key::ShareCover => flip(&mut settings.share.cover),
+        Key::ShareTime => flip(&mut settings.share.time),
+        Key::ShareLink => flip(&mut settings.share.link),
+        Key::SharePaused => flip(&mut settings.share.paused),
         Key::Contrast => flip(&mut settings.high_contrast),
         Key::Terminal => flip(&mut settings.terminal_colors),
         Key::BigTargets => flip(&mut settings.big_targets),
@@ -356,6 +373,31 @@ impl Spotify {
         ]
     }
 
+    fn sharing_rows() -> Vec<Row> {
+        let share = &settings::get().share;
+        let mut about = Vec::new();
+        if share.app.is_empty() {
+            about.push("Discord needs an application of yours, whose name it shows. Make one at discord.com/developers, then run: rexkit-jukebox discord <application ID>".to_owned());
+        }
+        if let Some(problem) = Status::load().problem.filter(|_| share.on()) {
+            about.push(problem);
+        }
+        let file = store::path("nowplaying.json");
+        about.push(format!("The files are beside {}.", file.display()));
+        vec![
+            heading("What plays, told to others. Off unless you turn it on"),
+            row(Key::Discord, "Discord status", switch(share.discord), &["Anyone who sees your profile sees what you hear. Stays while Jukebox or its player runs."]),
+            row(Key::ShareFile, "Now-playing files", switch(share.file), &["nowplaying.txt and .json, for overlays, status bars and scripts."]),
+            heading("What is told"),
+            row(Key::ShareAlbum, "Album name", switch(share.album), &[]),
+            row(Key::ShareCover, "Cover picture", switch(share.cover), &[]),
+            row(Key::ShareTime, "Time left", switch(share.time), &[]),
+            row(Key::ShareLink, "Link to the song", switch(share.link), &["Discord shows its button to others, not to you."]),
+            row(Key::SharePaused, "Also when paused", switch(share.paused), &[]),
+            not_set_here(about),
+        ]
+    }
+
     fn more_rows(&self) -> Vec<Row> {
         let now = settings::get();
         let restore = if self.screen.restoring {
@@ -408,6 +450,7 @@ impl Spotify {
             Section::Playing => self.playing_rows(),
             Section::Lyrics => Self::lyric_rows(),
             Section::Online => Self::online_rows(),
+            Section::Sharing => Self::sharing_rows(),
             Section::More => self.more_rows(),
         }
     }
@@ -1157,6 +1200,9 @@ mod tests {
         );
         press(&mut pane, &["BackTab", "BackTab"]);
         assert_eq!(pane.screen.section, Section::More);
+        // Past sharing, to the one before.
+        press(&mut pane, &["BackTab"]);
+        assert_eq!(pane.screen.section, Section::Sharing);
         pane.on_key(KeyEvent {
             shift: true,
             ..testing::key("Tab")
@@ -1181,7 +1227,7 @@ mod tests {
         let mut pane = pane();
         press(&mut pane, &[","]);
         pane.on_resize(20, 6);
-        for _ in 0..4 {
+        for _ in 0..5 {
             press(&mut pane, &["Tab"]);
         }
         let shown = testing::screen_of(&pane, 20, 6);
@@ -1190,7 +1236,7 @@ mod tests {
             "{shown}"
         );
         assert!(frame(&pane).ops.iter().all(|op| op.y <= 6));
-        assert_eq!(section_tabs(80, Section::Looks).len(), 5);
+        assert_eq!(section_tabs(80, Section::Looks).len(), 6);
         assert_eq!(section_tabs(30, Section::More).len(), 5);
     }
 

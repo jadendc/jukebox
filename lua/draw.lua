@@ -117,6 +117,7 @@ end
 local function draw_ops(frame, ops, block)
   local skip = 0
   local over = background(block, frame, ops or {})
+  local edge = {} -- what each row has in its first column
   for _, op in ipairs(ops or {}) do
     local spans = moved(block, op.spans or {})
     local first = spans[1] and spans[1].text or ""
@@ -138,6 +139,16 @@ local function draw_ops(frame, ops, block)
         rendered[#rendered + 1] = st and st(span.text) or span.text
       end
       frame:print(op.x, op.y, unpack(rendered))
+      if op.x == 1 and spans[1] then
+        edge[op.y] = { spans[1].text:match("^[^\128-\191][\128-\191]*") or " ", spans[1].style }
+      end
+    end
+  end
+  -- Rex colors its padding after a row's first cell only when that cell is printed by itself, last.
+  if over then
+    for y = 1, frame.height do
+      local cell = edge[y] or { " " }
+      frame:print(1, y, build_style(over(cell[2], y))(cell[1]))
     end
   end
 end

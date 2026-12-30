@@ -31,6 +31,7 @@ mod notify;
 mod once;
 mod picture;
 mod played;
+mod presence;
 mod settings;
 mod sleep;
 mod soloist;
@@ -85,6 +86,13 @@ fn command(words: &[&str]) -> Option<Result<String, String>> {
         ["lyrics", switch @ ("on" | "off")] => lyrics::set_enabled(switch == "on")
             .map(|()| format!("Lyrics are {switch}."))
             .map_err(|err| err.to_string()),
+        ["discord", id] => {
+            presence::set_app(id).map(|()| "Saved your Discord application.".to_owned())
+        }
+        ["presence"] => {
+            presence::run();
+            Ok(String::new())
+        }
         ["player", name] => soloist::Player::parse(name)
             .ok_or_else(|| "Choose app or soloist.".to_owned())
             .and_then(soloist::Player::save)
