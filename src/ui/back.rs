@@ -347,6 +347,7 @@ mod tests {
             context: context.to_owned(),
             rows: Vec::new(),
             window: Window {
+                stops: None,
                 context: context.to_owned(),
                 name: "Road trip".to_owned(),
                 total: 900,

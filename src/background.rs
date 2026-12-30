@@ -5,7 +5,7 @@
 
 use crate::{
     api::{self, Error, Found, Playback, Source, Window},
-    cover, desktop, explicit, info, kept_lists, live, lyrics, once, sleep, soloist,
+    cover, desktop, explicit, held, info, kept_lists, live, lyrics, once, sleep, soloist,
     state::{setting, Listing, Queue, Report, UpNext, ALL},
     store::{now_ms, Lock},
     sys, thumbs,
@@ -146,7 +146,7 @@ fn jump(uris: &[&str], turn: &once::Turn) -> Result<(), Error> {
     let context = told
         .filter(|context| !context.is_empty())
         .unwrap_or(kept.context);
-    let held = kept_holds(&context, first);
+    let held = !held::is(&context) && kept_holds(&context, first);
     if held {
         match api::start(first, Some(&context), 0, None) {
             Err(Error::Other(_)) => {}
@@ -197,7 +197,11 @@ fn up_next(after: &str) {
             return Ok(());
         }
         page.rows.truncate(UP_NEXT);
-        let window = window_of(after, &old.window)?;
+        let mut window = window_of(after, &old.window)?;
+        // Spotify names nothing for songs sent by themselves.
+        if window.rows.is_empty() {
+            window = held::window(after, old.window.at).unwrap_or_default();
+        }
         let next = UpNext {
             after: after.to_owned(),
             context: old.context.clone(),
@@ -281,7 +285,8 @@ pub(crate) fn found(playback: &Playback) -> Found {
 fn window_of(after: &str, old: &Window) -> Result<Window, Error> {
     // Kept when Spotify no longer says what plays.
     let kept = || {
-        let holds = old.rows.iter().any(|row| row.uri == after);
+        // A held list is read anew, for the place in it.
+        let holds = !held::is(&old.context) && old.rows.iter().any(|row| row.uri == after);
         if holds {
             old.clone()
         } else {
@@ -1173,6 +1178,31 @@ mod tests {
             })
             .collect();
         format!(r#"{{"total":{total},"items":[{}]}}"#, items.join(","))
+    }
+
+    #[test]
+    fn a_held_list_is_around_what_spotify_plays_in_nothing() {
+        crate::testing::login();
+        let rows = ["a", "b", "c"].map(|id| crate::api::Found {
+            uri: format!("spotify:track:{id}"),
+            ..crate::api::Found::default()
+        });
+        held::keep(&Source::TopSongs, rows.to_vec(), 0, None);
+        for (after, at) in [("spotify:track:b", 1), ("spotify:track:c", 2)] {
+            let mut kept = UpNext::load();
+            kept.after = after.to_owned();
+            kept.save();
+            crate::testing::reply(200, r#"{"queue":[]}"#);
+            assert!(run(&["up-next", after]));
+            let window = UpNext::load().window;
+            assert_eq!((window.name.as_str(), window.at), ("Your top songs", at));
+        }
+        // Its name is never sent to Spotify.
+        let before = crate::testing::requests().len();
+        crate::testing::reply(204, "");
+        assert!(run(&["jump", "spotify:track:a"]));
+        let body = crate::testing::body(before).unwrap_or_default();
+        assert_eq!(body["uris"][0], "spotify:track:a");
     }
 
     #[test]

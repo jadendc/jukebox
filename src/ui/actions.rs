@@ -4,11 +4,9 @@ use super::{view::visible, Spotify, View};
 use crate::{
     api::{Found, Source},
     desktop,
+    held::{self, SENT},
 };
 use rexkit_block::KeyEvent;
-
-/// Songs sent at once from a list that isn't a playlist or album. They have to fit on a command line.
-const SENT_AT_ONCE: usize = 50;
 
 /// Swaps two neighboring rows. Says where the one at `from` was, and before which it goes now, as
 /// Spotify counts them. `None` when a row isn't there.
@@ -101,6 +99,21 @@ impl Spotify {
             // A part of the library can't be played by name, so open it to play what is in it.
             return self.open(source.clone());
         }
+        if let Some(source) = listing.source.as_ref() {
+            // The queue only moves within what plays.
+            if *source != Source::Queue {
+                let songs = shown.iter().map(|&at| &listing.rows[at]);
+                let songs = songs.filter(|row| !row.uri.is_empty() && row.opens.is_none());
+                let before = from_here.len();
+                let before = shown[..shown.len() - before].iter();
+                let at = before
+                    .filter(|&&at| !listing.rows[at].uri.is_empty())
+                    .count();
+                // Sorted or filtered, the pages after these aren't what follows.
+                let next = listing.next.filter(|_| !self.screen.reordered());
+                held::keep(source, songs.cloned().collect(), at, next);
+            }
+        }
         if let Some(
             Source::Liked
             | Source::Recent
@@ -115,12 +128,22 @@ impl Spotify {
                 .iter()
                 .map(|&at| listing.rows[at].uri.as_str())
                 .filter(|uri| !uri.is_empty())
-                .take(SENT_AT_ONCE)
+                .take(SENT)
                 .collect();
             let uris = uris.join(",");
             let from = found.resume_ms.to_string();
-            // Sent without their albums, so those are not what plays.
-            self.show_within(found);
+            // Sent without their albums, so those are not what plays. Nothing does, of a held list.
+            if matches!(
+                listing.source,
+                Some(Source::TopSongs | Source::Recent | Source::Episodes)
+            ) {
+                self.show_picked(&Found {
+                    context: Some(String::new()),
+                    ..found.clone()
+                });
+            } else {
+                self.show_within(found);
+            }
             match listing.source {
                 // Has a context of its own, in Spotify's order only.
                 Some(Source::Liked) if !self.screen.reordered() => {

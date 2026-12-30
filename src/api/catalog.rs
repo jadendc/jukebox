@@ -412,6 +412,9 @@ pub(crate) struct Window {
     pub(crate) at: u32,
     /// Each with its place in `at`.
     pub(crate) rows: Vec<Found>,
+    /// The place of the last song that was sent, in a list that Jukebox holds (see `held`).
+    #[serde(default)]
+    pub(crate) stops: Option<u32>,
 }
 
 /// What is known of where each song of a context is, so that it is only looked through once.
@@ -567,6 +570,7 @@ fn look(
         total,
         at,
         rows,
+        stops: None,
     }))
 }
 

@@ -17,6 +17,7 @@ mod background;
 mod cover;
 mod desktop;
 mod explicit;
+mod held;
 mod info;
 mod install;
 mod kept_lists;

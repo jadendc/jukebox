@@ -12,6 +12,7 @@ use super::{accent, columns, line, Spotify, View};
 use crate::{
     api::{Found, Playback, Window},
     background::{self, MOST, UP_NEXT},
+    held,
     state::UpNext,
     store::{self, now_ms},
     thumbs,
@@ -43,6 +44,8 @@ pub(super) enum Item {
     End(&'static str),
     /// The heading of the queue, where it doesn't go on in the order above.
     Shuffled,
+    /// After the last song that was sent, of a list with more.
+    Stops,
 }
 
 /// The part of the timeline that shows.
@@ -148,8 +151,14 @@ fn items(next: &UpNext, playing: &Playback, width: u16) -> Vec<Item> {
         }
         return items;
     }
+    // Only while what plays is among the songs sent, and doesn't go around.
+    let goes_on = !matches!(playing.repeat.as_str(), "context" | "track");
+    let stops = window.stops.filter(|&last| goes_on && at <= last);
     for row in rows.iter().filter(|row| row.at > at) {
         items.push(song(Place::Next, row, true));
+        if stops == Some(row.at) && row.at + 1 < window.total {
+            items.push(Item::Stops);
+        }
     }
     // Only where the last song is in sight, and playing doesn't go around one.
     let whole = rows.last().is_some_and(|last| last.at + 1 == window.total);
@@ -273,7 +282,9 @@ impl Spotify {
     fn want_more(&mut self) {
         let next = self.up_next.get(self.one_shot, UpNext::load);
         let playing = self.report.playback.as_ref();
-        if playing.is_none_or(|now| now.shuffle) || next.window.rows.len() >= MOST {
+        // A held list gets its pages as the songs go by.
+        let held = held::is(&next.window.context);
+        if held || playing.is_none_or(|now| now.shuffle) || next.window.rows.len() >= MOST {
             return;
         }
         let last = next.window.rows.last();
@@ -350,6 +361,11 @@ impl Spotify {
                     line(frame, 3, y, "Up next · shuffled", accent.clone());
                     continue;
                 }
+                Item::Stops => {
+                    let says = "── Stops here · click a song below to go on ──";
+                    line(frame, 3, y, says, accent.clone());
+                    continue;
+                }
             };
             let style = match place {
                 Place::Now => {
@@ -367,6 +383,23 @@ impl Spotify {
                 line(frame, 3, y, &text, style.unwrap_or_default());
             }
         }
+    }
+
+    /// Sends a held list anew from the song `clicked`, so that as many follow it as a send takes,
+    /// and not only those that show. `false` where the song is not of one.
+    fn send_held(&mut self, clicked: &Found) -> bool {
+        let next = self.up_next.get(self.one_shot, UpNext::load);
+        let window = &next.window;
+        let same = |row: &Found| row.at == clicked.at && row.uri == clicked.uri;
+        if !held::is(&window.context) || !window.rows.iter().any(same) {
+            return false;
+        }
+        let rows = window.rows.iter().filter(|row| row.at >= clicked.at);
+        let uris: Vec<&str> = rows.map(|row| row.uri.as_str()).take(held::SENT).collect();
+        held::sent(clicked.at);
+        let from = clicked.resume_ms.to_string();
+        self.start_playing(&["songs", &uris.join(","), &from]);
+        true
     }
 
     /// Opens the queue for a click on the heading, and plays a song that is clicked. `false` if it
@@ -393,7 +426,7 @@ impl Spotify {
             .iter()
             .filter_map(|item| match item {
                 Item::Song(_, found) => Some(found.uri.as_str()),
-                Item::End(_) | Item::Shuffled => None,
+                Item::End(_) | Item::Shuffled | Item::Stops => None,
             })
             .take(SENT)
             .collect();
@@ -411,6 +444,9 @@ impl Spotify {
             } else {
                 self.show_within(row);
             }
+        }
+        if !matches!(place, Place::Now) && self.send_held(clicked) {
+            return true;
         }
         match place {
             Place::Now => {}
@@ -772,6 +808,7 @@ mod tests {
             context: MIX.to_owned(),
             rows: queue.iter().map(|id| row(id)).collect(),
             window: Window {
+                stops: None,
                 context: MIX.to_owned(),
                 name: "Mix".to_owned(),
                 total,
@@ -947,5 +984,88 @@ mod tests {
         assert_eq!(started(line("End of")), None);
         // Past the end is no part of the playlist.
         assert_eq!(started(line("Song y")), Some(format!("songs {}", uri("y"))));
+    }
+
+    /// The top songs, held by Jukebox, with the one at `at` playing.
+    fn held_at(songs: u32, at: u32, next: Option<u32>) -> Spotify {
+        let mut pane = playing(100, 80);
+        let rows = (0..songs).map(|at| row(&at.to_string())).collect();
+        held::keep(
+            &Source::TopSongs,
+            rows,
+            usize::try_from(at).unwrap_or(0),
+            next,
+        );
+        let uri = row(&at.to_string()).uri;
+        report(|report| report.playback = Some(song(&uri)));
+        pane.report = Report::load();
+        UpNext {
+            after: uri.clone(),
+            window: held::window(&uri, at).unwrap_or_default(),
+            ..UpNext::default()
+        }
+        .save();
+        pane
+    }
+
+    fn click(pane: &mut Spotify, name: &str) -> Vec<String> {
+        let (y, ..) = section(pane)
+            .into_iter()
+            .find(|(.., text)| text.ends_with(name) || text.contains(&format!("{name}  ")))
+            .unwrap_or_default();
+        pane.on_mouse(testing::mouse(MouseKind::Down, 10, y));
+        let new = testing::started().pop().unwrap_or_default();
+        new.get(1)
+            .map(|uris| uris.split(',').map(ToOwned::to_owned).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_click_late_in_a_short_queue_leaves_only_what_showed() {
+        // What Spotify tells of songs sent by themselves: twenty, and no list around them.
+        let mut pane = playing(100, 80);
+        queued("spotify:track:1", 20);
+        assert_eq!(
+            click(&mut pane, "Next 16 日本語の長い長い曲名 and more of it").len(),
+            4
+        );
+    }
+
+    #[test]
+    fn a_held_list_shows_both_sides_and_a_click_sends_it_on_from_there() {
+        let mut pane = held_at(100, 52, None);
+        let shown = titles(&pane);
+        assert_eq!(shown[..2], ["Queue", "50. Song 49"]);
+        assert!(shown.contains(&"77. Song 76".to_owned()), "{shown:?}");
+        // A later song, and an earlier one, with a whole send from there.
+        let sent = click(&mut pane, "Song 55");
+        assert_eq!((sent.len(), sent[0].as_str()), (45, "spotify:track:55"));
+        let mut pane = held_at(100, 30, None);
+        crate::once::forget();
+        let sent = click(&mut pane, "Song 28");
+        assert_eq!((sent.len(), sent[0].as_str()), (50, "spotify:track:28"));
+        assert_eq!(sent[49], "spotify:track:77");
+    }
+
+    #[test]
+    fn a_held_list_says_where_what_was_sent_stops() {
+        // Whether the line shows once scrolled to the end, and what is above it.
+        let above = |mut pane: Spotify| {
+            for _ in 0..80 {
+                pane.on_key(testing::key("j"));
+            }
+            let shown = titles(&pane);
+            let at = shown.iter().position(|text| text.contains("Stops here"));
+            at.map(|at| shown[at - 1].clone())
+        };
+        // Sent from 45, so up to 94.
+        assert_eq!(
+            above(held_at(100, 45, None)).as_deref(),
+            Some("95. Song 94")
+        );
+        // Nothing comes after the last song sent here.
+        assert_eq!(above(held_at(100, 50, None)), None);
+        // With more to load, scrolling asks for nothing.
+        assert!(!testing::started().iter().any(|words| words[0] == "more"));
     }
 }

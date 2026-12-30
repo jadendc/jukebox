@@ -119,6 +119,7 @@ fn trim() {
 /// Removes all that is kept.
 pub(crate) fn forget() {
     let _ = fs::remove_dir_all(dir());
+    crate::held::forget();
 }
 
 #[cfg(test)]
