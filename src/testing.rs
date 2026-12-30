@@ -62,9 +62,8 @@ struct Folder(PathBuf);
 impl Folder {
     fn new() -> Self {
         let name = thread::current().name().unwrap_or("test").replace(':', "-");
-        let dir = env::temp_dir()
-            .join(format!("rexkit-jukebox-test-{}", process::id()))
-            .join(name);
+        // No folder is shared: removing one that another test creates in fails on Windows.
+        let dir = env::temp_dir().join(format!("rexkit-jukebox-test-{}-{name}", process::id()));
         let _ = fs::remove_dir_all(&dir);
         Self(dir)
     }
@@ -73,8 +72,6 @@ impl Folder {
 impl Drop for Folder {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
-        // Goes once the last test's folder is gone.
-        let _ = self.0.parent().map(fs::remove_dir);
     }
 }
 
