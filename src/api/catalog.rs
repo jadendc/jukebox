@@ -134,6 +134,9 @@ pub(crate) struct Found {
     /// The first artist.
     #[serde(default)]
     pub(crate) artist_uri: String,
+    /// Their name, which may have a comma in it, so it can't be cut out of `by`.
+    #[serde(default)]
+    pub(crate) artist_name: String,
 }
 
 /// The rows above the playlists.
@@ -222,6 +225,7 @@ fn row(item: &Value) -> Option<Found> {
         album: text(&album["name"]),
         album_uri: text(&album["uri"]),
         artist_uri: text(&item["artists"][0]["uri"]),
+        artist_name: text(&item["artists"][0]["name"]),
     })
 }
 
@@ -510,6 +514,7 @@ mod tests {
         let row = &page.rows[0];
         assert_eq!((row.album.as_str(), row.duration_ms), ("N", 5));
         assert_eq!(row.artist_uri, "spotify:artist:2");
+        assert_eq!(row.artist_name, "A");
     }
 
     #[test]

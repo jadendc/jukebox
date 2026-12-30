@@ -25,8 +25,8 @@ use crate::{
     sys,
 };
 use rexkit_block::{
-    widgets::{truncate, List, TextInput},
-    BlockMethodSpec, BlockSpec, Frame, KeyEvent, MouseEvent, RexBlock, Style,
+    widgets::{truncate, width, List, TextInput},
+    BlockMethodSpec, BlockSpec, Frame, KeyEvent, MouseEvent, MouseKind, RexBlock, Style,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -127,6 +127,22 @@ fn line(frame: &mut Frame, x: u16, y: u16, text: &str, style: Style) {
     frame.print_styled(x, y, truncate(text, room), style);
 }
 
+/// Splits `text` for two rows of `room` columns: at a space if both parts then fit, and else
+/// anywhere, so that a link stays whole where it can.
+fn wrap(text: &str, room: usize) -> (&str, &str) {
+    if width(text) <= room {
+        return (text, "");
+    }
+    let fits = |part: &str| width(part) <= room;
+    let mut spaces = text.rmatch_indices(' ').map(|(at, _)| at);
+    if let Some(at) = spaces.find(|&at| fits(&text[..at]) && fits(&text[at + 1..])) {
+        return (&text[..at], &text[at + 1..]);
+    }
+    let ends = text.char_indices().map(|(at, c)| at + c.len_utf8());
+    let end = ends.take_while(|&end| fits(&text[..end])).last();
+    text.split_at(end.unwrap_or(0))
+}
+
 /// When to ask what is playing again, after asking at `asked`. Without an answer, the wait doubles
 /// each time, up to a minute.
 fn due_at(report: &Report, asked: u64) -> u64 {
@@ -198,10 +214,15 @@ impl Spotify {
         self.listing.set(Listing::update(change))
     }
 
-    /// Puts another list on screen.
+    /// Puts another list on screen. Its new generation makes loaders of the one before give up.
     fn new_listing(&self, listing: Listing) {
-        listing.save();
-        self.listing.set(listing);
+        self.update_listing(|old| {
+            let generation = old.generation.wrapping_add(1);
+            *old = Listing {
+                generation,
+                ..listing
+            };
+        });
     }
 
     fn lyrics(&self) -> Rc<Lyrics> {
@@ -279,7 +300,7 @@ impl Spotify {
     fn start_playing(&mut self, words: &[&str]) {
         let mut words = words.to_vec();
         if self.player() == Player::Soloist {
-            words.push(background::HERE);
+            words.insert(0, background::HERE);
         }
         self.start(&words);
     }
@@ -289,8 +310,13 @@ impl Spotify {
             return;
         }
         match command {
-            "play" if self.player() == Player::Soloist => self.start(&["play", background::HERE]),
-            "play" | "pause" => self.change(&[command], |now| now.playing = command == "play"),
+            "play" if self.player() == Player::Soloist => self.start(&[background::HERE, "play"]),
+            "play" | "pause" => self.change(&[command], |now| {
+                now.playing = command == "play";
+                // These were about the state before, and would hide the button.
+                now.disallows
+                    .retain(|what| what != "pausing" && what != "resuming");
+            }),
             _ => self.start(&[command]),
         }
     }
@@ -513,6 +539,11 @@ impl RexBlock for Spotify {
         if !self.logged_in || self.screen.help {
             return;
         }
+        // Takes back what was armed, and any note. Not on release, which would end a new one.
+        if self.screen.view == View::List && !matches!(event.kind, MouseKind::Up | MouseKind::Drag)
+        {
+            self.disarm();
+        }
         match self.screen.view {
             View::Player => self.player_mouse(&event),
             View::List if self.click_list_footer(&event) => {}
@@ -563,6 +594,40 @@ mod tests {
         pane.on_key(testing::key("q"));
         assert!(!Listing::load().loading);
         assert!(testing::screen(&pane).contains("can't start"));
+    }
+
+    #[test]
+    fn a_play_or_pause_keeps_its_button() {
+        for (before, key, no, button) in [
+            (true, "pause", "resuming", "[ play"),
+            (false, "play", "pausing", "[ pause"),
+        ] {
+            let mut pane = testing::pane();
+            pane.screen.player = Some(Player::App);
+            Report {
+                playback: Some(Playback {
+                    playing: before,
+                    disallows: vec![no.to_owned(), "seeking".to_owned()],
+                    ..Playback::default()
+                }),
+                ..Report::default()
+            }
+            .save();
+            pane.report = Report::load();
+            pane.command(key);
+            assert!(testing::screen(&pane).contains(button), "{key}");
+            let left = Report::load().playback.map(|now| now.disallows);
+            assert_eq!(left, Some(vec!["seeking".to_owned()]));
+        }
+    }
+
+    #[test]
+    fn long_text_takes_two_rows() {
+        assert_eq!(wrap("short", 10), ("short", ""));
+        assert_eq!(wrap("a b c d", 5), ("a b c", "d"));
+        assert_eq!(wrap("Failed: abcdefgh", 9), ("Failed:", "abcdefgh"));
+        assert_eq!(wrap("Failed: abcdefgh", 10), ("Failed:", "abcdefgh"));
+        assert_eq!(wrap("No: abcdefgh", 6), ("No: ab", "cdefgh"));
     }
 
     #[test]

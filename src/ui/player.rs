@@ -17,7 +17,7 @@
 //!
 //! What Spotify disallows is left out, and its key and click do nothing.
 
-use super::{line, Spotify, View, ACCENT};
+use super::{line, wrap, Spotify, View, ACCENT};
 use crate::{
     api::{Playback, Source},
     cover::{self, Cover},
@@ -111,6 +111,7 @@ fn allowed(playback: &Playback, command: &str) -> bool {
         "pause" => "pausing",
         "next" => "skipping_next",
         "previous" => "skipping_prev",
+        "device" => "transferring_playback",
         _ => return true,
     };
     !disallows(playback, what)
@@ -172,10 +173,11 @@ impl Spotify {
         for (x, label, _) in TABS {
             frame.print_styled(indent + x, TAB_ROW, label, dim.clone());
         }
-        for (x, label, _) in footer(self.installed()) {
-            frame.print_styled(indent + x, FOOTER_ROW, label, dim.clone());
+        if !self.draw_message(frame) {
+            for (x, label, _) in footer(self.installed()) {
+                frame.print_styled(indent + x, FOOTER_ROW, label, dim.clone());
+            }
         }
-        self.draw_message(frame);
         if let Some(minutes) = sleep::minutes_left(now_ms()) {
             let text = format!("sleep {minutes}m");
             line(frame, left, DEVICE_ROW + 1, &text, dim.clone());
@@ -249,21 +251,30 @@ impl Spotify {
         line(frame, left, DEVICE_ROW, &device.join(" · "), dim);
     }
 
-    /// What a key just did, or else what went wrong.
-    fn draw_message(&self, frame: &mut Frame) {
+    /// What a key just did, or else what went wrong. `true` if it covers the links.
+    fn draw_message(&self, frame: &mut Frame) -> bool {
         let message = self.report.note.as_ref().or(self.report.problem.as_ref());
         let Some(message) = message else {
-            return;
+            return false;
         };
         let indent = indent(frame.width);
-        let room = usize::from(frame.width.saturating_sub(indent + 4));
-        // A link is only of use whole, so a long one goes below the cover, where there is room.
-        let (x, y) = if width(message) > room && indent > 0 && frame.height > UNDER_COVER {
+        let long = width(message) > usize::from(frame.width.saturating_sub(indent + 4));
+        // A link is only of use whole, so a long one goes below the cover or the links, where
+        // there is room. A short pane has neither, and it covers the links.
+        let (x, y) = if long && indent > 0 && frame.height > UNDER_COVER + 1 {
             (3, UNDER_COVER)
+        } else if long && frame.height > FOOTER_ROW + 2 {
+            (indent + 3, FOOTER_ROW + 1)
         } else {
             (indent + 3, TAB_ROW + 1)
         };
-        line(frame, x, y, message, Style::plain().dim());
+        let (first, rest) = wrap(message, usize::from(frame.width.saturating_sub(x + 1)));
+        line(frame, x, y, first, Style::plain().dim());
+        if rest.is_empty() {
+            return false;
+        }
+        line(frame, x, y + 1, rest, Style::plain().dim());
+        y + 1 == FOOTER_ROW
     }
 
     /// Takes away what the last key said.
@@ -482,10 +493,9 @@ impl Spotify {
         else {
             return;
         };
-        let name = now.artist.split(", ").next().unwrap_or_default().to_owned();
         let source = Source::Artist {
             uri: now.artist_uri.clone(),
-            name,
+            name: now.artist_name.clone(),
         };
         self.screen.trail.clear();
         self.open(source);
@@ -520,7 +530,8 @@ mod tests {
     fn song() -> Playback {
         Playback {
             title: "Title".to_owned(),
-            artist: "Artist, Other".to_owned(),
+            artist: "Tyler, The Creator, Other".to_owned(),
+            artist_name: "Tyler, The Creator".to_owned(),
             playing: true,
             progress_ms: 50_000,
             duration_ms: 200_000,
@@ -587,7 +598,7 @@ mod tests {
         for text in [
             "NOW PLAYING · Content from Spotify",
             "Title",
-            "Artist, Other",
+            "Tyler, The Creator, Other",
             "0:50",
             "3:20",
             "[ pause ]",
@@ -711,6 +722,17 @@ mod tests {
     }
 
     #[test]
+    fn t_opens_an_artist_with_a_comma_in_their_name() {
+        let mut pane = with(song());
+        press(&mut pane, &["t"]);
+        let artist = Source::Artist {
+            uri: "spotify:artist:3".to_owned(),
+            name: "Tyler, The Creator".to_owned(),
+        };
+        assert_eq!(pane.screen.trail.last(), Some(&artist));
+    }
+
+    #[test]
     fn clicks_do_what_the_keys_do() {
         let mut pane = with(song());
         click(&mut pane, 24, BUTTON_ROW);
@@ -769,6 +791,7 @@ mod tests {
         click(&mut pane, 20, BAR_ROW);
         click(&mut pane, 3, DEVICE_ROW);
         assert!(pane.on_method("next", serde_json::Value::Null).is_ok());
+        assert!(pane.on_method("device", serde_json::Value::Null).is_ok());
         assert_eq!(sent(), Vec::<String>::new());
         assert_eq!(pane.screen.view, View::Player);
     }
@@ -849,7 +872,22 @@ mod tests {
         };
         assert_eq!(at(80, 24), Some((UNDER_COVER, 3, true)));
         assert_eq!(at(79, 24), Some((TAB_ROW + 1, 3, true)));
-        assert_eq!(at(80, 14), Some((TAB_ROW + 1, 37, false)));
+        // Two rows, under the links or over them.
+        for (width, height, row, hidden) in [
+            (60, 24, FOOTER_ROW + 1, false),
+            (80, 14, TAB_ROW + 1, true),
+            (50, 13, TAB_ROW + 1, true),
+        ] {
+            let drawn = drawn(&pane, width, height);
+            let shown: String = drawn
+                .iter()
+                .filter(|(y, _, _)| (row..row + 2).contains(y))
+                .map(|(_, _, text)| text.as_str())
+                .collect();
+            assert_eq!(shown.replace(' ', ""), note.replace(' ', ""));
+            let links = drawn.iter().any(|(_, _, text)| text == "[? help]");
+            assert_eq!(links, !hidden, "{width}x{height}");
+        }
     }
 
     #[test]

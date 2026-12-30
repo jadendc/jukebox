@@ -133,12 +133,12 @@ impl Spotify {
                 let last = self.lyrics().lines.len().saturating_sub(1);
                 self.screen.list.selected = (selected + 1).min(last);
             }
-            "PageUp" | "PageDown" => {
+            "Pageup" | "Pagedown" => {
                 let page = rows(self.size.1);
                 // The top line of the last page, so that paging back moves at once.
                 let last = self.lyrics().lines.len().saturating_sub(page);
                 let top = selected.min(last);
-                self.screen.list.selected = if key == "PageUp" {
+                self.screen.list.selected = if key == "Pageup" {
                     top.saturating_sub(page)
                 } else {
                     (top + page).min(last)
@@ -317,11 +317,11 @@ mod tests {
             pane.on_key(testing::key(key));
             texts(&pane, 5)
         };
-        assert_eq!(press("PageDown"), ["c", "d"]);
-        assert_eq!(press("PageDown"), ["d", "e"]);
-        assert_eq!(press("PageDown"), ["d", "e"]);
-        assert_eq!(press("PageUp"), ["b", "c"]);
-        assert_eq!(press("PageUp"), ["a", "b"]);
+        assert_eq!(press("Pagedown"), ["c", "d"]);
+        assert_eq!(press("Pagedown"), ["d", "e"]);
+        assert_eq!(press("Pagedown"), ["d", "e"]);
+        assert_eq!(press("Pageup"), ["b", "c"]);
+        assert_eq!(press("Pageup"), ["a", "b"]);
     }
 
     #[test]

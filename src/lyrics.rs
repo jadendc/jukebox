@@ -80,11 +80,10 @@ fn lines(record: &Value) -> Vec<(Option<u64>, String)> {
 }
 
 fn look_up(song: &Playback) -> Result<Vec<(Option<u64>, String)>, String> {
-    let artist = song.artist.split(", ").next().unwrap_or_default();
     let url = format!(
         "https://lrclib.net/api/get?track_name={}&artist_name={}&album_name={}&duration={}",
         auth::encode(&song.title),
-        auth::encode(artist),
+        auth::encode(&song.artist_name),
         auth::encode(&song.album),
         song.duration_ms / 1000
     );
@@ -129,7 +128,8 @@ mod tests {
     fn song() -> Playback {
         Playback {
             title: "A & B".to_owned(),
-            artist: "One, Two".to_owned(),
+            artist: "One, the First, Two".to_owned(),
+            artist_name: "One, the First".to_owned(),
             album: "C".to_owned(),
             uri: "song".to_owned(),
             duration_ms: 61_500,
@@ -147,7 +147,7 @@ mod tests {
         assert_eq!(lyrics.lines, [(Some(1000), "a".to_owned())]);
         assert_eq!(
             testing::requests()[0].url,
-            "https://lrclib.net/api/get?track_name=A%20%26%20B&artist_name=One&album_name=C\
+            "https://lrclib.net/api/get?track_name=A%20%26%20B&artist_name=One%2C%20the%20First&album_name=C\
              &duration=61"
         );
     }

@@ -128,9 +128,18 @@ impl Spotify {
         };
         match found.kind.as_str() {
             "song" | "episode" | "album" | "podcast" | "book" => {}
-            // Removing your own playlist from the library is how Spotify deletes it.
+            // Removing your own playlist from the library is how Spotify deletes it, and the row
+            // doesn't say whose it is. The name goes last, so that the warning isn't cut off.
             "artist" | "playlist" => {
-                let says = format!("Press f again to follow or unfollow {}.", found.name);
+                let deletes = if found.kind == "playlist" {
+                    " (deletes your own)"
+                } else {
+                    ""
+                };
+                let says = format!(
+                    "Press f again to follow or unfollow{deletes}: {}.",
+                    found.name
+                );
                 if !self.confirmed(armed, &found.uri, &says) {
                     return;
                 }
@@ -181,10 +190,9 @@ impl Spotify {
         let Some(found) = self.selected().filter(|row| !row.artist_uri.is_empty()) else {
             return;
         };
-        let name = found.by.split(", ").next().unwrap_or_default().to_owned();
         self.open_unless_here(Source::Artist {
             uri: found.artist_uri,
-            name,
+            name: found.artist_name,
         });
     }
 
@@ -229,7 +237,7 @@ impl Spotify {
         else {
             return;
         };
-        let says = format!("Press x again to remove {}.", found.name);
+        let says = format!("Press x again to remove every copy of {}.", found.name);
         if self.confirmed(armed, &format!("x {}", found.uri), &says) {
             self.start(&["remove", &playlist, &found.uri]);
         }
@@ -453,7 +461,7 @@ mod tests {
         let rows = vec![song("1"), row("artist", "a"), row("device", "d")];
         let mut pane = showing(playlist(), rows);
         press(&mut pane, &["f", "e", "Down", "e", "f"]);
-        assert!(testing::screen(&pane).contains("Press f again"));
+        assert!(testing::screen(&pane).contains("Press f again to follow or unfollow: a."));
         press(&mut pane, &["f", "Down", "f"]);
         assert_eq!(
             done(),
@@ -474,6 +482,16 @@ mod tests {
             done().last().map(String::as_str),
             Some("add spotify:playlist:q spotify:track:1")
         );
+    }
+
+    #[test]
+    fn warns_of_what_f_and_x_take_away() {
+        let mut pane = showing(Source::Library, vec![row("playlist", "q")]);
+        press(&mut pane, &["f"]);
+        assert!(testing::screen(&pane).contains("unfollow (deletes your own): q."));
+        let mut pane = showing(playlist(), vec![song("1")]);
+        press(&mut pane, &["x"]);
+        assert!(testing::screen(&pane).contains("remove every copy of 1."));
     }
 
     #[test]
@@ -531,7 +549,8 @@ mod tests {
         let found = Found {
             album: "Al".to_owned(),
             album_uri: "spotify:album:al".to_owned(),
-            by: "First, Second".to_owned(),
+            by: "First, Jr., Second".to_owned(),
+            artist_name: "First, Jr.".to_owned(),
             artist_uri: "spotify:artist:f".to_owned(),
             ..song("1")
         };
@@ -552,7 +571,7 @@ mod tests {
         press(&mut pane, &["t"]);
         let artist = Source::Artist {
             uri: "spotify:artist:f".to_owned(),
-            name: "First".to_owned(),
+            name: "First, Jr.".to_owned(),
         };
         assert_eq!(top(&pane), Some(artist));
     }

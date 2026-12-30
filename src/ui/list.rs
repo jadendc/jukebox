@@ -3,7 +3,7 @@
 use super::{
     columns, line,
     view::{count, visible},
-    Mode, Spotify, View, ACCENT,
+    wrap, Mode, Spotify, View, ACCENT,
 };
 use crate::{
     api::{About, Source, Tab},
@@ -50,7 +50,10 @@ impl Spotify {
         self.screen.added.clear();
         self.unsorted();
         if let Source::Search { query, tab } = &source {
-            self.screen.input.set(query.clone());
+            // Setting it moves the cursor, so not for what only differs in spaces.
+            if self.screen.input.text().trim() != query {
+                self.screen.input.set(query.clone());
+            }
             self.screen.tab = *tab;
         }
         // Loading already, so that `load_rows` has nothing to write.
@@ -79,8 +82,9 @@ impl Spotify {
     }
 
     fn ask_for_rows(&mut self, source: &Source, offset: u32) {
+        let generation = self.listing().generation.to_string();
         if let Ok(source) = serde_json::to_string(source) {
-            self.start(&["list", &source, &offset.to_string()]);
+            self.start(&["list", &source, &offset.to_string(), &generation]);
         }
     }
 
@@ -113,16 +117,27 @@ impl Spotify {
             (self.title(&listing, cells), help)
         });
         frame.print(3, 1, title);
-        line(frame, 3, 2, help, dim.clone());
 
         let rows = visible(&listing, &self.screen);
         let search = matches!(listing.source, None | Some(Source::Search { .. }));
         let empty = listing.rows.is_empty();
-        match self.status(&listing, rows.len()) {
-            Some(status) => frame.print(3, 3, status),
-            None if search => frame.print(3, 3, self.tab_bar(cells)),
-            None if empty => line(frame, 3, 3, "Nothing here.", dim.clone()),
-            None => {}
+        let status = self.status(&listing, rows.len());
+        // A long note, such as a link that could not be copied, takes the row of the hints too.
+        match status.as_deref() {
+            Some([one]) if width(&one.text) > cells => {
+                let (first, rest) = wrap(&one.text, cells);
+                line(frame, 3, 2, first, dim.clone());
+                line(frame, 3, 3, rest, dim.clone());
+            }
+            _ => {
+                line(frame, 3, 2, help, dim.clone());
+                match status {
+                    Some(status) => frame.print(3, 3, status),
+                    None if search => frame.print(3, 3, self.tab_bar(cells)),
+                    None if empty => line(frame, 3, 3, "Nothing here.", dim.clone()),
+                    None => {}
+                }
+            }
         }
         // The tabs stay, to look for another type.
         if search && empty && listing.source.is_some() && !listing.loading {
@@ -288,11 +303,11 @@ impl Spotify {
         false
     }
 
-    /// Takes back what was armed, and its note. Also keeps the selection on a row, because the
+    /// Takes back what was armed, and clears the note, which hides the tabs and the sort. Also keeps the selection on a row, because the
     /// list may have become shorter.
     pub(super) fn disarm(&mut self) -> Option<String> {
         let armed = self.screen.armed.take();
-        if armed.is_some() {
+        if armed.is_some() || self.listing().note.is_some() {
             self.update_listing(|listing| listing.note = None);
         }
         let count = visible(&self.listing(), &self.screen).len();
@@ -326,7 +341,6 @@ impl Spotify {
     }
 
     pub(super) fn list_mouse(&mut self, event: &MouseEvent) {
-        self.disarm();
         let listing = self.listing();
         let (count, page) = (visible(&listing, &self.screen).len(), self.page());
         if self.screen.list.on_mouse(event, ROWS_FROM, count, page) {
@@ -385,6 +399,64 @@ mod tests {
         assert!(testing::screen(&pane).contains("Press f again"));
         pane.on_key(testing::key("Down"));
         assert_eq!(Listing::load().note, None);
+    }
+
+    #[test]
+    fn a_note_goes_at_the_next_key_or_click() {
+        let mut pane = testing::pane();
+        press(&mut pane, &["/", "q", "Enter"]);
+        let noted = || {
+            Listing::update(|listing| {
+                listing.loading = false;
+                listing.rows = vec![Found::default()];
+                listing.note = Some("Saved to your library.".to_owned());
+            });
+        };
+        for key in ["Down", "s", "v", "Tab", "?"] {
+            noted();
+            pane.on_key(testing::key(key));
+            assert_eq!(Listing::load().note, None, "{key}");
+            press(&mut pane, &["Esc"]);
+            pane.screen.view = View::List;
+            pane.screen.mode = Mode::Browse;
+        }
+        for kind in [MouseKind::Down, MouseKind::ScrollDown] {
+            noted();
+            pane.on_mouse(testing::mouse(MouseKind::Up, 3, 2));
+            assert!(Listing::load().note.is_some());
+            pane.on_mouse(testing::mouse(kind, 3, 2));
+            assert_eq!(Listing::load().note, None);
+        }
+    }
+
+    #[test]
+    fn a_long_note_takes_two_rows() {
+        let mut pane = testing::pane();
+        open_with(&mut pane, Source::Liked, &["a"]);
+        let url = "https://open.spotify.com/track/4uLU6hMCjmi75M1A2tKUQC";
+        Listing::update(|listing| listing.note = Some(format!("Copy failed: {url}")));
+        let mut frame = Frame::new(60, 24);
+        pane.render(&mut frame);
+        let at = |y| {
+            let op = frame.ops.iter().find(|op| op.y == y);
+            op.map(|op| {
+                op.spans
+                    .iter()
+                    .map(|span| span.text.clone())
+                    .collect::<String>()
+            })
+        };
+        assert_eq!(at(2).as_deref(), Some("Copy failed:"));
+        assert_eq!(at(3).as_deref(), Some(url));
+    }
+
+    #[test]
+    fn tab_while_typing_leaves_the_text_and_cursor() {
+        let mut pane = testing::pane();
+        press(&mut pane, &["/", "q", "Space", "Tab", "a"]);
+        assert_eq!(pane.screen.input.text(), "q a");
+        press(&mut pane, &["Left", "Left", "Tab", "b"]);
+        assert_eq!(pane.screen.input.text(), "qb a");
     }
 
     #[test]

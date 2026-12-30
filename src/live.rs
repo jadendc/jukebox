@@ -85,6 +85,7 @@ fn snapshot(state: &Value, device_id: &str, now: u64) -> Option<Playback> {
     let covers = shown["visual_identity"]["cover"].as_array();
     Some(Playback {
         title: name_of(item),
+        artist_name: artists.first().cloned().unwrap_or_default(),
         // An episode has a show, and no artists.
         artist: if artists.is_empty() {
             name_of(parent)
@@ -334,6 +335,7 @@ mod tests {
             (playback.title.as_str(), playback.artist.as_str()),
             ("S", "A")
         );
+        assert_eq!(playback.artist_name, "A");
         assert_eq!((playback.progress_ms, playback.playing), (3000, true));
         assert_eq!(playback.album_uri, "spotify:album:2");
         assert_eq!(playback.volume, Some(40));

@@ -18,20 +18,25 @@ const SETTLE: Duration = Duration::from_millis(500);
 const RESUMES: u32 = 3;
 const RESUME_WAIT: Duration = Duration::from_secs(1);
 
-/// Added to a command that plays music, to play it with Soloist.
+/// Put before a command that plays music, to play it with Soloist. It goes first, where no text of
+/// the user's can be, such as a playlist's name.
 pub(crate) const HERE: &str = "--soloist";
 
 /// Does the work that `words` names. `false` if they name none.
 pub(crate) fn run(words: &[&str]) -> bool {
     // Soloist takes orders itself, and its events then say what changed.
-    let asked = words.strip_suffix(&[HERE]).unwrap_or(words);
+    let asked = words.strip_prefix(&[HERE]).unwrap_or(words);
     if live::active() && soloist::ctl(asked) {
         return true;
     }
     match *words {
-        ["list", source, offset] => {
-            if let (Ok(source), Ok(offset)) = (serde_json::from_str(source), offset.parse()) {
-                list(&source, offset);
+        ["list", source, offset, generation] => {
+            if let (Ok(source), Ok(offset), Ok(generation)) = (
+                serde_json::from_str(source),
+                offset.parse(),
+                generation.parse(),
+            ) {
+                list(&source, offset, generation);
             }
         }
         ["lyrics-fetch"] => {
@@ -41,7 +46,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
         }
         ["poll"] => refresh(None),
         ["queued"] => drain(),
-        [ref command @ .., HERE] => return play_here(command),
+        [HERE, ref command @ ..] => return play_here(command),
         ["sleep"] => sleep::run(),
         ["detect-app"] => desktop::detect(),
         ["copy", url] => desktop::copy(url),
@@ -305,7 +310,7 @@ fn reload(before: &Listing) {
         }
     }
     Listing::update(|listing| {
-        if listing.source.as_ref() == Some(source) {
+        if listing.generation == before.generation && listing.source.as_ref() == Some(source) {
             if answer.is_ok() {
                 listing.rows.clear();
             }
@@ -315,13 +320,13 @@ fn reload(before: &Listing) {
 }
 
 /// Loads the rows from `offset`, and the pages after them while the pane wants them all.
-fn list(source: &Source, offset: u32) {
+fn list(source: &Source, offset: u32, generation: u64) {
     let mut from = Some(offset);
     while let Some(offset) = from.take() {
         let answer = api::list(source, offset).map_err(|err| err.to_string());
         Listing::update(|listing| {
-            // Another list may have been opened meanwhile.
-            if listing.source.as_ref() == Some(source) {
+            // Another list, or this one anew, may have been opened meanwhile.
+            if listing.generation == generation && listing.source.as_ref() == Some(source) {
                 listing.add(answer);
                 if listing.all && listing.problem.is_none() && listing.rows.len() < ALL {
                     from = listing.next;
@@ -436,6 +441,58 @@ mod tests {
     }
 
     #[test]
+    fn a_playlist_may_be_named_like_the_flag() {
+        testing::login();
+        opened(Source::Liked, &[]);
+        for words in [
+            &["create", HERE][..],
+            &["rename", "spotify:playlist:p", HERE],
+        ] {
+            testing::reply(200, "{}");
+            testing::reply(200, r#"{"items":[]}"#);
+            assert!(run(words));
+        }
+        let sent = testing::requests();
+        let named = (0..sent.len())
+            .filter_map(testing::body)
+            .filter(|body| body["name"] == HERE);
+        assert_eq!(named.count(), 2);
+    }
+
+    #[test]
+    fn a_list_opened_anew_drops_the_rows_of_the_one_before() {
+        testing::login();
+        opened(Source::Liked, &[]);
+        let page = r#"{"items":[{"track":{"type":"track","uri":"a"}}]}"#;
+        testing::reply(200, page);
+        // Opened again while the page is on its way.
+        testing::while_sending(|| {
+            Listing::update(|listing| listing.generation += 1);
+        });
+        let source = serde_json::to_string(&Source::Liked).unwrap_or_default();
+        assert!(run(&["list", &source, "0", "0"]));
+        assert_eq!(Listing::load().rows.len(), 0);
+        testing::reply(200, page);
+        assert!(run(&["list", &source, "0", "1"]));
+        assert_eq!(Listing::load().rows.len(), 1);
+    }
+
+    #[test]
+    fn a_reload_leaves_a_list_that_was_opened_anew() {
+        testing::login();
+        opened(Source::Liked, &[("song", "old")]);
+        testing::reply(204, "");
+        testing::reply(200, r#"{"items":[]}"#);
+        testing::while_sending(|| {
+            testing::while_sending(|| {
+                Listing::update(|listing| listing.generation += 1);
+            });
+        });
+        assert!(run(&["remove", "spotify:playlist:p", "spotify:track:1"]));
+        assert_eq!(Listing::load().rows.len(), 1);
+    }
+
+    #[test]
     fn plays_with_a_soloist_that_it_starts() {
         testing::login();
         assert!(store::write(&store::path("soloist.json"), &PathBuf::from("soloist")).is_ok());
@@ -446,7 +503,7 @@ mod tests {
         testing::reply(204, "");
         // For the listener.
         testing::next_process(None, "");
-        assert!(run(&["play", HERE]));
+        assert!(run(&[HERE, "play"]));
         assert_eq!(testing::requests()[2].method, "PUT");
         assert_eq!(testing::ran().len(), 3);
     }

@@ -10,6 +10,9 @@ use serde_json::{json, Value};
 pub(crate) struct Playback {
     pub(crate) title: String,
     pub(crate) artist: String,
+    /// The first artist's name, which may have a comma in it. Empty for an episode.
+    #[serde(default)]
+    pub(crate) artist_name: String,
     pub(crate) playing: bool,
     pub(crate) progress_ms: u64,
     pub(crate) duration_ms: u64,
@@ -90,6 +93,7 @@ fn parse(body: &Value) -> Option<Playback> {
     Some(Playback {
         title: text(&item["name"]),
         artist,
+        artist_name: text(&item["artists"][0]["name"]),
         playing: body["is_playing"].as_bool().unwrap_or_default(),
         progress_ms: body["progress_ms"].as_u64().unwrap_or_default(),
         duration_ms: item["duration_ms"].as_u64().unwrap_or_default(),
@@ -288,6 +292,7 @@ mod tests {
         });
         let playback = parse(&song).unwrap_or_default();
         assert_eq!((playback.artist.as_str(), playback.playing), ("A, B", true));
+        assert_eq!(playback.artist_name, "A");
         let episode = json!({ "item": { "name": "Ep", "show": { "name": "Show" } } });
         assert_eq!(parse(&episode).unwrap_or_default().artist, "Show");
         assert_eq!(parse(&Value::Null), None);

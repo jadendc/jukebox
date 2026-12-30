@@ -24,7 +24,8 @@ const KEYS: &[(&str, &str)] = &[
     ("up down j k", "move; also PgUp PgDn Home End"),
     ("/", "search"),
     ("p  e", "play, add to the queue"),
-    ("f  i", "save or follow, add to a playlist"),
+    ("f", "save or follow; unfollowing yours deletes it"),
+    ("i", "add to a playlist"),
     ("x  [ ]", "remove from the playlist, move up or down"),
     ("c  m", "new playlist, edit playlist"),
     ("a  t", "album, first artist of the row"),
@@ -79,8 +80,8 @@ impl Spotify {
         let top = self.screen.help_top;
         match event.key.as_str() {
             "?" | "Esc" => self.screen.help = false,
-            "PageUp" => self.screen.help_top = top.saturating_sub(page),
-            "PageDown" if top + page < KEYS.len() => self.screen.help_top = top + page,
+            "Pageup" => self.screen.help_top = top.saturating_sub(page),
+            "Pagedown" if top + page < KEYS.len() => self.screen.help_top = top + page,
             _ => {}
         }
     }
@@ -99,7 +100,7 @@ mod tests {
         let mut seen = String::new();
         for _ in 0..3 {
             seen += &testing::screen(&pane);
-            pane.on_key(testing::key("PageDown"));
+            pane.on_key(testing::key("Pagedown"));
         }
         assert!(seen.contains("PgUp PgDn for more"));
         for (key, about) in KEYS {
@@ -107,10 +108,10 @@ mod tests {
         }
         assert!(pane.screen.help_top < KEYS.len());
         for _ in 0..3 {
-            pane.on_key(testing::key("PageUp"));
+            pane.on_key(testing::key("Pageup"));
         }
         assert_eq!(pane.screen.help_top, 0);
-        pane.on_key(testing::key("PageDown"));
+        pane.on_key(testing::key("Pagedown"));
         pane.on_key(testing::key("?"));
         assert!(!pane.screen.help);
         pane.on_key(testing::key("?"));

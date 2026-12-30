@@ -82,7 +82,7 @@ You can also click the buttons, the tabs under them, the progress bar and the de
 | up, down, `j`, `k`, PgUp, PgDn, Home, End | Move |
 | `p` | Play the row |
 | `e` | Add the song or episode to the queue |
-| `f` | Save or remove. For an artist or playlist, follow or unfollow (press twice) |
+| `f` | Save or remove. For an artist or playlist, follow or unfollow (press twice). Unfollowing your own playlist deletes it |
 | `i` | Add the song or episode to a playlist |
 | `a`, `t` | Album, first artist of the row |
 | `o`, `y` | Open in Spotify, copy the link |

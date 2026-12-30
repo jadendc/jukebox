@@ -264,10 +264,15 @@ pub(crate) fn access_token(rejected: Option<&str>) -> Result<String, String> {
             Ok(new.access_token)
         }
         // Expired after six months, or taken back. Only logging in again helps.
-        Err(error) if error == "invalid_grant" => {
-            remove_tokens();
-            Err("log in again".to_owned())
-        }
+        // Or a process that took the lock for stale has used the token already, and saved newer
+        // ones, which stay.
+        Err(error) if error == "invalid_grant" => match store::read::<Tokens>(&file) {
+            Some(newer) if newer.refresh_token != current.refresh_token => Ok(newer.access_token),
+            _ => {
+                remove_tokens();
+                Err("log in again".to_owned())
+            }
+        },
         Err(error) => Err(error),
     }
 }
@@ -487,6 +492,16 @@ mod tests {
         assert_eq!(access_token(Some("token")), Err("log in again".to_owned()));
         assert!(!logged_in());
         assert_eq!(access_token(None), Err("not logged in".to_owned()));
+    }
+
+    #[test]
+    fn newer_tokens_outlive_a_refresh_with_the_old_one() {
+        expired();
+        testing::reply(400, r#"{"error":"invalid_grant"}"#);
+        // As a process that took the lock for stale would.
+        testing::while_sending(testing::login);
+        assert_eq!(access_token(None), Ok("token".to_owned()));
+        assert_eq!(saved().map(|t| t.refresh_token), Some("refresh".to_owned()));
     }
 
     #[test]
