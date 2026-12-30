@@ -16,6 +16,10 @@ pub(crate) const PICTURES: &str = "--pictures";
 /// The program without a console, which is installed beside this one.
 const QUIET: &str = "rexkit-jukeboxw.exe";
 
+/// When to run the program again. Goes after `local exchange`.
+const WAKE: &str = include_str!("../lua/wake.lua");
+/// `draw_ops` with pictures and a moving progress bar, in place of rexkit-block's.
+const DRAW: &str = include_str!("../lua/draw.lua");
 const KIT: &str = include_str!("../lua/rexkit.lua");
 
 /// What rexkit-block 0.2 writes in `init.lua`, and what goes in its place.
@@ -38,46 +42,7 @@ const BLOCK: [(&str, &str); 13] = [
     ),
     (
         "local exchange\n",
-        r#"local exchange
-
--- Whether there may be something new: the time the last frame asked for has come, or a
--- background process has changed a file since it was made.
-local function fresh(block)
-  local due = block.cache.due
-  return not due or rex.time.monotonic() >= due - 0.1
-    or rex.fs.read(block.cache.stamp_path) ~= block.cache.seen
-end
-
--- Reads the line of the frame that says when to wake. After a key or a click, look again soon.
-local function note_wake(block, request, stamp)
-  block.cache.drawn_at, block.cache.due = rex.time.monotonic(), nil
-  for _, op in ipairs(block.cache.ops) do
-    local text = op.spans and op.spans[1] and op.spans[1].text or ""
-    local ms, path = text:match("^\1wake (%d+) (.+)$")
-    if ms then
-      local wait = tonumber(ms) / 1000
-      if not (request and request.op == "tick") then wait = math.min(wait, 1) end
-      block.cache.due, block.cache.stamp_path = block.cache.drawn_at + wait, path
-      block.cache.seen = stamp
-    end
-  end
-end
-
--- Only the looks after the newest event count, and a look can ask for three more in all.
-local function look_soon(block, looked)
-  block.cache.more = looked and (block.cache.more or 0) + 1 or 0
-  if block.cache.more > 3 then return end
-  local turn = (block.cache.looks or 0) + 1
-  block.cache.looks = turn
-  for _, wait in ipairs({ 0.2, 0.5, 0.9 }) do
-    block:after(wait, function(self)
-      if self.cache.looks == turn and fresh(self) then
-        exchange(self, { op = "tick", elapsed_ms = 0 })
-      end
-    end)
-  end
-end
-"#,
+        WAKE,
     ),
     (
         "      _, failed = rex.call(\"client.action\", { action = \"rexkit_jukebox_start\", args = call.params })\n",
@@ -134,97 +99,7 @@ end
   end
 end
 ",
-        r#"-- Shows the cover as a picture, whole and as it is. Returns false while it can't.
-local function show_cover(block, frame, path, key, at)
-  if block.cache.cover ~= key then
-    block.cache.cover = key
-    -- Each cover is written to the same file, so forget the last one's and look again now.
-    local kept = block.cache.rexkit_images and block.cache.rexkit_images[path]
-    if kept then kept.lines, kept.width, kept.key, kept.error = nil, nil, nil, nil end
-  end
-  -- A smaller picture in a small pane, not a cut one.
-  at.width = math.min(at.width, frame.width - at.x + 1)
-  at.height = math.min(at.height, frame.height - at.y + 1)
-  local ok, columns = pcall(function() return kit.image(block, frame, path, at) end)
-  return ok and columns ~= nil
-end
-
--- The same for a small cover, which has a file of its own that never changes.
-local function show_thumb(block, frame, path, at)
-  local ok, columns = pcall(function() return kit.image(block, frame, path, at) end)
-  return ok and columns ~= nil
-end
-
-local function clock(ms)
-  local s = math.floor(ms / 1000)
-  return string.format("%d:%02d", math.floor(s / 60), s % 60)
-end
-
-local function with(span, text)
-  return { text = text, style = span.style }
-end
-
--- Takes out the line before a progress bar, and moves the bar on while the song plays.
-local function moved(block, spans)
-  for at, span in ipairs(spans) do
-    local now, long, cells, left, moving, plain =
-      (span.text or ""):match("^\1bar (%d+) (%d+) (%d+) (%d) (%d) (%d)$")
-    if now then
-      local out = {}
-      for i, one in ipairs(spans) do
-        if i ~= at then out[#out + 1] = one end
-      end
-      if moving ~= "1" then return out end
-      long, cells = tonumber(long), tonumber(cells)
-      local since = rex.time.monotonic() - block.cache.drawn_at
-      local ms = math.min(long, tonumber(now) + math.floor(since * 1000))
-      local whole = clock(long)
-      out[at] = with(out[at], string.format("%" .. #whole .. "s ", clock(ms)))
-      local last = at + 1
-      if cells > 0 then
-        local knob = math.floor(ms * (cells - 1) / math.max(long, 1))
-        local done, dot, rest = "━", "●", "─"
-        if plain == "1" then done, dot, rest = "=", "O", "-" end
-        out[at + 1] = with(out[at + 1], string.rep(done, knob) .. dot)
-        out[at + 2] = with(out[at + 2], string.rep(rest, cells - 1 - knob))
-        last = at + 3
-      end
-      out[last] = with(out[last], " " .. (left == "1" and "-" .. clock(long - ms) or whole))
-      return out
-    end
-  end
-  return spans
-end
-
--- A line that starts with \1 marks the cover: how many of the next lines draw it with characters,
--- the space for the picture, which cover it is and its file. It is never printed.
-local function draw_ops(frame, ops, block)
-  local skip = 0
-  for _, op in ipairs(ops or {}) do
-    local spans = moved(block, op.spans or {})
-    local first = spans[1] and spans[1].text or ""
-    if first:sub(1, 1) == "\1" then
-      local tall, wide, file = first:match("^\1thumb (%d+) (%d+) (.+)$")
-      if file then
-        local place = { x = op.x, y = op.y, width = tonumber(wide), height = tonumber(tall) }
-        if show_thumb(block, frame, file, place) then skip = tonumber(tall) end
-      end
-      local rows, width, height, key, path = first:match("^\1cover (%d+) (%d+) (%d+) (%S+) (.+)$")
-      local at = path and { x = op.x, y = op.y, width = tonumber(width), height = tonumber(height) }
-      if at and show_cover(block, frame, path, key, at) then skip = tonumber(rows) end
-    elseif skip > 0 then
-      skip = skip - 1
-    else
-      local rendered = {}
-      for _, span in ipairs(spans) do
-        local st = build_style(span.style)
-        rendered[#rendered + 1] = st and st(span.text) or span.text
-      end
-      frame:print(op.x, op.y, unpack(rendered))
-    end
-  end
-end
-"#,
+        DRAW,
     ),
     (
         "      draw_ops(frame, block.cache.ops)\n",
