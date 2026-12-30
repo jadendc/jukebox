@@ -1,12 +1,20 @@
 //! The columns of a row: kind, title, by, year and time, as many as the pane's width allows.
 
+use super::view::Sort;
 use crate::api::Found;
 use rexkit_block::widgets::{truncate, width};
 
 /// The pane widths from which there is room for more columns.
 pub(super) const NARROW: u16 = 44;
-const MEDIUM: u16 = 60;
+pub(super) const MEDIUM: u16 = 60;
 const WIDE: u16 = 80;
+/// From here, the day that a row was added has a column.
+const DATED: u16 = 100;
+/// As in `2024-05-01`.
+const DATE: usize = 10;
+/// Where a row's text starts: of one line, and beside a cover.
+const TEXT: u16 = 3;
+const BESIDE: u16 = TEXT + crate::thumbs::COLUMNS + 1;
 
 const KIND: usize = 9;
 const YEAR: usize = 4;
@@ -57,11 +65,16 @@ pub(super) fn row(found: &Found, pane: u16) -> String {
         let year = found.year.map_or_else(String::new, |year| year.to_string());
         format!("  {year:<YEAR$}")
     };
+    let added = if pane < DATED || found.added.is_empty() {
+        String::new()
+    } else {
+        format!("  {:<DATE$}", found.added)
+    };
     // The title and who it is by share what the others leave, with two spaces between.
-    let shared = cells.saturating_sub(KIND + 2 + year.len() + 1 + TIME);
+    let shared = cells.saturating_sub(KIND + 2 + year.len() + added.len() + 1 + TIME);
     let by_cells = shared * 2 / 5;
     format!(
-        "{}{}  {}{year} {time}",
+        "{}{}  {}{year}{added} {time}",
         pad(kind, KIND),
         pad(name, shared - by_cells),
         pad(by, by_cells),
@@ -83,8 +96,20 @@ pub(super) fn two_lines(found: &Found, cells: usize) -> (String, String) {
     let year = found.year.map_or_else(String::new, |year| year.to_string());
     // A song is what most rows are, so only the others say what they are.
     let kind = if kind == "song" { "" } else { kind };
+    let added = if cells < usize::from(DATED - BESIDE) || found.added.is_empty() {
+        String::new()
+    } else {
+        format!("added {}", found.added)
+    };
     let mut under = String::new();
-    for (part, must) in [(kind, true), (by, true), (album, false), (&year, false)] {
+    let parts = [
+        (kind, true),
+        (by, true),
+        (album, false),
+        (&year, false),
+        (&added, false),
+    ];
+    for (part, must) in parts {
         let joint = if under.is_empty() { "" } else { " · " };
         let fits = width(&under) + width(joint) + width(part) <= cells;
         if !part.is_empty() && (must || fits) {
@@ -92,6 +117,43 @@ pub(super) fn two_lines(found: &Found, cells: usize) -> (String, String) {
         }
     }
     (title, pad(&under, cells))
+}
+
+/// The names of the columns that rows have in a pane this wide, each with where it starts.
+/// `tall` rows are those of two lines; `dated`, those that say when they were added.
+pub(super) fn heads(pane: u16, tall: bool, dated: bool) -> Vec<(u16, &'static str, Sort)> {
+    let at = |x: usize| u16::try_from(x).unwrap_or(u16::MAX);
+    if tall {
+        // Under the title is a line of its own, so the others only follow it here.
+        let mut heads = vec![
+            (BESIDE, "Title", Sort::Title),
+            (BESIDE + 9, "Artist", Sort::By),
+            (BESIDE + 19, "Year", Sort::Year),
+        ];
+        if dated && pane >= DATED {
+            heads.push((BESIDE + 27, "Added", Sort::Added));
+        }
+        heads.push((pane.saturating_sub(4), "Time", Sort::Time));
+        return heads;
+    }
+    let cells = usize::from(pane.saturating_sub(4));
+    let year = if pane < WIDE { 0 } else { 2 + YEAR };
+    let added = if dated && pane >= DATED { 2 + DATE } else { 0 };
+    let shared = cells.saturating_sub(KIND + 2 + year + added + 1 + TIME);
+    let by = usize::from(TEXT) + KIND + shared - shared * 2 / 5 + 2;
+    let mut after = by + shared * 2 / 5 + 2;
+    let mut heads = vec![
+        (TEXT + at(KIND), "Title", Sort::Title),
+        (at(by), "Artist", Sort::By),
+    ];
+    for (cells, name, sort) in [(year, "Year", Sort::Year), (added, "Added", Sort::Added)] {
+        if cells > 0 {
+            heads.push((at(after), name, sort));
+            after += cells;
+        }
+    }
+    heads.push((TEXT + at(cells.saturating_sub(4)), "Time", Sort::Time));
+    heads
 }
 
 /// A row of what plays next: as in a list, without the kind and year.

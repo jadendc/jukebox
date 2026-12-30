@@ -28,7 +28,12 @@ pub(crate) enum Source {
     FollowedArtists,
     Recent,
     TopSongs,
+    /// Of the last six months; the two below are of other spans.
     TopArtists,
+    TopMonth,
+    TopYear,
+    /// New releases of the followed artists.
+    Releases,
     /// Saved podcast episodes.
     Episodes,
     Podcasts,
@@ -146,6 +151,9 @@ pub(crate) struct Found {
     /// The smallest picture: of the album, show or artist.
     #[serde(default)]
     pub(crate) image: String,
+    /// The day that it was saved or added to the list, such as `2024-05-01`.
+    #[serde(default)]
+    pub(crate) added: String,
 }
 
 /// The rows above the playlists.
@@ -154,6 +162,7 @@ fn library_parts() -> Vec<Found> {
         ("Liked Songs", Source::Liked),
         ("Saved albums", Source::SavedAlbums),
         ("Followed artists", Source::FollowedArtists),
+        ("New releases", Source::Releases),
         ("Recently played", Source::Recent),
         ("Your top songs", Source::TopSongs),
         ("Your top artists", Source::TopArtists),
@@ -198,7 +207,7 @@ fn text(value: &Value) -> String {
 }
 
 /// The year of a `release_date` such as `1997-05-21`.
-pub(super) fn year(item: &Value) -> Option<u16> {
+pub(crate) fn year(item: &Value) -> Option<u16> {
     item["release_date"].as_str()?.get(..4)?.parse().ok()
 }
 
@@ -257,6 +266,7 @@ fn row(item: &Value) -> Option<Found> {
         } else {
             &item["images"]
         }),
+        added: String::new(),
     })
 }
 
@@ -288,7 +298,7 @@ fn search_page(body: &Value, offset: u32) -> Page {
 }
 
 /// A page of the library. Songs are under `field`, inside each item.
-fn library_page(body: &Value, field: Option<&str>, offset: u32, size: u32) -> Page {
+pub(super) fn library_page(body: &Value, field: Option<&str>, offset: u32, size: u32) -> Page {
     let rows = body["items"]
         .as_array()
         .into_iter()
@@ -296,7 +306,9 @@ fn library_page(body: &Value, field: Option<&str>, offset: u32, size: u32) -> Pa
         .zip(offset..)
         .filter_map(|(item, at)| {
             let found = row(field.map_or(item, |field| &item[field]))?;
-            Some(Found { at, ..found })
+            let added = item["added_at"].as_str().and_then(|at| at.get(..10));
+            let added = clean(added.unwrap_or_default());
+            Some(Found { at, added, ..found })
         })
         .collect();
     Page {
@@ -345,7 +357,7 @@ fn device_page() -> Result<Page, Error> {
 }
 
 /// Spotify gives followed artists after the last one seen, not from a number, so get them all.
-fn followed_artists() -> Result<Page, Error> {
+pub(super) fn followed_artists() -> Result<Page, Error> {
     let mut rows = Vec::new();
     let mut after = String::new();
     // Stops after 500, in case Spotify never says that it is done.
@@ -729,12 +741,19 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             ))?;
             Ok(library_page(&body, None, offset, LIBRARY_PAGE))
         }
-        Source::TopArtists => {
+        Source::TopArtists | Source::TopMonth | Source::TopYear => {
+            // Spotify's usual span is six months.
+            let range = match source {
+                Source::TopMonth => "&time_range=short_term",
+                Source::TopYear => "&time_range=long_term",
+                _ => "",
+            };
             let body = get(format!(
-                "me/top/artists?limit={LIBRARY_PAGE}&offset={offset}"
+                "me/top/artists?limit={LIBRARY_PAGE}&offset={offset}{range}"
             ))?;
             Ok(library_page(&body, None, offset, LIBRARY_PAGE))
         }
+        Source::Releases => super::releases::page(),
         Source::Episodes => {
             let body = get(format!("me/episodes?limit={LIBRARY_PAGE}&offset={offset}"))?;
             Ok(library_page(&body, Some("episode"), offset, LIBRARY_PAGE))

@@ -9,6 +9,8 @@
 // Clippy wants `pub`, which `unreachable_pub` rejects.
 #![allow(clippy::redundant_pub_crate)]
 
+mod more;
+
 use crate::{
     api::{self, clean},
     auth::encode,
@@ -154,7 +156,9 @@ pub(crate) fn fetch(uri: &str) {
     };
     let id = encode(uri.rsplit(':').next().unwrap_or_default());
     let done = if uri.starts_with("spotify:track:") {
-        song(&mut info, &id)
+        let done = song(&mut info, &id);
+        more::add(&mut info);
+        done
     } else {
         artist(&mut info, &id)
     };
@@ -851,8 +855,8 @@ mod tests {
         let info = load(TRACK).unwrap_or_default();
         assert!(info.whole, "{}", info.problem);
         assert_eq!(value(&info, "Writer"), "Wes");
-        // The song by its ISRC was answered already.
-        assert_eq!(urls().len(), before + 2);
+        // The song by its ISRC was answered already. The third asks for the artist's albums.
+        assert_eq!(urls().len(), before + 3);
         assert!(!store::path("answers.json").exists());
     }
 
@@ -928,7 +932,7 @@ mod tests {
             "{:?}",
             urls()
         );
-        assert_eq!(urls().len(), 3);
+        assert_eq!(urls().len(), 4);
         // With MusicBrainz alone, the link to Wikidata is not followed.
         allow(true, false);
         testing::reply(200, r#"{"name":"Solo"}"#);
@@ -938,6 +942,6 @@ mod tests {
             r#"{"relations":[{"type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q1"}}]}"#,
         );
         fetch(ARTIST);
-        assert_eq!(urls().len(), 6);
+        assert_eq!(urls().len(), 7);
     }
 }
