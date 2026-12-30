@@ -3,7 +3,7 @@
 //! ```text
 //! one line     ▮▮  title · artist                  ◂◂  ▸▸
 //!
-//! two lines    title · artist
+//! two lines    title · artist                                 Spotify
 //!              ◂◂  ▮▮  ▸▸    1:01 ━━━●──── 3:35
 //!
 //! three to 8   cover title ⋯
@@ -17,6 +17,9 @@
 //!
 //! A pane of one or two lines has this whatever view it was on, as none would fit. The keys that
 //! would open one do nothing there.
+//!
+//! Every size credits Spotify: on its own line where there is one to spare, and otherwise at the end
+//! of the line with the title or the buttons.
 
 use super::{
     chrome::{clicked, draw_transport, print_to, progress_spans, transport},
@@ -47,6 +50,9 @@ const BUTTONS: u16 = 16;
 const SHORTEST: u16 = 4;
 /// The row of the next song, in a pane that has one.
 const NEXT_ROW: u16 = 5;
+/// Who the songs are from, where the whole line fits and where only the name does.
+const CREDIT: &str = "Content from Spotify";
+const SHORT_CREDIT: &str = "Spotify";
 
 /// Where the parts are.
 struct Places {
@@ -149,27 +155,48 @@ impl Spotify {
         draw_transport(frame, 0, places.y, places.buttons.iter().copied(), playback);
         let bold = Style::plain().bold();
         let both = format!("{} · {}", playback.title, playback.artist);
+        // A tall enough pane has the credit on its last line. A lower one shares a line with it:
+        // that of the buttons where they leave room, and that of the title otherwise.
+        let own_line = height > NEXT_ROW + 1;
+        let beside = !own_line && height > LINES && columns > BUTTONS + cells(SHORT_CREDIT);
+        let mut title_end = columns + 1;
+        if !own_line {
+            let (row, from, to) = match height {
+                1 if places.buttons.len() > 1 => (1, 1, columns - BUTTONS),
+                _ if beside => (places.y, BUTTONS + 1, columns + 1),
+                _ => (1, 1, columns + 1),
+            };
+            let credit = if to - from >= cells(CREDIT) && (beside || columns >= 60) {
+                CREDIT
+            } else {
+                SHORT_CREDIT
+            };
+            let at = to.saturating_sub(cells(credit)).max(1);
+            print_to(frame, (at, row), to, credit, dim.clone());
+            if row == 1 {
+                title_end = at.saturating_sub(1);
+            }
+        }
         if height <= LINES {
-            let (x, end) = match (height, places.buttons.len()) {
-                (1, 1) => (6, columns + 1),
-                (1, _) => (1, columns - BUTTONS),
-                _ => (1, columns + 1),
+            let x = if height == 1 && places.buttons.len() == 1 {
+                6
+            } else {
+                1
             };
             // A note goes at the next key, and until then takes the song's place.
             let text = self.report.note.as_ref().unwrap_or(&both);
-            print_to(frame, (x, 1), end, text, bold);
+            print_to(frame, (x, 1), title_end, text, bold);
         } else {
             let x = if height >= 4 && columns >= WITH_COVER {
                 Self::draw_mini_cover(frame, playback)
             } else {
                 1
             };
-            let end = columns + 1;
             if places.y == 2 {
-                print_to(frame, (x, 1), end, &both, bold);
+                print_to(frame, (x, 1), title_end, &both, bold);
             } else {
-                print_to(frame, (x, 1), end, &playback.title, bold);
-                print_to(frame, (x, 2), end, &playback.artist, Style::plain());
+                print_to(frame, (x, 1), title_end, &playback.title, bold);
+                print_to(frame, (x, 2), columns + 1, &playback.artist, Style::plain());
             }
         }
         if let Some(bar) = places.bar {
@@ -188,8 +215,13 @@ impl Spotify {
                 line(frame, 1, NEXT_ROW + 1, &text, dim.clone());
             }
         }
-        if height > NEXT_ROW + 1 {
-            line(frame, 1, height, "Content from Spotify", dim);
+        if own_line {
+            let credit = if columns >= cells(CREDIT) {
+                CREDIT
+            } else {
+                SHORT_CREDIT
+            };
+            line(frame, 1, height, credit, dim);
         }
     }
 
@@ -256,6 +288,10 @@ impl Spotify {
             self.seek(to);
         }
     }
+}
+
+fn cells(text: &str) -> u16 {
+    u16::try_from(width(text)).unwrap_or(u16::MAX)
 }
 
 #[cfg(test)]
@@ -348,6 +384,18 @@ mod tests {
         for part in ["A Fairly", "▸▸", "1:01", "3:35", "●"] {
             assert!(two.contains(part), "{two}");
         }
+    }
+
+    #[test]
+    fn every_small_size_credits_spotify() {
+        for columns in [16, 24, 30, 36, 60, 100] {
+            for height in 1..=8 {
+                let screen = testing::screen_of(&pane(columns, height), columns, height);
+                assert!(screen.contains("Spotify"), "{columns}x{height}: {screen}");
+            }
+        }
+        let wide = testing::screen_of(&pane(60, 4), 60, 4);
+        assert!(wide.contains("Content from Spotify"), "{wide}");
     }
 
     #[test]
