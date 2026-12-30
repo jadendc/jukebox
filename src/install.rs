@@ -22,11 +22,49 @@ const INIT: [(&str, &str); 1] = [(
 )];
 
 /// The same for `block.lua`.
-const BLOCK: [(&str, &str); 5] = [
+const BLOCK: [(&str, &str); 9] = [
+    // What the background processes write shows at the next tick, up to a second later. So after
+    // an event that started one, look a few times sooner: as ticks, which also ask for what the
+    // answer brings, such as covers. A poll is only sent when it is due, so no request is added.
+    // Not after a timed tick, or each poll would cost these looks too. Only on Windows does the
+    // Lua see what was started.
+    (
+        "local exchange\n",
+        r#"local exchange
+
+-- Only the looks after the newest event count, and a look can ask for three more in all.
+local function look_soon(block, looked)
+  block.cache.more = looked and (block.cache.more or 0) + 1 or 0
+  if block.cache.more > 3 then return end
+  local turn = (block.cache.looks or 0) + 1
+  block.cache.looks = turn
+  for _, wait in ipairs({ 0.2, 0.5, 0.9 }) do
+    block:after(wait, function(self)
+      if self.cache.looks == turn then exchange(self, { op = "tick", elapsed_ms = 0 }) end
+    end)
+  end
+end
+"#,
+    ),
+    (
+        "      _, failed = rex.call(\"client.action\", { action = \"rexkit_jukebox_start\", args = call.params })\n",
+        "      _, failed = rex.call(\"client.action\", { action = \"rexkit_jukebox_start\", args = call.params })\n      started = true\n",
+    ),
+    (
+        "  local reply = replies[answer]\n",
+        r#"  local looked = request and request.elapsed_ms == 0
+  if started and (looked or not request or request.op ~= "tick") then look_soon(block, looked) end
+  local reply = replies[answer]
+"#,
+    ),
     // Rex calls the mouse moving with a button held `move`, which rexkit-block drops.
     (
         "  local kind = MOUSE_KINDS[ev.kind]\n",
         "  local kind = MOUSE_KINDS[ev.kind]\n  if ev.kind == \"move\" and ev.button then kind = \"drag\" end\n",
+    ),
+    (
+        "  for _, call in ipairs(replies[#replies].calls or {}) do\n",
+        "  local started\n  for _, call in ipairs(replies[#replies].calls or {}) do\n",
     ),
     (
         "local style = rex.tui.style\n",
@@ -158,6 +196,10 @@ mod tests {
         assert!(block.contains("kit.image("));
         assert!(block.contains("draw_ops(frame, block.cache.ops, block)"));
         assert!(block.contains(PICTURES));
+        // Looks soon after work was started, and `started` is a variable of each event's own.
+        assert!(block.contains("look_soon(block, looked)"));
+        assert!(block.contains("      started = true\n"));
+        assert!(block.contains("  local started\n  for _, call in"));
         // A drag reaches the program, and hovering doesn't.
         assert!(block.contains(r#"if ev.kind == "move" and ev.button then kind = "drag" end"#));
         // Lua reads the marker that the pane writes.
