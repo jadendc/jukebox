@@ -2,10 +2,7 @@
 //! it round, and the third shows the list as it was.
 
 use super::{columns, view::Sort, Spotify};
-use crate::{
-    api::Source,
-    state::{Listing, ALL},
-};
+use crate::{api::Source, state::Listing};
 use rexkit_block::{
     widgets::{width, List},
     Frame, MouseEvent, MouseKind, Style,
@@ -29,7 +26,8 @@ impl Spotify {
             .rows
             .iter()
             .any(|row| matches!(row.kind.as_str(), "song" | "episode" | "album"));
-        if !sorts || !songs || pane < columns::MEDIUM {
+        // The chips of the library take the line that the names would.
+        if !sorts || !songs || pane < columns::MEDIUM || self.chipped() {
             return Vec::new();
         }
         let dated = listing.rows.iter().any(|row| !row.added.is_empty());
@@ -42,7 +40,7 @@ impl Spotify {
         if self.header_rows() > 0 {
             return true;
         }
-        let capped = listing.next.is_some() && listing.rows.len() >= ALL;
+        let capped = listing.next.is_some() && listing.rows.len() >= listing.most();
         !listing.loading
             && listing.problem.is_none()
             && listing.note.is_none()
@@ -155,6 +153,13 @@ mod tests {
         let listing = pane.listing();
         let shown = visible(&listing, &pane.screen);
         listing.rows[shown[0]].name.clone()
+    }
+
+    #[test]
+    fn the_chips_of_the_library_keep_their_line() {
+        let shown = testing::screen(&pane(Source::SavedAlbums, 80));
+        assert!(shown.contains(" Albums "), "{shown}");
+        assert!(!shown.contains("Title"), "{shown}");
     }
 
     #[test]

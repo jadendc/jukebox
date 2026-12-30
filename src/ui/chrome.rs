@@ -251,6 +251,7 @@ impl Spotify {
         match self.screen.trail.first() {
             None | Some(Source::Search { .. }) => "/",
             Some(Source::Library) => "b",
+            Some(Source::SavedAlbums | Source::FollowedArtists) if self.chipped() => "b",
             Some(Source::Queue) => "q",
             Some(Source::Recent) => "h",
             Some(_) => "",

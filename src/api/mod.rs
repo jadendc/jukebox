@@ -8,6 +8,7 @@ mod catalog;
 mod edit;
 mod player;
 mod releases;
+mod top;
 
 pub(crate) use catalog::year;
 pub(crate) use catalog::{

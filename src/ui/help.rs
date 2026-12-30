@@ -54,7 +54,10 @@ const KEYS: &[(&str, &str)] = &[
     ("o  y", "open in Spotify, copy the link"),
     ("s  S", "sort, reverse"),
     ("v", "filter: enter keeps it, esc clears it"),
-    ("left  right", "next or previous type of search result"),
+    ("' letter", "jump to the next row that starts with it"),
+    ("left  right", "type of search result, or of your library"),
+    ("up", "from the top of your library: recently played"),
+    ("paste", "in search: open a Spotify link or URI"),
     ("z", "sleep timer"),
     (
         "space  click left",
@@ -123,7 +126,8 @@ mod tests {
         let mut pane = testing::pane();
         pane.on_key(testing::key("?"));
         let mut seen = String::new();
-        for _ in 0..3 {
+        let pages = KEYS.len().div_ceil(Spotify::help_rows(24));
+        for _ in 0..pages {
             seen += &testing::screen(&pane);
             pane.on_key(testing::key("Pagedown"));
         }
@@ -132,7 +136,7 @@ mod tests {
             assert!(seen.contains(key) && seen.contains(about), "{about}");
         }
         assert!(pane.screen.help_top < KEYS.len());
-        for _ in 0..3 {
+        for _ in 0..pages {
             pane.on_key(testing::key("Pageup"));
         }
         assert_eq!(pane.screen.help_top, 0);

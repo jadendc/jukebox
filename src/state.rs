@@ -232,9 +232,12 @@ impl Report {
 
 /// The most rows loaded to sort or filter a list.
 pub(crate) const ALL: usize = 500;
+/// The same for Liked Songs, so that a filter covers them: forty requests at the most.
+pub(crate) const LIKED: usize = 2000;
 
 /// The list on screen.
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)] // Unrelated to one another.
 pub(crate) struct Listing {
     pub(crate) source: Option<Source>,
     /// Rows are on their way.
@@ -242,6 +245,9 @@ pub(crate) struct Listing {
     /// The rows are from before, and the fresh ones have yet to take their place.
     #[serde(default)]
     pub(crate) stale: bool,
+    /// The rows are of a search that is still being typed, which is not worth keeping.
+    #[serde(default)]
+    pub(crate) typed: bool,
     /// The rows of the first page.
     #[serde(default)]
     pub(crate) first: usize,
@@ -285,6 +291,15 @@ impl Listing {
         change(&mut listing);
         listing.save();
         listing
+    }
+
+    /// The most rows that are loaded to sort, filter or search it.
+    pub(crate) fn most(&self) -> usize {
+        if self.source == Some(Source::Liked) {
+            LIKED
+        } else {
+            ALL
+        }
     }
 
     /// Adds what Spotify answered.

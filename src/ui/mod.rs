@@ -11,10 +11,12 @@ mod chrome;
 mod columns;
 mod edit;
 mod extras;
+mod find;
 mod header;
 mod heads;
 mod help;
 mod info;
+mod jump;
 #[cfg(test)]
 mod kept_tests;
 mod layout;
@@ -33,6 +35,7 @@ mod recent;
 mod seek;
 mod select;
 mod settings;
+mod shelf;
 mod start;
 mod tabs;
 mod tint;
@@ -234,6 +237,21 @@ struct Screen {
     /// The title that the pane was given.
     #[serde(default)]
     titled: Option<String>,
+    /// When the search box last changed, until what it holds is searched for.
+    #[serde(default)]
+    typed_ms: u64,
+    /// The link that is loading is to be opened.
+    #[serde(default)]
+    follow: bool,
+    /// The library shows its playlists only.
+    #[serde(default)]
+    playlists_only: bool,
+    /// What was played lately, when it is selected.
+    #[serde(default)]
+    shelf: Option<usize>,
+    /// The next letter is one to jump to.
+    #[serde(default)]
+    jumping: bool,
 }
 
 /// What a file says, so that the program that Rex runs reads it once.
@@ -648,10 +666,12 @@ impl Spotify {
             Mode::Filter => self.filter_key(event),
             Mode::Browse | Mode::Search => {
                 let taken = self.recent_key(event)
+                    || matches!(self.screen.mode, Mode::Browse) && self.shelf_key(event)
                     || self.tab_key(event)
                     || self.range_key(event)
                     || matches!(self.screen.mode, Mode::Browse)
-                        && (self.select_key(event)
+                        && (self.jump_prefix(event)
+                            || self.select_key(event)
                             || self.pin_key(event)
                             || self.view_key(event)
                             || self.held_row_key(event));
@@ -833,7 +853,11 @@ impl RexBlock for Spotify {
                 self.want_up_next();
             }
             View::Info => self.want_retry(),
-            View::Player | View::List | View::Settings => {}
+            View::List => {
+                self.want_typed();
+                self.follow_link();
+            }
+            View::Player | View::Settings => {}
         }
         if self.screen.lyrics_open {
             self.want_lyrics();
@@ -903,6 +927,12 @@ impl Spotify {
         if self.is_mini(self.size) && self.mini_key(event) {
             return;
         }
+        // Before the keys of every screen, which take letters too.
+        let listed = self.screen.view == View::List && matches!(self.screen.mode, Mode::Browse);
+        let covered = self.screen.help || self.screen.menu.is_some();
+        if std::mem::take(&mut self.screen.jumping) && listed && !covered {
+            return self.jump_letter(event);
+        }
         // On every screen, those over the view too.
         if self.lyrics_toggle_key(event) {
             return;
@@ -942,9 +972,18 @@ impl Spotify {
             return;
         }
         let line = text.replace(['\r', '\n'], " ");
+        let search = matches!(self.screen.trail.last(), None | Some(Source::Search { .. }));
         match self.screen.mode {
+            Mode::Browse if search => {
+                self.open_link(&line);
+            }
             Mode::Browse => {}
-            Mode::Search => self.screen.input.insert(&line),
+            Mode::Search => {
+                if !self.open_link(&line) {
+                    self.screen.input.insert(&line);
+                    self.typed();
+                }
+            }
             Mode::Filter => self.screen.filter.insert(&line),
             Mode::Edit(_) => self.edit_paste(text),
         }

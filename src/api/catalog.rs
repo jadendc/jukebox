@@ -52,6 +52,10 @@ pub(crate) enum Source {
         uri: String,
     },
     Liked,
+    /// What a pasted link names, as one row.
+    Link {
+        uri: String,
+    },
     /// What plays next.
     Queue,
     /// Where music can play.
@@ -727,7 +731,11 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
                 tab.types(),
                 auth::encode(query)
             ))?;
-            Ok(search_page(&body, offset))
+            let mut page = search_page(&body, offset);
+            if *tab == Tab::All && offset == 0 {
+                super::top::lead(&mut page.rows, query);
+            }
+            Ok(page)
         }
         Source::Library => {
             let body = get(format!("me/playlists?limit={LIBRARY_PAGE}&offset={offset}"))?;
@@ -738,6 +746,23 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             Ok(page)
         }
         Source::Devices => device_page(),
+        Source::Link { uri } => {
+            let Some((kind, id)) = crate::link::parts(uri) else {
+                return Ok(Page::default());
+            };
+            let path = if kind == "playlist" {
+                // Without its songs, which the list asks for.
+                format!("playlists/{id}?fields=type,name,uri,images,owner(display_name)")
+            } else {
+                format!("{kind}s/{id}")
+            };
+            let item = get(path)?;
+            Ok(Page {
+                rows: row(&item).into_iter().collect(),
+                hidden: u32::from(explicit::barred(&item)),
+                ..Page::default()
+            })
+        }
         Source::Queue => Ok(queue_page(&get("me/player/queue".to_owned())?)),
         Source::SavedAlbums => {
             let body = get(format!("me/albums?limit={LIBRARY_PAGE}&offset={offset}"))?;
