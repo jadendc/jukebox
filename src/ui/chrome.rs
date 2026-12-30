@@ -70,17 +70,7 @@ const TABS: [(&str, &str, &str); 5] = [
 
 /// Black or white, whichever reads better on `color`. One of them always reads well.
 fn readable_on(color: &str) -> &'static str {
-    let light = |at: usize| {
-        let pair = color.get(at..at + 2).unwrap_or_default();
-        let value = f32::from(u8::from_str_radix(pair, 16).unwrap_or_default()) / 255.0;
-        if value <= 0.040_45 {
-            value / 12.92
-        } else {
-            ((value + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    let lightness = 0.0722_f32.mul_add(light(5), 0.2126_f32.mul_add(light(1), 0.7152 * light(3)));
-    if lightness > 0.179 {
+    if super::tint::lightness(color) > 0.179 {
         "#000000"
     } else {
         "#ffffff"
@@ -147,7 +137,7 @@ pub(super) fn draw_transport(
     frame: &mut Frame,
     indent: u16,
     y: u16,
-    buttons: [(u16, &str, &str); 3],
+    buttons: impl IntoIterator<Item = (u16, &'static str, &'static str)>,
     playback: &Playback,
 ) {
     for (x, label, command) in buttons {
@@ -346,7 +336,7 @@ impl Spotify {
         let Some(playback) = &self.report.playback else {
             return 0;
         };
-        if size.1 < BAR_AT_ALL {
+        if size.1 < BAR_AT_ALL || self.has_no_bar(size) {
             0
         } else if slim(size) {
             2

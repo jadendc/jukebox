@@ -154,7 +154,7 @@ impl Cover {
     }
 
     /// The bytes of the pixels. None if the file was not as expected.
-    fn rgb(&self) -> Vec<u8> {
+    pub(crate) fn rgb(&self) -> Vec<u8> {
         STANDARD.decode(&self.pixels).unwrap_or_default()
     }
 }

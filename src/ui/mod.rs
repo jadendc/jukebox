@@ -21,6 +21,7 @@ mod look;
 mod lyric_settings;
 mod lyrics;
 mod menu;
+mod mini;
 mod nav;
 mod overlay;
 mod pins;
@@ -29,6 +30,7 @@ mod recent;
 mod seek;
 mod settings;
 mod tabs;
+mod tint;
 mod travel;
 mod up_next;
 mod view;
@@ -72,7 +74,7 @@ const MOVES: [&str; 11] = [
 ];
 /// The color that the user chose to mark things with.
 fn accent() -> String {
-    crate::settings::get().accent()
+    tint::accent(&crate::settings::get())
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -366,7 +368,7 @@ impl Spotify {
                 let list = format!("list {}", listing.generation);
                 (list, self.list_thumbs(&listing))
             }
-            View::Player if !self.view_hidden() => {
+            View::Player if !self.view_hidden() && !self.is_mini(self.size) => {
                 let Some(section) = self.section(self.body()) else {
                     return;
                 };
@@ -640,6 +642,10 @@ impl Spotify {
 impl Spotify {
     /// Draws the view that shows.
     fn draw(&self, frame: &mut Frame) {
+        tint::forget();
+        if self.is_mini((frame.width, frame.height)) {
+            return self.draw_mini(frame);
+        }
         if !self.logged_in {
             line(
                 frame,
@@ -843,6 +849,9 @@ impl Spotify {
         self.keep_place();
         // Whoever types has taken over.
         self.screen.aim = None;
+        if self.is_mini(self.size) && self.mini_key(event) {
+            return;
+        }
         // On every screen, those over the view too.
         if self.lyrics_toggle_key(event) {
             return;
@@ -896,6 +905,9 @@ impl Spotify {
             return;
         }
         self.take_aim();
+        if self.is_mini(self.size) {
+            return self.mini_mouse(event);
+        }
         let acts = matches!(
             event.kind,
             MouseKind::Down | MouseKind::ScrollUp | MouseKind::ScrollDown

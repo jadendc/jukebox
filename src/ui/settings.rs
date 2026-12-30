@@ -35,13 +35,7 @@ const ROOMY: u16 = 10;
 const VALUE: u16 = 24;
 
 /// Rows whose feature is still to be built. Take one out to show it.
-const NOT_YET: &[Key] = &[
-    Key::FromCover,
-    Key::Fade,
-    Key::LowPower,
-    Key::Popup,
-    Key::PaneTitle,
-];
+const NOT_YET: &[Key] = &[Key::Fade, Key::LowPower, Key::Popup, Key::PaneTitle];
 
 /// A part of the settings.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1207,7 +1201,7 @@ mod tests {
         for &key in NOT_YET {
             change(&mut settings, key, 1);
         }
-        assert!(settings.accent_from_cover && settings.fade_on_sleep);
+        assert!(settings.fade_on_sleep);
         assert!(settings.low_power && settings.song_popup && settings.pane_title);
     }
 

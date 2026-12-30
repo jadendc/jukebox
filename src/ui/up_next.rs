@@ -8,7 +8,11 @@
 //! The wheel or `j` and `k` scroll until another song plays. It is asked for only when another song
 //! plays, a pane is opened or the queue was changed, and only by a player with room to show it.
 
-use super::{accent, columns, line, Spotify, View};
+use super::{
+    accent,
+    chrome::{clicked, quiet_fill},
+    columns, line, Spotify, View,
+};
 use crate::{
     api::{Found, Playback, Window},
     background::{self, MOST, UP_NEXT},
@@ -27,6 +31,8 @@ const FEWEST: u16 = 3;
 const NEARLY: usize = 12;
 /// The most songs that a click has played one after another.
 const SENT: usize = 30;
+/// The button back to the song that plays, the roomy one first.
+const JUMP: [&str; 2] = [" jump to now ", " now "];
 
 /// Where a song stands to the one that plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +69,8 @@ pub(super) struct Section {
     /// The first item shown unscrolled, and the last that may be scrolled to the top.
     start: usize,
     furthest: usize,
+    /// Whether it was scrolled from where it starts.
+    away: bool,
 }
 
 impl Section {
@@ -74,6 +82,22 @@ impl Section {
         } else {
             "Queue".to_owned()
         }
+    }
+
+    /// The button back to the song that plays, after the heading, once scrolled away from it.
+    fn jump(&self, columns: u16) -> Option<(u16, &'static str, ())> {
+        let x = u16::try_from(3 + width(&self.heading()) + 1).ok()?;
+        let fits = |label: &&str| usize::from(x) + width(label) <= usize::from(columns);
+        let label = JUMP.into_iter().find(fits).filter(|_| self.away)?;
+        Some((x, label, ()))
+    }
+
+    /// The columns of the heading's row that are used, with its button.
+    fn taken(&self, columns: u16) -> usize {
+        self.jump(columns).map_or_else(
+            || 3 + width(&self.heading()),
+            |(x, label, ())| usize::from(x) + width(label),
+        )
     }
 
     fn height(&self, at: usize) -> u16 {
@@ -185,7 +209,7 @@ fn items(next: &UpNext, playing: &Playback, width: u16) -> Vec<Item> {
 
 impl Spotify {
     /// The heading's row and how many lines fit under it, above an empty row and the links.
-    fn up_next_room(&self, size: (u16, u16)) -> Option<(u16, u16)> {
+    pub(super) fn up_next_room(&self, size: (u16, u16)) -> Option<(u16, u16)> {
         self.report.playback.as_ref()?;
         let top = self.player_end(size) + 1;
         let room = size.1.saturating_sub(2).saturating_sub(top + 1);
@@ -216,6 +240,7 @@ impl Spotify {
             shown: Vec::new(),
             start: 0,
             furthest: 0,
+            away: false,
         };
         let songs: Vec<usize> = (0..section.items.len())
             .filter(|&at| matches!(section.items[at], Item::Song(..)))
@@ -246,6 +271,7 @@ impl Spotify {
             .start
             .saturating_add_signed(isize::from(scrolled))
             .min(section.furthest);
+        section.away = first != section.start;
         let mut y = top + 1;
         for at in first..section.items.len() {
             let height = section.height(at);
@@ -256,6 +282,26 @@ impl Spotify {
             y += height;
         }
         Some(section)
+    }
+
+    /// What plays after this song, as far as that is known.
+    pub(super) fn following(&self) -> Option<Found> {
+        let playing = self.report.playback.as_ref()?;
+        let next = self.up_next.get(self.one_shot, UpNext::load);
+        if next.after != playing.uri || playing.repeat == "track" {
+            return None;
+        }
+        // Without a width, so that no number goes in front of its name.
+        let mut items = items(&next, playing, 0).into_iter();
+        items.find_map(|item| match item {
+            Item::Song(Place::Next | Place::Beyond, found) => Some(*found),
+            _ => None,
+        })
+    }
+
+    /// Shows the song that plays where it was before scrolling.
+    pub(super) const fn jump_to_now(&mut self) {
+        self.screen.scroll = 0;
     }
 
     /// Scrolls the timeline by one song or line.
@@ -312,7 +358,9 @@ impl Spotify {
         if self.screen.view != View::Player || self.screen.help || waits || switching {
             return;
         }
-        if self.up_next_room(self.body()).is_none() {
+        let size = self.body();
+        let named = self.next_row(size).is_some() || self.mini_has_next();
+        if self.up_next_room(size).is_none() && !named {
             return;
         }
         let uri = self.uri().to_owned();
@@ -345,7 +393,10 @@ impl Spotify {
         // Says whose the songs at the top are, where they aren't what comes next.
         let says = section.heading();
         line(frame, 3, section.top, &says, accent.clone());
-        if let Some((x, label)) = self.back_button(frame.width, 3 + width(&says)) {
+        if let Some((x, label, ())) = section.jump(frame.width) {
+            frame.print_styled(x, section.top, label, quiet_fill());
+        }
+        if let Some((x, label)) = self.back_button(frame.width, section.taken(frame.width)) {
             frame.print_styled(x, section.top, label, accent.clone());
         }
         let thumbs = section.two.then(|| self.thumbs());
@@ -409,8 +460,16 @@ impl Spotify {
             return false;
         };
         if y == section.top {
-            let taken = 3 + width(&section.heading());
-            let button = self.back_button(self.body().0, taken);
+            let columns = self.body().0;
+            if section
+                .jump(columns)
+                .and_then(|one| clicked(&[one], x))
+                .is_some()
+            {
+                self.jump_to_now();
+                return true;
+            }
+            let button = self.back_button(columns, section.taken(columns));
             let back = button.is_some_and(|(from, _)| x >= from);
             self.player_key(if back { "u" } else { "q" });
             return true;
@@ -674,7 +733,8 @@ mod tests {
             let mut pane = playing(100, 30);
             UpNext::forget();
             match case {
-                0 => pane.on_resize(100, 24),
+                // Too short for the queue and for the line that names the next song.
+                0 => pane.on_resize(100, 4),
                 1 => pane.screen.view = View::Settings,
                 2 => pane.screen.help = true,
                 3 => pane.report.failures = 1,
@@ -686,6 +746,44 @@ mod tests {
                 !testing::started().iter().any(|words| words[0] == "up-next"),
                 "{case}"
             );
+        }
+    }
+
+    #[test]
+    fn a_pane_too_short_for_the_queue_names_the_next_song() {
+        let mut pane = playing(100, 20);
+        pane.on_tick(1000);
+        assert_eq!(testing::started()[0], ["up-next", "spotify:track:1"]);
+        queued("spotify:track:1", 3);
+        let shown = testing::screen_of(&pane, 100, 20);
+        assert!(shown.contains("Next: "), "{shown}");
+        // The queue itself shows it in a taller one.
+        pane.on_resize(100, 32);
+        assert!(!testing::screen_of(&pane, 100, 32).contains("Next: "));
+    }
+
+    #[test]
+    fn a_button_and_home_go_back_to_the_song_that_plays() {
+        let mut pane = playing(100, 30);
+        queued("spotify:track:1", 20);
+        assert!(!testing::screen_of(&pane, 100, 30).contains("jump to now"));
+        for back in ["Home", "click"] {
+            pane.on_key(testing::key("j"));
+            pane.on_key(testing::key("j"));
+            let section = pane
+                .section(pane.body())
+                .map(|one| (one.top, one.jump(100)));
+            let Some((top, Some((x, label, ())))) = section else {
+                panic!("no button");
+            };
+            assert!(testing::screen_of(&pane, 100, 30).contains(label));
+            if back == "Home" {
+                pane.on_key(testing::key(back));
+            } else {
+                pane.on_mouse(testing::mouse(MouseKind::Down, x + 1, top));
+            }
+            assert!(!testing::screen_of(&pane, 100, 30).contains("jump to now"));
+            assert_eq!(pane.screen.view, View::Player);
         }
     }
 
