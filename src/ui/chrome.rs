@@ -60,9 +60,11 @@ const RIGHT: [(&[usize], u16); 9] = [
 ];
 /// Each tab: its name, its name in a narrow pane, and the player's key that does the same. The
 /// player itself has none.
-const TABS: [(&str, &str, &str); 5] = [
+const TABS: [(&str, &str, &str); 6] = [
     (" Now ", " Now ", ""),
     (" Search ", " Find ", "/"),
+    // Not in the classic layout.
+    (" Home ", " Home ", "H"),
     (" Library ", " Lib ", "b"),
     (" Queue ", " Queue ", "q"),
     (" History ", " Hist ", "h"),
@@ -232,7 +234,9 @@ pub(super) fn credits_on_tabs(pane: u16) -> bool {
 /// The tabs that fit whole, each with its column and key.
 fn tabs(pane: u16) -> impl Iterator<Item = (u16, &'static str, &'static str)> {
     let mut x = 3;
-    TABS.iter().map_while(move |&(name, short, key)| {
+    let classic = crate::settings::get().layout == crate::settings::Layout::Classic;
+    let shown = TABS.iter().filter(move |tab| !classic || tab.2 != "H");
+    shown.map_while(move |&(name, short, key)| {
         let label = if pane < NARROW { short } else { name };
         // Without the space around them, all of them fit in a very narrow pane.
         let label = if pane < 41 { label.trim() } else { label };
@@ -246,6 +250,9 @@ fn tabs(pane: u16) -> impl Iterator<Item = (u16, &'static str, &'static str)> {
 impl Spotify {
     /// The tab that the view came from, by its key.
     pub(super) fn current_tab(&self) -> &'static str {
+        if self.screen.view == View::Home {
+            return "H";
+        }
         if self.screen.view != View::List {
             return "";
         }
@@ -281,7 +288,7 @@ impl Spotify {
     pub(super) fn has_tabs(&self) -> bool {
         let screen = &self.screen;
         let edits = screen.view == View::List && matches!(screen.mode, Mode::Edit(_));
-        let tabbed = matches!(screen.view, View::Player | View::List);
+        let tabbed = matches!(screen.view, View::Player | View::List | View::Home);
         !screen.help && screen.menu.is_none() && tabbed && !edits && !self.is_page()
     }
 
@@ -291,7 +298,7 @@ impl Spotify {
         let free = match self.screen.view {
             View::Player => super::player::title_row(self.body().1) > TAB_ROW + 1,
             View::Settings => false,
-            View::List | View::Info => true,
+            View::List | View::Info | View::Home => true,
         };
         y == TAB_ROW || y == TAB_ROW + 1 && free && crate::settings::get().big_targets
     }

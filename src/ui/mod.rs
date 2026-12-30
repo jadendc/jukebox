@@ -7,6 +7,8 @@
 mod actions;
 mod back;
 mod big;
+#[cfg(test)]
+mod browse_tests;
 mod chrome;
 mod columns;
 mod edit;
@@ -16,6 +18,7 @@ mod find;
 mod header;
 mod heads;
 mod help;
+mod home;
 mod info;
 mod jump;
 #[cfg(test)]
@@ -56,6 +59,7 @@ use crate::{
     api::{Found, Playback, Source, Tab},
     auth, background, cover, desktop,
     hearts::Hearts,
+    library::{self, Library},
     lyrics::Lyrics,
     once, sleep,
     soloist::Player,
@@ -104,6 +108,7 @@ enum View {
     /// The page of a song or artist.
     Info,
     Settings,
+    Home,
 }
 
 /// What the keys do in a list.
@@ -259,6 +264,8 @@ struct Screen {
     /// The next letter is one to jump to.
     #[serde(default)]
     jumping: bool,
+    #[serde(default)]
+    browse: sidebar::Browse,
 }
 
 /// What a file says, so that the program that Rex runs reads it once.
@@ -356,6 +363,7 @@ pub(crate) struct Spotify {
     lyrics: Kept<Lyrics>,
     up_next: Kept<UpNext>,
     thumbs: Kept<Thumbs>,
+    shelves: Kept<Library>,
     hearts: Kept<Hearts>,
     /// Whether the Spotify app is here, once that has been looked for.
     app: Kept<Option<bool>>,
@@ -376,6 +384,7 @@ impl Spotify {
             lyrics: Kept::default(),
             up_next: Kept::default(),
             thumbs: Kept::default(),
+            shelves: Kept::default(),
             hearts: Kept::default(),
             app: Kept::default(),
         }
@@ -408,6 +417,19 @@ impl Spotify {
         self.lyrics.get(self.one_shot, Lyrics::load)
     }
 
+    fn shelves(&self) -> Rc<Library> {
+        self.shelves.get(self.one_shot, Library::load)
+    }
+
+    /// Has the library asked for where it shows and is old.
+    fn want_shelves(&mut self) {
+        let shows = self.screen.view == View::Home || self.side_width() > 0;
+        if shows && self.shelves().due() {
+            library::asked();
+            self.start(&["shelves"]);
+        }
+    }
+
     fn thumbs(&self) -> Rc<Thumbs> {
         self.thumbs.get(self.one_shot, Thumbs::load)
     }
@@ -425,7 +447,13 @@ impl Spotify {
         // The list that they are of, so that one that failed is tried again for another.
         let listing;
         let next;
+        let home;
+        let side = self.side_thumbs();
         let (list, mut urls) = match self.screen.view {
+            View::Home if !self.screen.help && !self.view_hidden() && !self.is_mini(self.size) => {
+                home = self.home_thumbs();
+                ("home".to_owned(), home.iter().map(String::as_str).collect())
+            }
             View::List if !self.screen.help && !matches!(self.screen.mode, Mode::Edit(_)) => {
                 listing = self.listing();
                 let list = format!("list {}", listing.generation);
@@ -442,6 +470,7 @@ impl Spotify {
         };
         // The one in the bar shows whatever is above it.
         urls.extend(self.bar_thumb());
+        urls.extend(side.iter().map(String::as_str));
         if urls.iter().all(|url| url.is_empty()) {
             return;
         }
@@ -787,6 +816,7 @@ impl Spotify {
             View::List => self.draw_list(frame),
             View::Info => self.draw_info(frame),
             View::Settings => self.draw_settings(frame),
+            View::Home => self.draw_home(frame),
         }
     }
 }
@@ -833,7 +863,11 @@ impl RexBlock for Spotify {
         // A pane that was just opened asks anew what plays next.
         if state.is_none() {
             UpNext::forget();
-            self.reopen();
+            if crate::settings::get().layout == crate::settings::Layout::Classic {
+                self.reopen();
+            } else {
+                self.screen.view = View::Home;
+            }
             self.offer_tour();
         }
         self.saved = state;
@@ -886,6 +920,7 @@ impl RexBlock for Spotify {
         if !self.logged_in || now_ms() < self.report.wait_until_ms {
             return;
         }
+        self.want_shelves();
         match self.screen.view {
             View::Player if !self.view_hidden() => {
                 self.want_app();
@@ -896,7 +931,7 @@ impl RexBlock for Spotify {
                 self.want_typed();
                 self.follow_link();
             }
-            View::Player | View::Settings => {}
+            View::Player | View::Settings | View::Home => {}
         }
         if self.screen.lyrics_open {
             self.want_lyrics();
@@ -1002,6 +1037,7 @@ impl Spotify {
         if self.overlay_key(event)
             || self.top_tab_key(event)
             || self.travel_key(event)
+            || self.home_tab_key(event)
             || self.common_key(event)
         {
             return;
@@ -1013,6 +1049,7 @@ impl Spotify {
             View::Player => self.player_key(&event.key),
             View::Info => self.info_key(&event.key),
             View::Settings => self.settings_key(event),
+            View::Home => self.home_key(&event.key),
         }
     }
 
@@ -1108,6 +1145,7 @@ impl Spotify {
                     self.list_mouse(event);
                 }
             }
+            View::Home => self.home_mouse(event),
             View::Info | View::Settings => {}
         }
     }

@@ -551,6 +551,7 @@ impl Spotify {
             }
             "/" => self.search(),
             "b" => self.open_anew(Source::Library),
+            "H" => self.go_home(),
             "f" => self.save_current(),
             "." => self.playing_menu(false),
             "i" => {

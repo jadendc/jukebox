@@ -165,7 +165,7 @@ impl Spotify {
         match spot.view {
             View::List => self.restore_list(spot.list),
             View::Info => self.want_info(),
-            View::Player | View::Settings => {}
+            View::Player | View::Settings | View::Home => {}
         }
     }
 

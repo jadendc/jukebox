@@ -16,6 +16,7 @@ const KEYS: &[(&str, &str)] = &[
         "scroll the songs under the player, home back",
     ),
     ("h", "history"),
+    ("H", "home, in the spotify-like and compact layouts"),
     ("u", "back to the playing list"),
     (".", "actions: like, add, album, artist, copy"),
     ("g  w  click name", "about the song, about the artist"),

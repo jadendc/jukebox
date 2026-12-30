@@ -59,6 +59,8 @@ const SIDE_FROM: u16 = 110;
 const PANEL_FROM: u16 = 150;
 const SIDE: u16 = 28;
 const PANEL: u16 = 40;
+/// Folded, the sidebar shows covers only.
+const FOLDED: u16 = 7;
 /// The columns that the view keeps, however wide the others are asked to be.
 const MIDDLE: u16 = 70;
 
@@ -70,7 +72,12 @@ fn beside(width: u16, set: &Settings) -> (u16, u16) {
         return (0, 0);
     }
     let left = if shows(SIDE_FROM, set.hide_side) {
-        or(set.side_width, SIDE).min(width.saturating_sub(MIDDLE))
+        let asked = if set.fold_side {
+            FOLDED
+        } else {
+            or(set.side_width, SIDE)
+        };
+        asked.min(width.saturating_sub(MIDDLE))
     } else {
         0
     };

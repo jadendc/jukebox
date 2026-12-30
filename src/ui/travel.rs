@@ -14,7 +14,7 @@ const DEEPEST: usize = 8;
 /// Where the last screen is kept for the next pane.
 pub(crate) const FILE: &str = "screen.json";
 /// The keys of the player that lead to the tabs, in their order. Now has none.
-const TAB_KEYS: [&str; 5] = ["", "/", "b", "q", "h"];
+const TAB_KEYS: [&str; 6] = ["", "/", "H", "b", "q", "h"];
 
 /// What an event does to the screens seen.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -202,13 +202,18 @@ impl Spotify {
         if event.ctrl || event.alt || filtering || !self.has_tabs() {
             return false;
         }
+        let classic = settings::get().layout == settings::Layout::Classic;
+        let keys: Vec<&str> = TAB_KEYS
+            .into_iter()
+            .filter(|&key| !classic || key != "H")
+            .collect();
         let on = self.current_tab();
-        let on = TAB_KEYS.iter().position(|&key| key == on).unwrap_or(0);
-        let step = if back { TAB_KEYS.len() - 1 } else { 1 };
+        let on = keys.iter().position(|&key| key == on).unwrap_or(0);
+        let step = if back { keys.len() - 1 } else { 1 };
         if self.screen.view == View::List {
             self.disarm();
         }
-        match TAB_KEYS[(on + step) % TAB_KEYS.len()] {
+        match keys[(on + step) % keys.len()] {
             "" => {
                 self.screen.trail.clear();
                 self.show(View::Player);
@@ -247,7 +252,7 @@ impl Spotify {
             }
             View::List => self.load_top(),
             View::Info => self.want_info(),
-            View::Player | View::Settings => {}
+            View::Player | View::Settings | View::Home => {}
         }
     }
 }

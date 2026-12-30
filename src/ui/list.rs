@@ -710,7 +710,7 @@ impl Spotify {
                 self.screen.list.selected = n;
                 self.row_menu();
             }
-            View::Info | View::Settings => return false,
+            View::Info | View::Settings | View::Home => return false,
         }
         true
     }

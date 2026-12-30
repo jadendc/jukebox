@@ -73,7 +73,9 @@ impl Spotify {
 
     /// Whether a pane of this size has the small player.
     pub(super) fn is_mini(&self, (columns, height): (u16, u16)) -> bool {
-        height <= LINES || self.on_now() && (height < HEIGHT || columns < WIDTH)
+        // Home has no room there either.
+        let player = self.on_now() || self.screen.view == View::Home;
+        height <= LINES || player && (height < HEIGHT || columns < WIDTH)
     }
 
     /// Whether to leave out the bar under what is shown.

@@ -1,17 +1,348 @@
 //! The library, left of the view in a wide pane.
-//
-// The stubs do nothing yet.
-#![allow(
-    clippy::unused_self,
-    clippy::missing_const_for_fn,
-    clippy::needless_pass_by_ref_mut
-)]
+//!
+//! ```text
+//!  Your Library            ‹
+//!   Playlists   Albums
+//!   Artists   Podcasts
+//!
+//!  ▓▓▓▓ Liked Songs
+//!  ▓▓▓▓ Playlist
+//! ```
 
-use super::Spotify;
-use rexkit_block::{Frame, MouseEvent};
+use super::{
+    accent,
+    chrome::{accent_fill, clicked, quiet_fill},
+    Spotify, View,
+};
+use crate::{
+    api::{Found, Source},
+    library::source_of,
+    settings::{self, Layout},
+    thumbs,
+};
+use rexkit_block::{widgets::truncate, Frame, MouseEvent, MouseKind, Style};
+use serde::{Deserialize, Serialize};
+
+/// What Liked Songs has for an address: the end of what Spotify says plays it.
+const LIKED: &str = ":collection";
+
+/// The one kind that the sidebar shows.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Shelf {
+    #[default]
+    Playlists,
+    Albums,
+    Artists,
+    Podcasts,
+}
+
+const CHIPS: [(&str, Shelf); 4] = [
+    (" Playlists ", Shelf::Playlists),
+    (" Albums ", Shelf::Albums),
+    (" Artists ", Shelf::Artists),
+    (" Podcasts ", Shelf::Podcasts),
+];
+
+/// Where the sidebar and Home are.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(super) struct Browse {
+    shelf: Shelf,
+    /// The first row of the sidebar that shows.
+    top: usize,
+    /// The lines that Home is scrolled by.
+    pub(super) home_top: u16,
+}
+
+/// The chips as they wrap in a sidebar this wide, each with its column and row.
+fn chips(wide: u16) -> impl Iterator<Item = (u16, u16, &'static str, Shelf)> {
+    CHIPS
+        .into_iter()
+        .scan((2, 2), move |(x, y), (label, shelf)| {
+            if *x > 2 && *x + super::cells(label) > wide {
+                (*x, *y) = (2, *y + 1);
+            }
+            let at = (*x, *y, label, shelf);
+            *x += super::cells(label) + 1;
+            Some(at)
+        })
+}
+
+/// Liked Songs, as a row.
+pub(super) fn liked() -> Found {
+    Found {
+        name: "Liked Songs".to_owned(),
+        uri: LIKED.to_owned(),
+        opens: Some(Source::Liked),
+        ..Found::default()
+    }
+}
+
+/// What a row is, under its name.
+pub(super) fn about(found: &Found) -> String {
+    let kind = match found.kind.as_str() {
+        "song" => return found.by.clone(),
+        "artist" => "Artist",
+        "album" => "Album",
+        "podcast" => "Podcast",
+        _ => "Playlist",
+    };
+    if found.by.is_empty() {
+        kind.to_owned()
+    } else {
+        format!("{kind} · {}", found.by)
+    }
+}
+
+/// Where the rows of a sidebar start, the lines of each, and the empty ones after it.
+struct Places {
+    folded: bool,
+    covers: bool,
+    from: u16,
+    tall: u16,
+    gap: u16,
+}
+
+impl Places {
+    fn new(wide: u16) -> Self {
+        let set = settings::get();
+        let folded = set.fold_side;
+        let covers = folded || set.layout == Layout::Spotify;
+        let chips_end = chips(wide).last().map_or(2, |chip| chip.1);
+        Self {
+            folded,
+            covers,
+            from: if folded { 3 } else { chips_end + 2 },
+            tall: if covers { thumbs::ROWS } else { 1 },
+            gap: u16::from(covers),
+        }
+    }
+
+    /// The rows that fit above line `end`.
+    fn fit(&self, end: u16) -> usize {
+        usize::from((end.saturating_sub(self.from) + self.gap) / (self.tall + self.gap))
+    }
+
+    fn line(&self, at: usize) -> u16 {
+        self.from + u16::try_from(at).unwrap_or(0) * (self.tall + self.gap)
+    }
+}
 
 impl Spotify {
-    pub(super) fn draw_sidebar(&self, _frame: &mut Frame) {}
+    /// The address of what music is playing from.
+    pub(super) fn playing_from(&self) -> String {
+        let told = self.report.playback.as_ref();
+        let context = told.map_or("", |now| now.context.as_str());
+        if !context.is_empty() {
+            return context.to_owned();
+        }
+        // Liked Songs and songs sent by themselves play in nothing that Spotify names.
+        match self.playing_list().map(|(source, _)| source) {
+            Some(Source::Liked) => LIKED.to_owned(),
+            Some(Source::Playlist { uri, .. } | Source::Album { uri, .. }) => uri,
+            _ => String::new(),
+        }
+    }
 
-    pub(super) fn sidebar_mouse(&mut self, _event: &MouseEvent) {}
+    /// Whether music is playing from this row.
+    fn plays(found: &Found, from: &str) -> bool {
+        !from.is_empty() && (found.uri == from || found.uri == LIKED && from.ends_with(LIKED))
+    }
+
+    /// The rows of the chip that is on, the pinned ones first.
+    fn side_rows(&self) -> Vec<Found> {
+        let library = self.shelves();
+        let on = self.screen.browse.shelf;
+        let mut rows = match on {
+            Shelf::Playlists => &library.playlists,
+            Shelf::Albums => &library.albums,
+            Shelf::Artists => &library.artists,
+            Shelf::Podcasts => &library.podcasts,
+        }
+        .clone();
+        rows.sort_by_key(|row| !super::pins::is_pinned(&row.uri));
+        if on == Shelf::Playlists {
+            rows.insert(0, liked());
+        }
+        rows
+    }
+
+    /// The rows that show in a sidebar `wide` columns wide, each with its line.
+    fn side_shown(&self, wide: u16) -> (Places, Vec<(u16, Found)>) {
+        let places = Places::new(wide);
+        let rows = self.side_rows();
+        let fit = places.fit(self.footer_top());
+        let top = self.screen.browse.top.min(rows.len().saturating_sub(fit));
+        let shown = rows.into_iter().skip(top).take(fit).enumerate();
+        let shown = shown.map(|(at, row)| (places.line(at), row)).collect();
+        (places, shown)
+    }
+
+    /// The columns of the sidebar, if it shows.
+    pub(super) fn side_width(&self) -> u16 {
+        self.areas_for(self.size).side
+    }
+
+    /// The addresses of the covers that the sidebar shows.
+    pub(super) fn side_thumbs(&self) -> Vec<String> {
+        let wide = self.side_width();
+        if wide == 0 {
+            return Vec::new();
+        }
+        let (places, shown) = self.side_shown(wide);
+        let images = shown.into_iter().map(|(_, row)| row.image);
+        images.filter(|_| places.covers).collect()
+    }
+
+    /// The small cover of a row, or what stands for it.
+    pub(super) fn draw_cover(&self, frame: &mut Frame, (x, y): (u16, u16), found: &Found) {
+        if found.uri == LIKED {
+            frame.print_styled(x, y, " ♥  ", accent_fill());
+            frame.print_styled(x, y + 1, "    ", accent_fill());
+        } else if !self
+            .thumbs()
+            .draw(frame, x, y, &found.image, self.marks_pictures())
+        {
+            for y in y..y + thumbs::ROWS {
+                frame.print_styled(x, y, "░░░░", Style::plain().dim());
+            }
+        }
+    }
+
+    pub(super) fn draw_sidebar(&self, frame: &mut Frame) {
+        let wide = frame.width;
+        let (places, shown) = self.side_shown(wide);
+        let dim = Style::plain().dim();
+        let fold = Style::plain().fg(accent());
+        if places.folded {
+            frame.print_styled(3, 1, "›", fold);
+        } else {
+            frame.print_styled(2, 1, "Your Library", Style::plain().bold());
+            frame.print_styled(wide.saturating_sub(2), 1, "‹", fold);
+            for (x, y, label, shelf) in chips(wide) {
+                let on = self.screen.browse.shelf == shelf;
+                let style = if on { accent_fill() } else { quiet_fill() };
+                frame.print_styled(x, y, label, style);
+            }
+        }
+        if !self.shelves().read() {
+            frame.print_styled(2, places.line(shown.len()), "Loading…", dim.clone());
+        }
+        let from = self.playing_from();
+        let text = if places.covers { 7 } else { 2 };
+        for (y, row) in shown {
+            let plays = Self::plays(&row, &from);
+            let name = if plays {
+                Style::plain().fg(accent()).bold()
+            } else {
+                Style::plain()
+            };
+            if places.covers {
+                self.draw_cover(frame, (2, y), &row);
+            }
+            if places.folded {
+                if plays {
+                    frame.print_styled(1, y, "▸", name);
+                }
+                continue;
+            }
+            // Two columns at the right for the marks.
+            let room = usize::from(wide.saturating_sub(text + 3));
+            frame.print_styled(text, y, truncate(&row.name, room), name);
+            let mark = wide.saturating_sub(2);
+            if places.covers {
+                frame.print_styled(text, y + 1, truncate(&about(&row), room), dim.clone());
+            }
+            if plays {
+                let x = if places.covers { mark } else { mark - 2 };
+                frame.print_styled(x, y, "♪", Style::plain().fg(accent()));
+            }
+            if row.uri != LIKED {
+                let (sign, style) = if super::pins::is_pinned(&row.uri) {
+                    ("*", Style::plain().fg(accent()))
+                } else {
+                    ("+", dim.clone())
+                };
+                frame.print_styled(mark, y + places.tall - 1, sign, style);
+            }
+        }
+    }
+
+    /// Opens a list in the middle, from which `esc` comes back to here.
+    pub(super) fn browse_to(&mut self, source: Source) {
+        if self.screen.view == View::List && self.screen.trail.last() == Some(&source) {
+            return;
+        }
+        self.remember();
+        self.screen.trail.clear();
+        self.open(source);
+        self.screen.returns = Some(0);
+    }
+
+    fn scroll_side(&mut self, down: bool) {
+        let fit = Places::new(self.side_width()).fit(self.footer_top());
+        let last = self.side_rows().len().saturating_sub(fit);
+        let top = self.screen.browse.top.min(last);
+        self.screen.browse.top = if down {
+            (top + 1).min(last)
+        } else {
+            top.saturating_sub(1)
+        };
+    }
+
+    pub(super) fn sidebar_mouse(&mut self, event: &MouseEvent) {
+        let acts = matches!(
+            event.kind,
+            MouseKind::Down | MouseKind::ScrollUp | MouseKind::ScrollDown
+        );
+        if !acts || !self.logged_in {
+            return;
+        }
+        self.thrown_away = true;
+        self.take_aim();
+        self.keep_place();
+        self.screen.aim = None;
+        match event.kind {
+            MouseKind::ScrollUp => return self.scroll_side(false),
+            MouseKind::ScrollDown => return self.scroll_side(true),
+            _ => {}
+        }
+        let wide = self.side_width();
+        let (places, shown) = self.side_shown(wide);
+        // The button that folds it, and unfolds it.
+        let fold = if places.folded {
+            event.x <= wide
+        } else {
+            event.x + 3 >= wide
+        };
+        if event.y == 1 && fold {
+            if let Err(err) = settings::update(|set| set.fold_side = !set.fold_side) {
+                self.report.problem = Some(err.to_string());
+            }
+            return;
+        }
+        let on_row: Vec<_> = chips(wide)
+            .filter(|chip| !places.folded && chip.1 == event.y)
+            .map(|(x, _, label, shelf)| (x, label, shelf))
+            .collect();
+        if let Some(shelf) = clicked(&on_row, event.x) {
+            self.screen.browse.shelf = shelf;
+            self.screen.browse.top = 0;
+            return;
+        }
+        let at = |line: u16| (line..line + places.tall).contains(&event.y);
+        let Some((line, row)) = shown.into_iter().find(|&(line, _)| at(line)) else {
+            return;
+        };
+        let right = event.button.as_deref() == Some("right");
+        let marked = !places.folded && event.x + 3 >= wide && event.y == line + places.tall - 1;
+        if (right || marked) && row.uri != LIKED {
+            self.flip_pin(&row.uri);
+            return;
+        }
+        self.screen.help = false;
+        self.screen.menu = None;
+        if let Some(source) = source_of(&row) {
+            self.browse_to(source);
+        }
+    }
 }

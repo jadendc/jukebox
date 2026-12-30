@@ -7,7 +7,7 @@ use crate::{
     api::{self, Error, Found, Playback, Source, Window},
     cover, desktop, explicit,
     hearts::{self, Hearts},
-    held, info, kept_lists, live, lyrics, notify, once, played, sleep, soloist,
+    held, info, kept_lists, library, live, lyrics, notify, once, played, sleep, soloist,
     state::{setting, Listing, Queue, Report, UpNext, ALL},
     store::{now_ms, Lock},
     sys, thumbs,
@@ -79,6 +79,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
         ["queued"] => drain(),
         [HERE, ref command @ ..] => return play_here(command, turn),
         ["sleep"] => sleep::run(),
+        ["shelves"] => library::fetch(),
         ["detect-app"] => desktop::detect(),
         ["copy", url] => desktop::copy(url),
         ["copy-song", song, url] => desktop::copy_song(song, url),
@@ -571,6 +572,10 @@ fn save(uri: &str) {
     if done.is_ok() {
         Report::update(|report| report.note = Some(note.clone()));
     }
+    // Albums, artists, playlists and shows are on the shelves; songs and episodes are not.
+    if done.is_ok() && !uri.contains(":track:") && !uri.contains(":episode:") {
+        library::stale();
+    }
     let gone = done == Ok(false) && row.is_some();
     let listing = Listing::update(|listing| listing.note = Some(note.clone()));
     if gone && listing.source.as_ref().is_some_and(in_library) {
@@ -597,6 +602,7 @@ fn edited(done: Result<(), Error>, says: &str, reload_it: bool) {
     let note = done.map_or_else(|err| err.to_string(), |()| says.to_owned());
     let listing = Listing::update(|listing| listing.note = Some(note));
     if reload_it {
+        library::stale();
         reload(&listing);
     }
 }

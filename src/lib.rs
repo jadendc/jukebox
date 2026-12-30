@@ -23,6 +23,7 @@ mod held;
 mod info;
 mod install;
 mod kept_lists;
+mod library;
 mod link;
 mod live;
 mod lyrics;

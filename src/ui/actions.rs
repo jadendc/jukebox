@@ -49,29 +49,12 @@ impl Spotify {
         if here {
             return self.play_selected();
         }
-        match found.kind.as_str() {
-            "device" => self.move_to(&found.uri, &found.name),
-            "playlist" => self.open(Source::Playlist {
-                uri: found.uri,
-                name: found.name,
-            }),
-            "album" => self.open(Source::Album {
-                uri: found.uri,
-                name: found.name,
-            }),
-            "artist" => self.open(Source::Artist {
-                uri: found.uri,
-                name: found.name,
-            }),
-            "podcast" => self.open(Source::Podcast {
-                uri: found.uri,
-                name: found.name,
-            }),
-            "book" => self.open(Source::Audiobook {
-                uri: found.uri,
-                name: found.name,
-            }),
-            _ => self.play_selected(),
+        if found.kind == "device" {
+            return self.move_to(&found.uri, &found.name);
+        }
+        match crate::library::source_of(&found) {
+            Some(source) => self.open(source),
+            None => self.play_selected(),
         }
     }
 

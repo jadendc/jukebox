@@ -23,6 +23,9 @@ pub(crate) struct Played {
     pub(crate) uri: String,
     /// Empty for a playlist, whose name the answer doesn't have.
     pub(crate) name: String,
+    /// The cover of an album.
+    #[serde(default)]
+    pub(crate) image: String,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -65,6 +68,11 @@ fn parse(body: &Value) -> Vec<Played> {
         all.push(Played {
             uri: uri.to_owned(),
             name: clean(name),
+            image: if uri.starts_with("spotify:album:") {
+                api::thumb_url(&track["album"]["images"])
+            } else {
+                String::new()
+            },
         });
     }
     all

@@ -68,6 +68,20 @@ impl Spotify {
 
     /// Pins the playlist, or unpins it, and keeps it selected where it goes.
     pub(super) fn toggle_pin(&mut self, uri: &str) {
+        if !self.flip_pin(uri) {
+            return;
+        }
+        let listing = self.listing();
+        let shown = visible(&listing, &self.screen);
+        if let Some(at) = shown.iter().position(|&at| listing.rows[at].uri == uri) {
+            self.screen.list.selected = at;
+            let page = self.page();
+            self.screen.list.settle(shown.len(), page);
+        }
+    }
+
+    /// Pins what has this address, or unpins it. `false` if that could not be kept.
+    pub(super) fn flip_pin(&mut self, uri: &str) -> bool {
         let mut all = pins().to_vec();
         let before = all.len();
         all.retain(|one| one != uri);
@@ -76,16 +90,10 @@ impl Spotify {
         }
         if let Err(err) = store::write(&store::path(FILE), &all) {
             self.report.problem = Some(err.to_string());
-            return;
+            return false;
         }
         PINS.set(Some(Rc::new(all)));
-        let listing = self.listing();
-        let shown = visible(&listing, &self.screen);
-        if let Some(at) = shown.iter().position(|&at| listing.rows[at].uri == uri) {
-            self.screen.list.selected = at;
-            let page = self.page();
-            self.screen.list.settle(shown.len(), page);
-        }
+        true
     }
 
     /// `true` if the key pins or unpins, while a list is browsed.

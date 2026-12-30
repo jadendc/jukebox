@@ -60,6 +60,8 @@ pub(crate) struct Settings {
     pub(crate) layout: Layout,
     pub(crate) hide_side: bool,
     pub(crate) hide_panel: bool,
+    /// The sidebar shows covers only.
+    pub(crate) fold_side: bool,
     /// Zero for the usual.
     pub(crate) side_width: u16,
     pub(crate) panel_width: u16,
