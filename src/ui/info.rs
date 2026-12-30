@@ -3,7 +3,11 @@
 //! Facts are on the left and the biography on the right, or one after the other in a narrow pane.
 //! Addresses are written out, and wrap over as many lines as they need, each of them a link.
 
-use super::{accent, line, Spotify, View};
+use super::{
+    accent, line,
+    nav::{draw_back, over_back, AFTER_BACK},
+    Spotify, View,
+};
 use crate::{
     api::Source,
     cover::{self, Cover},
@@ -200,6 +204,13 @@ fn layout(uri: &str, kept: Option<Page>, (columns, height): (u16, u16)) -> Layou
         let says = "Source: Wikipedia (CC BY-SA)";
         bio.text(0, says, &Style::plain().dim(), None);
         bio.link(0, &page.source, &page.source, "");
+        // Addresses in the text open too.
+        let words = page.bio.split_whitespace();
+        for url in words.map(|word| word.trim_end_matches(['.', ',', ')', ';'])) {
+            if desktop::safe(url) {
+                bio.link(0, url, url, "");
+            }
+        }
     } else if !looking {
         bio.text(0, "No biography found.", &Style::plain().dim(), None);
     }
@@ -208,7 +219,7 @@ fn layout(uri: &str, kept: Option<Page>, (columns, height): (u16, u16)) -> Layou
 }
 
 impl Spotify {
-    fn page_uri(&self) -> &str {
+    pub(super) fn page_uri(&self) -> &str {
         self.screen.pages.last().map_or("", String::as_str)
     }
 
@@ -224,12 +235,9 @@ impl Spotify {
             return;
         }
         self.forget_note();
-        if self.screen.view != View::Info {
-            self.screen.from = self.screen.view;
-            self.screen.pages.clear();
-        }
+        self.remember();
         self.screen.view = View::Info;
-        self.screen.pages.push(uri.to_owned());
+        self.screen.pages = vec![uri.to_owned()];
         self.screen.page_top = 0;
         self.screen.picked = 0;
         self.want_info();
@@ -314,38 +322,17 @@ impl Spotify {
         }
     }
 
-    fn info_back(&mut self) {
-        self.forget_note();
-        self.screen.pages.pop();
-        self.screen.page_top = 0;
-        self.screen.picked = 0;
-        if self.screen.pages.is_empty() {
-            self.leave_info();
-        }
-    }
-
-    /// Returns to where the first page was opened from.
-    fn leave_info(&mut self) {
-        match self.screen.from {
-            View::List if !self.screen.trail.is_empty() => {
-                self.screen.view = View::List;
-                self.load_top();
-            }
-            View::Lyrics => self.show(View::Lyrics),
-            _ => self.show(View::Player),
-        }
-    }
-
     fn follow(&mut self, page: &Layout, link: usize) {
         let Some((uri, name)) = page.links.get(link) else {
             return;
         };
         if let Some(uri) = uri.strip_prefix("open:") {
-            let done = desktop::open(uri, self.installed());
-            self.opened(done);
+            if let Some(url) = desktop::link(uri) {
+                self.browse(&url);
+            }
         } else if uri.starts_with("https://") {
-            let done = desktop::read(uri);
-            self.opened(done);
+            let url = uri.clone();
+            self.browse(&url);
         } else if uri.starts_with("spotify:album:") {
             self.list_from_info(Source::Album {
                 uri: uri.clone(),
@@ -363,12 +350,15 @@ impl Spotify {
 
     /// Opens a list that goes back to the page.
     fn list_from_info(&mut self, source: Source) {
-        if self.screen.from != View::List {
-            self.screen.trail.clear();
-        }
+        self.remember();
         let depth = self.screen.trail.len();
         self.open(source);
         self.screen.returns = Some(depth);
+    }
+
+    /// Has a link opened in the browser, or says why it can't be.
+    fn browse(&mut self, url: &str) {
+        self.start(&["open-url", url]);
     }
 
     /// Scrolls by `by` lines, and over the photo at once.
@@ -421,7 +411,7 @@ impl Spotify {
         self.forget_note();
         let page = self.page_layout();
         match key {
-            "Esc" | "Backspace" => self.info_back(),
+            "Esc" | "Backspace" => self.go_back(),
             "Up" => self.scroll_page(&page, -1),
             "Down" => self.scroll_page(&page, 1),
             "Tab" | "Right" => self.pick(&page, 1),
@@ -451,7 +441,7 @@ impl Spotify {
         match event.kind {
             MouseKind::ScrollUp => self.scroll_page(&page, -WHEEL),
             MouseKind::ScrollDown => self.scroll_page(&page, WHEEL),
-            MouseKind::Down if event.y == 1 => self.info_back(),
+            MouseKind::Down if over_back(event) => self.go_back(),
             MouseKind::Down => {
                 let Some(row) = event.y.checked_sub(TOP) else {
                     return;
@@ -479,9 +469,10 @@ impl Spotify {
             info::load(self.page_uri()),
             (frame.width, frame.height),
         );
-        line(frame, 3, 0, &page.title, Style::plain().bold());
-        let keys = "‹ esc back · tab link · enter open · y copy link · o Spotify · a article";
-        line(frame, 3, 1, keys, dim.clone());
+        draw_back(frame);
+        line(frame, AFTER_BACK, 1, &page.title, Style::plain().bold());
+        let keys = "esc back · tab link · enter open · y copy link · o Spotify · a article";
+        line(frame, 3, 2, keys, dim.clone());
         let top = usize::from(self.screen.page_top);
         if let Some(photo) = page.photo.as_ref().filter(|_| top == 0) {
             photo.draw(frame, 3, TOP, self.shows_pictures);
@@ -602,6 +593,15 @@ mod tests {
         pane.on_mouse(testing::mouse(MouseKind::Down, x, y));
     }
 
+    /// The links that were asked to be opened in the browser.
+    fn browsed() -> Vec<String> {
+        let words = testing::started().into_iter();
+        words
+            .filter(|words| words[0] == "open-url")
+            .map(|words| words[1].clone())
+            .collect()
+    }
+
     fn asked() -> Vec<String> {
         let words = testing::started();
         words.iter().map(|words| words.join(" ")).collect()
@@ -690,7 +690,7 @@ mod tests {
         // The second line of an address opens it too.
         let (x, y) = at(&pane, "https://en.");
         click(&mut pane, (x, y + 1));
-        assert_eq!(testing::opened(), [WIKI]);
+        assert_eq!(browsed(), [WIKI]);
     }
 
     #[test]
@@ -714,7 +714,8 @@ mod tests {
         pane.on_key(testing::key("a"));
         pane.on_key(testing::key("o"));
         let spotify = "https://open.spotify.com/artist/a1";
-        assert_eq!(testing::opened(), [spotify, WIKI, spotify]);
+        assert_eq!(browsed(), [spotify, WIKI]);
+        assert_eq!(testing::opened(), [spotify]);
     }
 
     #[test]

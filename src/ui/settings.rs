@@ -1,6 +1,11 @@
 //! The settings page, and what the look that it chooses does to a finished frame.
 
-use super::{chrome::accent_fill, line, Spotify, View};
+use super::{
+    chrome::accent_fill,
+    line,
+    nav::{draw_back, over_back, AFTER_BACK},
+    Spotify, View,
+};
 use crate::{
     cover,
     settings::{self, Settings},
@@ -289,20 +294,11 @@ impl Spotify {
             return;
         }
         self.forget_note();
-        self.screen.under = self.screen.view;
+        self.remember();
         self.screen.view = View::Settings;
         self.screen.setting = 0;
         self.screen.hex.clear();
         self.screen.restoring = false;
-    }
-
-    fn settings_back(&mut self) {
-        self.screen.view = self.screen.under;
-        match self.screen.view {
-            View::Info => self.want_info(),
-            View::Lyrics => self.want_lyrics(),
-            _ => {}
-        }
     }
 
     fn move_setting(&mut self, by: isize) {
@@ -366,7 +362,7 @@ impl Spotify {
     pub(super) fn settings_key(&mut self, key: &str) {
         self.forget_note();
         match key {
-            "Esc" | "," => self.settings_back(),
+            "Esc" | "," => self.go_back(),
             "Up" | "k" => self.move_setting(-1),
             "Down" | "j" => self.move_setting(1),
             "Enter" | "Space" | " " | "Right" => self.choose_setting(1),
@@ -383,7 +379,7 @@ impl Spotify {
         match event.kind {
             MouseKind::ScrollUp => self.move_setting(-1),
             MouseKind::ScrollDown => self.move_setting(1),
-            MouseKind::Down if event.y == 1 => self.settings_back(),
+            MouseKind::Down if over_back(event) => self.go_back(),
             MouseKind::Down => {
                 let Some(row) = event.y.checked_sub(TOP) else {
                     return;
@@ -412,9 +408,10 @@ impl Spotify {
     }
 
     pub(super) fn draw_settings(&self, frame: &mut Frame) {
-        line(frame, 3, 0, "Settings", Style::plain().bold());
-        let keys = "‹ esc back · up down choose · enter or left right change";
-        line(frame, 3, 1, keys, Style::plain().dim());
+        draw_back(frame);
+        line(frame, AFTER_BACK, 1, "Settings", Style::plain().bold());
+        let keys = "esc back · up down choose · enter or left right change";
+        line(frame, 3, 2, keys, Style::plain().dim());
         let (lines, chosen) = self.setting_lines(frame.width);
         let top = Self::settings_top(frame.height, chosen);
         for (y, spans) in (TOP..frame.height).zip(lines.into_iter().skip(top)) {

@@ -26,7 +26,7 @@ const LABELS: [&str; 4] = [
 const FIELDS_FROM: u16 = 4;
 
 /// What is being edited. The name is typed into `Screen::input`.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Form {
     /// The playlist's URI, or nothing for a new one.
     uri: String,

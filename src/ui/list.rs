@@ -172,8 +172,7 @@ impl Spotify {
     fn back(&mut self) {
         self.screen.trail.pop();
         if self.screen.returns == Some(self.screen.trail.len()) {
-            self.screen.returns = None;
-            self.show(View::Info);
+            self.go_back();
         } else if self.screen.trail.is_empty() || matches!(self.screen.mode, Mode::Search) {
             self.screen.trail.clear();
             self.show(View::Player);

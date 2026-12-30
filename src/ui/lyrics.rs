@@ -1,6 +1,10 @@
 //! The words of the song that is playing.
 
-use super::{accent, line, Spotify, View};
+use super::{
+    accent, line,
+    nav::{draw_back, AFTER_BACK},
+    Spotify,
+};
 use crate::{
     lyrics,
     store::{self, now_ms},
@@ -39,8 +43,15 @@ impl Spotify {
 
     pub(super) fn draw_lyrics(&self, frame: &mut Frame) {
         let dim = Style::plain().dim();
+        draw_back(frame);
         if !lyrics::enabled() {
-            line(frame, 3, 1, "Lyrics are off.", Style::plain().bold());
+            line(
+                frame,
+                AFTER_BACK,
+                1,
+                "Lyrics are off.",
+                Style::plain().bold(),
+            );
             line(
                 frame,
                 3,
@@ -73,12 +84,12 @@ impl Spotify {
             return;
         }
         let Some(song) = &self.report.playback else {
-            line(frame, 3, 1, "Nothing is playing.", dim);
+            line(frame, AFTER_BACK, 1, "Nothing is playing.", dim);
             return;
         };
         line(
             frame,
-            3,
+            AFTER_BACK,
             1,
             &format!("{} · {}", song.title, song.artist),
             Style::plain().bold(),
@@ -127,7 +138,7 @@ impl Spotify {
     pub(super) fn lyrics_key(&mut self, key: &str) {
         let selected = self.screen.list.selected;
         match key {
-            "Esc" | "l" => self.show(View::Player),
+            "Esc" | "l" => self.go_back(),
             "Up" => self.screen.list.selected = selected.saturating_sub(1),
             "Down" => {
                 let last = self.lyrics().lines.len().saturating_sub(1);
@@ -152,6 +163,7 @@ impl Spotify {
 
 #[cfg(test)]
 mod tests {
+    use super::super::View;
     use super::*;
     use crate::settings::ACCENT;
     use crate::{api::Playback, lyrics::Lyrics, state::Report, testing};
@@ -197,7 +209,7 @@ mod tests {
         frame
             .ops
             .iter()
-            .skip(2)
+            .skip(3)
             .flat_map(|op| &op.spans)
             .map(|span| {
                 let is =

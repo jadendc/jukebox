@@ -110,24 +110,29 @@ fn clipboards(os: &str) -> &'static [(&'static str, &'static [&'static str])] {
 }
 
 /// Whether `url` is a page of Spotify's, or an article, with nothing odd in it.
-fn safe(url: &str) -> bool {
-    let plain = |rest: &str, more: &[u8]| {
+pub(crate) fn safe(url: &str) -> bool {
+    // Titles of articles have brackets, commas and such. No shell reads them.
+    let plain = |rest: &str| {
         rest.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || more.contains(&b))
+            .all(|b| b.is_ascii_graphic() && !br#""<>\^`{|}"#.contains(&b))
     };
-    url.strip_prefix(WEB).is_some_and(|rest| plain(rest, b"/"))
-        || url
-            .strip_prefix(info::WIKIPEDIA)
-            .is_some_and(|rest| plain(rest, b"/-._~%"))
+    let after = |host: &str| url.strip_prefix(host);
+    after(WEB)
+        .filter(|rest| rest.starts_with('/'))
+        .or_else(|| after(info::WIKIPEDIA))
+        .is_some_and(plain)
 }
 
-/// Opens an article in the browser.
-pub(crate) fn read(url: &str) -> io::Result<()> {
-    if safe(url) {
-        sys::open_url(url)
-    } else {
-        Ok(())
+/// Opens a link in the browser, and says so where that fails. Runs in the background. Rex is
+/// asked first, as it opens on the computer that the pane is shown on.
+pub(crate) fn browse(url: &str) {
+    let rex = || sys::output(Path::new("rex"), &["open", url]).is_ok_and(|(done, _)| done);
+    if safe(url) && (rex() || sys::open_url(url).is_ok()) {
+        return;
     }
+    Report::update(|report| {
+        report.note = Some("Couldn't open the link. Press y to copy it.".to_owned());
+    });
 }
 
 /// Puts `url` on the clipboard, and says how it went. Runs in the background.
@@ -234,5 +239,37 @@ mod tests {
         copy("https://example.com/");
         copy("https://open.spotify.com/a b");
         assert_eq!(testing::piped(), Vec::<String>::new());
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+    use crate::testing;
+
+    #[test]
+    fn opens_through_rex_or_else_the_desktop_and_says_when_neither_can() {
+        let url = "https://en.wikipedia.org/wiki/Yes_(band),_or_%22no%22";
+        testing::program_says(true, "");
+        browse(url);
+        assert_eq!(testing::ran(), [["rex", "open", url]]);
+        assert_eq!(testing::opened(), Vec::<String>::new());
+        testing::program_says(false, "");
+        browse(url);
+        assert_eq!(testing::opened(), [url]);
+        assert!(Report::load().note.is_none());
+        testing::break_starting();
+        browse(url);
+        assert!(Report::load()
+            .note
+            .is_some_and(|note| note.contains("y to copy")));
+        for odd in [
+            "https://open.spotify.com.example.org/x",
+            "https://example.org/",
+            "file:///c:/x",
+            "https://en.wikipedia.org/wiki/a b",
+        ] {
+            assert!(!safe(odd), "{odd}");
+        }
     }
 }

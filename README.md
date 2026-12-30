@@ -126,7 +126,7 @@ In the edit form, `tab`, up and down move between fields, `space` changes public
 
 ## About a song or an artist
 
-Click the title or an artist's name, in the player or in the bar under a list, or press `g` and `w`. `esc` goes back, `tab` picks a link, `enter` follows it, `y` copies its address, `o` opens the page on Spotify and `a` the article.
+Click the title or an artist's name, in the player or in the bar under a list, or press `g` and `w`. `‹ back` or `esc` goes back to exactly where you were, `tab` picks a link, `enter` follows it, `y` copies its address, `o` opens the page in the Spotify app and `a` the article. Web addresses open in the browser, through `rex open` where it works.
 
 A song has its credits, album, release date, track number, length and whether it is explicit. An artist has a photo, type, origin, years, members, genres, a biography and a link to the full one on Spotify. What can't be told says so.
 

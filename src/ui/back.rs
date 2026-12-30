@@ -168,6 +168,16 @@ impl Spotify {
         self.screen.aim = Some(aim);
     }
 
+    /// Loads the list on the trail, to show it as `list` had it.
+    pub(super) fn load_at(&mut self, list: List) {
+        self.load_until((list.selected + self.page()).min(FURTHEST));
+        self.screen.aim = Some(Aim {
+            uri: String::new(),
+            row: list.selected,
+            place: Some(list),
+        });
+    }
+
     /// A list with row `at` selected, a couple of rows below the top.
     fn placed(&self, at: usize) -> List {
         let page = self.page().max(1);

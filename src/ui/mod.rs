@@ -13,6 +13,7 @@ mod help;
 mod info;
 mod list;
 mod lyrics;
+mod nav;
 mod player;
 mod seek;
 mod settings;
@@ -73,7 +74,7 @@ enum View {
 }
 
 /// What the keys do in a list.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 enum Mode {
     /// Move through the rows.
     #[default]
@@ -121,6 +122,9 @@ struct Screen {
     /// The song last played from one of them.
     #[serde(default)]
     last_played: Option<back::Picked>,
+    /// Where to go back to, the last one last.
+    #[serde(default)]
+    past: Vec<nav::Spot>,
     /// Where the list that is opening is to go.
     #[serde(default)]
     aim: Option<back::Aim>,
@@ -141,19 +145,12 @@ struct Screen {
     /// The pages of songs and artists opened one from another, the one that shows last.
     #[serde(default)]
     pages: Vec<String>,
-    /// The view that they were opened from, and that a list opened from one returns to.
-    #[serde(default)]
-    from: View,
     #[serde(default)]
     returns: Option<usize>,
     #[serde(default)]
     page_top: u16,
     #[serde(default)]
     picked: usize,
-    /// The view under the settings, the chosen one, the color typed so far, and whether the
-    /// defaults are asked for again.
-    #[serde(default)]
-    under: View,
     #[serde(default)]
     setting: usize,
     #[serde(default)]
@@ -793,6 +790,7 @@ impl RexBlock for Spotify {
             View::List if self.click_list_footer(&event) => {}
             View::List if matches!(self.screen.mode, Mode::Edit(_)) => self.edit_mouse(&event),
             View::List => self.list_mouse(&event),
+            View::Lyrics if nav::over_back(&event) => self.go_back(),
             View::Lyrics | View::Info | View::Settings => {}
         }
     }

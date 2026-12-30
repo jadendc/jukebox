@@ -471,7 +471,10 @@ impl Spotify {
             }
             "a" => self.open_album(),
             "t" => self.open_artist(),
-            "l" => self.show(View::Lyrics),
+            "l" => {
+                self.remember();
+                self.show(View::Lyrics);
+            }
             "u" => self.return_to_list(),
             "j" => self.scroll_up_next(true),
             "k" => self.scroll_up_next(false),

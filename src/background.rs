@@ -69,6 +69,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
         ["sleep"] => sleep::run(),
         ["detect-app"] => desktop::detect(),
         ["copy", url] => desktop::copy(url),
+        ["open-url", url] => desktop::browse(url),
         ["details", playlist, details] => {
             if let Ok(details) = serde_json::from_str::<api::Details>(details) {
                 edited(api::save_details(playlist, &details), "Saved.", true);
