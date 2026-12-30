@@ -6,7 +6,7 @@
 use crate::{
     api::{self, Error, Playback, Source},
     cover, desktop, live, lyrics, sleep, soloist,
-    state::{Listing, Queue, Report, UpNext, ALL},
+    state::{setting, Listing, Queue, Report, UpNext, ALL},
     store::{now_ms, Lock},
     sys, thumbs,
 };
@@ -84,9 +84,9 @@ pub(crate) fn run(words: &[&str]) -> bool {
             };
             if done.is_ok() {
                 requeued(words);
-            } else if let [what, value] = *words {
+            } else if let Some(failed) = setting(words) {
                 // It didn't happen, unless a later press has asked for something else.
-                Report::update(|report| report.release(|one, set| (one, set) == (what, value)));
+                Report::update(|report| report.release(|what, value| (what, value) == failed));
             }
             // The last of several in a row looks for them all.
             if done.is_err() || Queue::is_empty() {
@@ -566,6 +566,63 @@ mod tests {
         // Once the song has been moved on in another way, what Spotify says counts.
         pane.on_key(testing::key("n"));
         assert_eq!(poll().progress_ms, 1000);
+    }
+
+    fn playing() -> Option<bool> {
+        Report::load().playback.map(|now| now.playing)
+    }
+
+    #[test]
+    fn a_stale_reading_leaves_the_song_paused() {
+        use rexkit_block::RexBlock;
+        let mut pane = at_fifty();
+        pane.on_key(testing::key("Space"));
+        testing::reply(204, "");
+        // Spotify still says that it plays, and that it can't resume.
+        let stale =
+            at_volume("d", 50).replacen('{', r#"{"actions":{"disallows":{"resuming":true}},"#, 1);
+        testing::reply(200, &stale);
+        assert!(run(&["pause"]));
+        assert_eq!(playing(), Some(false));
+        let disallows = Report::load().playback.map(|now| now.disallows);
+        assert_eq!(disallows, Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_pause_is_dropped_on_failure_and_for_another_song_device_or_command() {
+        use rexkit_block::RexBlock;
+        let poll = |device: &str| {
+            testing::reply(200, &at_volume(device, 50));
+            assert!(run(&["poll"]));
+            playing()
+        };
+        let mut pane = at_fifty();
+        pane.on_key(testing::key("Space"));
+        testing::reply_nothing();
+        testing::reply(200, &at_volume("d", 50));
+        assert!(run(&["pause"]));
+        assert_eq!(playing(), Some(true));
+        let pause = |pane: &mut crate::ui::Spotify| {
+            Report::update(|report| report.hold(&["pause"], now_ms()));
+            assert_eq!(poll("d"), Some(false));
+            pane.on_key(testing::key("w"));
+        };
+        pause(&mut pane);
+        assert_eq!(poll("other"), Some(true));
+        // Another song is playing: its reading counts.
+        testing::reply(200, &at_volume("d", 50).replace("track:1", "track:2"));
+        testing::reply(200, "[false]");
+        assert!(run(&["poll"]));
+        assert_eq!(playing(), Some(true));
+        assert_eq!(poll("d"), Some(false));
+        // Skipped, maybe to the same song anew.
+        pane.on_key(testing::key("n"));
+        assert_eq!(poll("d"), Some(true));
+        // Soloist plays, without a hold of its own.
+        pause(&mut pane);
+        pane.on_options(serde_json::json!({ "player": "soloist" }));
+        pane.on_key(testing::key("Space"));
+        assert_eq!(poll("d"), Some(true));
     }
 
     #[test]

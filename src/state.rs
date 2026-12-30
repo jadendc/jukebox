@@ -46,9 +46,19 @@ pub(crate) struct Held {
     value: String,
     /// Where it was set. Another device has its own.
     device: String,
-    /// The song, which a seek is only of.
+    /// The song, which a seek, a play or a pause is only of.
     song: String,
     at_ms: u64,
+}
+
+/// The value that the command `words` sets, and what of.
+pub(crate) fn setting<'a>(words: &[&'a str]) -> Option<(&'a str, &'a str)> {
+    match *words {
+        ["play"] => Some(("playing", "true")),
+        ["pause"] => Some(("playing", "false")),
+        [what, value] => Some((what, value)),
+        _ => None,
+    }
 }
 
 impl Report {
@@ -81,7 +91,7 @@ impl Report {
 
     /// Keeps what the command `words` sets, if it sets a value.
     pub(crate) fn hold(&mut self, words: &[&str], now: u64) {
-        let (&[what, value], Some(playback)) = (words, &self.playback) else {
+        let (Some((what, value)), Some(playback)) = (setting(words), &self.playback) else {
             return;
         };
         self.held
@@ -107,6 +117,16 @@ impl Report {
                 "volume" if playback.volume.is_some() => playback.volume = held.value.parse().ok(),
                 "shuffle" => playback.shuffle = held.value == "true",
                 "repeat" => playback.repeat.clone_from(&held.value),
+                "playing" if held.song == playback.uri => {
+                    let playing = held.value == "true";
+                    if playback.playing != playing {
+                        playback.playing = playing;
+                        // These are about the state before, and would hide the button.
+                        playback
+                            .disallows
+                            .retain(|what| what != "pausing" && what != "resuming");
+                    }
+                }
                 "seek" if held.song == playback.uri => {
                     let moved = if playback.playing {
                         now.saturating_sub(held.at_ms)

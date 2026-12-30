@@ -45,7 +45,8 @@ const IDLE_MS: u64 = 60_000;
 const SOONEST_MS: u64 = 2000;
 /// Commands that must not overtake one another on the way to Spotify.
 const ORDERED: [&str; 5] = ["seek", "volume", "shuffle", "repeat", "move"];
-/// Commands that move the song, so that a seek from before them no longer counts.
+/// Commands after which a seek from before no longer counts. But for the first two, which set it
+/// themselves, neither does a play or pause.
 const MOVES: [&str; 8] = [
     "play", "pause", "next", "previous", "start", "songs", "transfer", "device",
 ];
@@ -317,7 +318,11 @@ impl Spotify {
             return;
         }
         if words.iter().take(2).any(|word| MOVES.contains(word)) {
-            self.report = Report::update(|report| report.release(|what, _| what == "seek"));
+            // Soloist's play comes with a word before it, and holds nothing.
+            let sets = matches!(words, ["play" | "pause"]);
+            self.report = Report::update(|report| {
+                report.release(|what, _| what == "seek" || what == "playing" && !sets);
+            });
         }
         let ordered = words.first().is_some_and(|word| ORDERED.contains(word));
         let started = if ordered {
