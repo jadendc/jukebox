@@ -282,12 +282,16 @@ impl Spotify {
         }
         let uri = self.uri().to_owned();
         let kept = self.up_next.get(self.one_shot, UpNext::load);
-        if uri.is_empty() || kept.after == uri {
+        let playing = self.report.playback.as_ref();
+        let context = playing.map(|now| now.context.clone()).unwrap_or_default();
+        // Another list may be told for the same song only later.
+        if uri.is_empty() || kept.after == uri && kept.context == context {
             return;
         }
         // Noted first, so that the next ticks and other panes don't ask too.
         let asked = UpNext {
             after: uri.clone(),
+            context,
             rows: Vec::with_capacity(UP_NEXT),
             ..(*kept).clone()
         };
@@ -673,6 +677,7 @@ mod tests {
         });
         UpNext {
             after: "spotify:track:28".to_owned(),
+            context: MIX.to_owned(),
             rows: queue.iter().map(|id| row(id)).collect(),
             window: Window {
                 context: MIX.to_owned(),

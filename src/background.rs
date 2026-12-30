@@ -161,26 +161,16 @@ fn up_next(after: &str) {
             return Ok(());
         }
         page.rows.truncate(UP_NEXT);
-        let playing = Report::load().playback.filter(|now| now.uri == after);
-        let context = playing.as_ref().map(context_of).unwrap_or_default();
-        // Kept when Spotify no longer says what plays.
-        let window = if context.is_empty() {
-            let holds = old.window.rows.iter().any(|row| row.uri == after);
-            if holds {
-                old.window
-            } else {
-                Window::default()
-            }
-        } else {
-            api::window(&context, after, &old.window)?
-        };
+        let window = window_of(after, &old.window)?;
         let next = UpNext {
             after: after.to_owned(),
+            context: old.context.clone(),
             rows: page.rows,
             window,
         };
         // Another song may have started meanwhile, or the queue changed.
-        if UpNext::load().after == after {
+        let now = UpNext::load();
+        if now.after == after && now.context == old.context {
             next.save();
         }
         Ok(())
@@ -206,15 +196,43 @@ pub(crate) fn found(playback: &Playback) -> Found {
     }
 }
 
-/// What the song plays in. The player on this computer does not say, so Spotify is asked then.
-fn context_of(playing: &Playback) -> String {
-    if !playing.context.is_empty() {
-        return playing.context.clone();
+/// Where the song `after` is in what it plays in. Right after another list was started, Spotify
+/// may still name the song or the list from before, so it is asked again. The player on this
+/// computer doesn't say what plays in what, so Spotify is asked then too.
+fn window_of(after: &str, old: &Window) -> Result<Window, Error> {
+    // Kept when Spotify no longer says what plays.
+    let kept = || {
+        let holds = old.rows.iter().any(|row| row.uri == after);
+        if holds {
+            old.clone()
+        } else {
+            Window::default()
+        }
+    };
+    let playing = Report::load().playback.filter(|now| now.uri == after);
+    let Some(mut context) = playing.map(|now| now.context) else {
+        return Ok(kept());
+    };
+    for look in 0..LOOKS {
+        if look > 0 {
+            sys::sleep(SETTLE);
+        }
+        if look > 0 || context.is_empty() {
+            match api::playback().ok().flatten() {
+                Some(told) if told.uri == after => context = told.context,
+                _ => continue,
+            }
+            // It plays in nothing.
+            if context.is_empty() {
+                break;
+            }
+        }
+        let window = api::window(&context, after, old)?;
+        if !window.rows.is_empty() {
+            return Ok(window);
+        }
     }
-    let told = api::playback().ok().flatten();
-    told.filter(|told| told.uri == playing.uri)
-        .map(|told| told.context)
-        .unwrap_or_default()
+    Ok(kept())
 }
 
 /// Does the queued commands, one at a time, so that they arrive in order.
@@ -991,6 +1009,72 @@ mod tests {
         testing::reply(204, "");
         assert!(run(&["up-next", "spotify:track:1"]));
         assert_eq!(UpNext::load().window.name, "Mix");
+    }
+
+    /// What Spotify says that plays.
+    fn says(uri: &str, context: &str) -> String {
+        format!(
+            r#"{{"item":{{"type":"track","name":"S","uri":"{uri}"}},"context":{{"uri":"{context}"}}}}"#
+        )
+    }
+
+    /// A new process for a tick of the Now page, and another for what it starts.
+    fn tick_and_fetch() -> bool {
+        use rexkit_block::RexBlock;
+        let before = testing::started().len();
+        let mut pane = testing::pane();
+        pane.on_resize(100, 40);
+        pane.on_tick(1000);
+        let started = testing::started().split_off(before);
+        let asked = started.into_iter().find(|words| words[0] == "up-next");
+        asked.is_some_and(|words| run(&[&words[0], &words[1]]))
+    }
+
+    fn playing_now(context: &str) {
+        Report::update(|report| {
+            report.playback = Some(Playback {
+                uri: "spotify:track:1".to_owned(),
+                context: context.to_owned(),
+                duration_ms: 200_000,
+                ..Playback::default()
+            });
+            report.fetched_at_ms = u64::MAX / 2;
+        });
+    }
+
+    #[test]
+    fn a_first_reading_from_before_the_switch_does_not_stick() {
+        // The player here tells no context, and Spotify still names the song from before.
+        testing::login();
+        playing_now("");
+        testing::reply(200, r#"{"queue":[]}"#);
+        testing::reply(200, &says("spotify:track:0", "spotify:playlist:a"));
+        testing::reply(200, &says("spotify:track:1", "spotify:playlist:b"));
+        testing::reply(200, r#"{"name":"B"}"#);
+        testing::reply(200, &songs(0, 3, 3));
+        testing::reply(200, &songs(0, 3, 3));
+        assert!(tick_and_fetch());
+        assert_eq!(UpNext::load().window.name, "B");
+    }
+
+    #[test]
+    fn a_context_that_is_told_later_is_asked_about_again() {
+        // The first poll after the switch names the new song with the old context.
+        for (old, new) in [
+            ("spotify:user:me:collection", "spotify:album:b"),
+            ("spotify:album:a", "spotify:playlist:b"),
+            ("spotify:playlist:a", "spotify:user:me:collection"),
+        ] {
+            testing::login();
+            UpNext::forget();
+            playing_now(old);
+            assert!(tick_and_fetch(), "{old}");
+            playing_now(new);
+            assert!(tick_and_fetch(), "{new}");
+            assert_eq!(UpNext::load().context, new);
+            // And only once.
+            assert!(!tick_and_fetch(), "{new}");
+        }
     }
 
     const MIX_URI: &str = "spotify:playlist:p";

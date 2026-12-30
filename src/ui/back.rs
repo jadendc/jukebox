@@ -268,6 +268,7 @@ mod tests {
         });
         UpNext {
             after: format!("spotify:track:{at}"),
+            context: context.to_owned(),
             rows: Vec::new(),
             window: Window {
                 context: context.to_owned(),

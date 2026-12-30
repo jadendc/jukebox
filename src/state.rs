@@ -237,6 +237,9 @@ impl Listing {
 pub(crate) struct UpNext {
     /// The song that played when this was asked for.
     pub(crate) after: String,
+    /// What Spotify said the song plays in, then. It may say the right one only later.
+    #[serde(default)]
+    pub(crate) context: String,
     pub(crate) rows: Vec<Found>,
     /// Where it is in the playlist or album that plays.
     #[serde(default)]
