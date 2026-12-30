@@ -6,7 +6,7 @@
 use crate::{
     api::{self, Error, Playback, Source},
     cover, desktop, live, lyrics, sleep, soloist,
-    state::{Listing, Queue, Report, ALL},
+    state::{Listing, Queue, Report, UpNext, ALL},
     store::{now_ms, Lock},
     sys,
 };
@@ -18,6 +18,9 @@ const SETTLE: Duration = Duration::from_millis(500);
 const RESUMES: u32 = 3;
 const RESUME_WAIT: Duration = Duration::from_secs(1);
 
+/// The most songs kept of what plays next.
+pub(crate) const UP_NEXT: usize = 10;
+
 /// Put before a command that plays music, to play it with Soloist. It goes first, where no text of
 /// the user's can be, such as a playlist's name.
 pub(crate) const HERE: &str = "--soloist";
@@ -27,6 +30,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
     // Soloist takes orders itself, and its events then say what changed.
     let asked = words.strip_prefix(&[HERE]).unwrap_or(words);
     if live::active() && soloist::ctl(asked) {
+        requeued(asked);
         return true;
     }
     match *words {
@@ -45,6 +49,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
             }
         }
         ["poll"] => refresh(None),
+        ["up-next", after] => up_next(after),
         ["queued"] => drain(),
         [HERE, ref command @ ..] => return play_here(command),
         ["sleep"] => sleep::run(),
@@ -76,6 +81,9 @@ pub(crate) fn run(words: &[&str]) -> bool {
             let Some(done) = change(words, None) else {
                 return false;
             };
+            if done.is_ok() {
+                requeued(words);
+            }
             // The last of several in a row looks for them all.
             if done.is_err() || Queue::is_empty() {
                 sys::sleep(SETTLE);
@@ -84,6 +92,36 @@ pub(crate) fn run(words: &[&str]) -> bool {
         }
     }
     true
+}
+
+/// Adding to the queue and shuffling change what plays next.
+fn requeued(words: &[&str]) {
+    if matches!(words.first(), Some(&("queue" | "shuffle"))) {
+        // Asked for too soon, Spotify would answer as before.
+        sys::sleep(SETTLE);
+        UpNext::forget();
+    }
+}
+
+/// Asks what plays after the song `after`, which the pane noted before it started this.
+fn up_next(after: &str) {
+    match api::list(&Source::Queue, 0) {
+        Ok(mut page) => {
+            // Another song may have started meanwhile, or the queue changed.
+            if UpNext::load().after == after {
+                page.rows.truncate(UP_NEXT);
+                let after = after.to_owned();
+                let rows = page.rows;
+                UpNext { after, rows }.save();
+            }
+        }
+        Err(Error::Wait(seconds)) => {
+            Report::update(|report| report.wait_until_ms = now_ms() + seconds * 1000);
+            UpNext::forget();
+        }
+        // Not asked again before the next song.
+        Err(_) => {}
+    }
 }
 
 /// Does the queued commands, one at a time, so that they arrive in order.
@@ -418,6 +456,74 @@ mod tests {
         );
         assert!(Queue::is_empty());
         assert!(!store::path("order.lock").exists());
+    }
+
+    #[test]
+    fn asks_what_plays_next_and_keeps_ten() {
+        testing::login();
+        let item = r#"{"type":"track","uri":"spotify:track:2","name":"N\u001bx"}"#;
+        let queue = format!(r#"{{"queue":[{}]}}"#, [item; 12].join(","));
+        let noted = |after: &str| {
+            UpNext {
+                after: after.to_owned(),
+                rows: Vec::new(),
+            }
+            .save();
+        };
+        noted("a");
+        testing::reply(200, &queue);
+        assert!(run(&["up-next", "a"]));
+        let kept = UpNext::load();
+        assert_eq!((kept.after.as_str(), kept.rows.len()), ("a", UP_NEXT));
+        assert_eq!(kept.rows[0].name, "Nx");
+        assert_eq!(urls(), ["/me/player/queue"]);
+        // The song changed while it was on its way.
+        noted("b");
+        testing::reply(200, &queue);
+        assert!(run(&["up-next", "a"]));
+        assert_eq!(UpNext::load().rows.len(), 0);
+        // Without an answer it is not asked again, but after a wait it is.
+        testing::reply_nothing();
+        assert!(run(&["up-next", "b"]));
+        assert_eq!(UpNext::load().after, "b");
+        testing::reply_with(429, &["Retry-After: 7"], "");
+        assert!(run(&["up-next", "b"]));
+        assert_eq!(UpNext::load().after, "");
+        assert!(Report::load().wait_until_ms > now_ms());
+    }
+
+    #[test]
+    fn queueing_and_shuffling_forget_what_plays_next() {
+        testing::login();
+        let noted = || {
+            UpNext {
+                after: "a".to_owned(),
+                rows: Vec::new(),
+            }
+            .save();
+        };
+        for (words, forgets) in [
+            (&["queue", "spotify:track:1"][..], true),
+            (&["shuffle", "true"], true),
+            (&["volume", "3"], false),
+        ] {
+            noted();
+            testing::reply(204, "");
+            testing::reply(204, "");
+            assert!(run(words));
+            assert_eq!(UpNext::load().after.is_empty(), forgets, "{words:?}");
+        }
+        // A command that failed changed nothing.
+        noted();
+        testing::reply_nothing();
+        assert!(run(&["shuffle", "true"]));
+        assert_eq!(UpNext::load().after, "a");
+        // Soloist takes orders itself.
+        assert!(store::write(&store::path("soloist.json"), &"soloist").is_ok());
+        assert!(store::write(&store::path("live.json"), &(now_ms(), true)).is_ok());
+        testing::program_says(true, "");
+        assert!(run(&["shuffle", "true"]));
+        assert_eq!(UpNext::load().after, "");
     }
 
     #[test]

@@ -137,6 +137,30 @@ impl Listing {
     }
 }
 
+/// What plays after the song, as last asked for. It has a file of its own, so that it can't disturb
+/// the list on screen.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(crate) struct UpNext {
+    /// The song that played when this was asked for.
+    pub(crate) after: String,
+    pub(crate) rows: Vec<Found>,
+}
+
+impl UpNext {
+    pub(crate) fn load() -> Self {
+        store::read(&store::path("upnext.json")).unwrap_or_default()
+    }
+
+    pub(crate) fn save(&self) {
+        let _ = store::write(&store::path("upnext.json"), self);
+    }
+
+    /// Has it asked for again, when a player next wants it.
+    pub(crate) fn forget() {
+        let _ = fs::remove_file(store::path("upnext.json"));
+    }
+}
+
 /// Commands that have to reach Spotify in the order in which they were given.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Queue(VecDeque<Vec<String>>);
@@ -193,6 +217,7 @@ pub(crate) fn forget() {
         "lyrics-asked.json",
         "queue.json",
         "sleep.json",
+        "upnext.json",
     ] {
         let _ = fs::remove_file(store::path(name));
     }

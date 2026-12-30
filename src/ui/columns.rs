@@ -68,6 +68,22 @@ pub(super) fn row(found: &Found, pane: u16) -> String {
     )
 }
 
+/// A row of what plays next: as in a list, without the kind and year.
+pub(super) fn queued(found: &Found, pane: u16) -> String {
+    if pane < MEDIUM {
+        return row(found, pane);
+    }
+    let cells = usize::from(pane.saturating_sub(4));
+    let shared = cells.saturating_sub(2 + 1 + TIME);
+    let by_cells = shared * 2 / 5;
+    format!(
+        "{}  {} {:>TIME$}",
+        pad(&found.name, shared - by_cells),
+        pad(&found.by, by_cells),
+        time(found.duration_ms),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

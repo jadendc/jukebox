@@ -13,6 +13,7 @@ mod list;
 mod lyrics;
 mod player;
 mod tabs;
+mod up_next;
 mod view;
 
 use crate::{
@@ -21,7 +22,7 @@ use crate::{
     lyrics::Lyrics,
     sleep,
     soloist::Player,
-    state::{Listing, Queue, Report},
+    state::{Listing, Queue, Report, UpNext},
     store::{self, now_ms},
     sys,
 };
@@ -186,6 +187,7 @@ pub(crate) struct Spotify {
     saved: Option<Value>,
     listing: Kept<Listing>,
     lyrics: Kept<Lyrics>,
+    up_next: Kept<UpNext>,
     /// Whether the Spotify app is here, once that has been looked for.
     app: Kept<Option<bool>>,
 }
@@ -203,6 +205,7 @@ impl Spotify {
             saved: None,
             listing: Kept::default(),
             lyrics: Kept::default(),
+            up_next: Kept::default(),
             app: Kept::default(),
         }
     }
@@ -436,6 +439,10 @@ impl RexBlock for Spotify {
         {
             self.screen = screen;
         }
+        // A pane that was just opened asks anew what plays next.
+        if state.is_none() {
+            UpNext::forget();
+        }
         self.saved = state;
     }
 
@@ -495,7 +502,10 @@ impl RexBlock for Spotify {
             return;
         }
         match self.screen.view {
-            View::Player => self.want_app(),
+            View::Player => {
+                self.want_app();
+                self.want_up_next();
+            }
             View::Lyrics => self.want_lyrics(),
             View::List => {}
         }

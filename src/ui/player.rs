@@ -10,6 +10,7 @@
 //! cover  shuffle, repeat, volume
 //! cover  device, sleep timer
 //! cover  problem or note
+//!        what plays next, in a pane tall enough
 //!        help and link, on the last line
 //! ```
 //!
@@ -245,6 +246,22 @@ impl Spotify {
         Some(Message { x, y, first, rest })
     }
 
+    /// The first row under the player, its cover and what it says.
+    pub(super) fn player_end(&self, size: (u16, u16)) -> u16 {
+        let rows = rows(size.1);
+        let status = rows.device + 2;
+        let own = if indent(size.0) > 0 {
+            // Also where no cover is drawn yet, or a picture takes its place.
+            status.max(rows.title + cover::COLUMNS / 2)
+        } else {
+            status
+        };
+        self.message(size).map_or(own, |message| {
+            let lines = if message.rest.is_empty() { 1 } else { 2 };
+            own.max(message.y + lines)
+        })
+    }
+
     /// The first row that the player may not use: the links', or a message's in a short pane.
     fn controls_end(&self, size: (u16, u16)) -> u16 {
         let links = size.1.saturating_sub(1);
@@ -339,6 +356,7 @@ impl Spotify {
         if rows.modes < end {
             draw_modes(frame, rows.modes, playback);
         }
+        self.draw_up_next(frame);
     }
 
     /// Takes away what the last key said.
@@ -442,17 +460,21 @@ impl Spotify {
         if event.kind != MouseKind::Down {
             return;
         }
-        // Clicks left of the player are on the cover.
-        let Some(column) = event.x.checked_sub(indent(self.size.0)) else {
-            return;
-        };
         let rows = rows(self.size.1);
         if event.y == self.size.1.saturating_sub(1) {
-            if !self.links_covered(self.size) {
+            let column = event.x.checked_sub(indent(self.size.0));
+            if let Some(column) = column.filter(|_| !self.links_covered(self.size)) {
                 self.click_footer(column);
             }
             return;
         }
+        if self.click_up_next(event.y) {
+            return;
+        }
+        // Clicks left of the player are on the cover.
+        let Some(column) = event.x.checked_sub(indent(self.size.0)) else {
+            return;
+        };
         let Some(playback) = &self.report.playback else {
             return;
         };
