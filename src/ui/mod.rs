@@ -515,6 +515,7 @@ impl RexBlock for Spotify {
         }
         match self.screen.view {
             View::Player => self.player_mouse(&event),
+            View::List if self.click_list_footer(&event) => {}
             View::List if matches!(self.screen.mode, Mode::Edit(_)) => self.edit_mouse(&event),
             View::List => self.list_mouse(&event),
             View::Lyrics => {}

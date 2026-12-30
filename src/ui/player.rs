@@ -283,7 +283,7 @@ impl Spotify {
         playback.is_some_and(|now| disallows(now, what))
     }
 
-    fn uri(&self) -> &str {
+    pub(super) fn uri(&self) -> &str {
         let playback = self.report.playback.as_ref();
         playback.map_or("", |now| now.uri.as_str())
     }

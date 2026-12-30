@@ -12,7 +12,7 @@ use crate::{
 };
 use rexkit_block::{
     widgets::{truncate, width, List},
-    Frame, KeyEvent, MouseEvent, Span, Style,
+    Frame, KeyEvent, MouseEvent, MouseKind, Span, Style,
 };
 
 /// The first row of the list.
@@ -142,18 +142,41 @@ impl Spotify {
             frame.print_styled(3, row, truncate(&text, cells), style);
         }
 
-        let footer = if frame.width < columns::NARROW {
-            "Spotify".to_owned()
-        } else {
-            let link = format!("[{}]", desktop::label(self.installed()));
-            let full = format!("Content from Spotify   {link}");
-            if width(&full) <= cells {
-                full
-            } else {
-                link
-            }
-        };
+        let footer = self.list_footer(frame.width);
         line(frame, 3, frame.height.saturating_sub(1), &footer, dim);
+    }
+
+    /// The last line. What is in brackets is a link.
+    fn list_footer(&self, pane: u16) -> String {
+        if pane < columns::NARROW {
+            return "Spotify".to_owned();
+        }
+        let link = format!("[{}]", desktop::label(self.installed()));
+        let full = format!("Content from Spotify   {link}");
+        if width(&full) <= usize::from(pane.saturating_sub(4)) {
+            full
+        } else {
+            link
+        }
+    }
+
+    /// Follows the link of the last line, as the player's does. `false` if the click wasn't on it.
+    pub(super) fn click_list_footer(&self, event: &MouseEvent) -> bool {
+        if event.kind != MouseKind::Down || event.y != self.size.1.saturating_sub(1) {
+            return false;
+        }
+        let footer = self.list_footer(self.size.0);
+        let Some(at) = footer.find('[') else {
+            return false;
+        };
+        let link = 3 + width(&footer[..at])..3 + width(&footer);
+        if !link.contains(&usize::from(event.x)) {
+            return false;
+        }
+        if let Err(err) = desktop::visit(self.uri(), self.installed()) {
+            self.update_listing(|listing| listing.note = Some(err.to_string()));
+        }
+        true
     }
 
     /// The keys that work here.
@@ -509,6 +532,23 @@ mod tests {
             pane.screen.trail.last(),
             Some(Source::Playlist { .. })
         ));
+    }
+
+    #[test]
+    fn the_link_under_a_list_can_be_clicked() {
+        let mut pane = testing::pane();
+        open_with(&mut pane, Source::Liked, &["a"]);
+        // As the pane is 80 by 24, the link starts after "Content from Spotify   ".
+        for (x, y) in [(3, 23), (44, 23), (26, 22)] {
+            pane.on_mouse(testing::mouse(MouseKind::Down, x, y));
+        }
+        pane.on_mouse(testing::mouse(MouseKind::ScrollDown, 26, 23));
+        assert_eq!(testing::opened().len(), 0);
+        pane.on_mouse(testing::mouse(MouseKind::Down, 26, 23));
+        assert_eq!(testing::opened(), ["https://www.spotify.com/download"]);
+        testing::break_starting();
+        pane.on_mouse(testing::mouse(MouseKind::Down, 43, 23));
+        assert_eq!(Listing::load().note.as_deref(), Some("can't start"));
     }
 
     #[test]
