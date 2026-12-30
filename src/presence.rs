@@ -131,13 +131,12 @@ fn link(uri: &str) -> Option<String> {
 /// The status of Discord for `song`, `at` milliseconds into it. 2 is "Listening to".
 fn activity(song: &Playback, at: u64, share: &Share, now: u64) -> Value {
     let paused = if song.playing { "" } else { " (paused)" };
-    // The song is named where Discord would name the application, also in the member list.
+    // Discord heads the status with the name, so the song is named there and not again below.
     let mut activity = json!({
         "type": 2,
         "name": fit(&song.title),
-        "status_display_type": 2,
-        "details": fit(&song.title),
-        "state": fit(&format!("{}{paused}", song.artist)),
+        "details": fit(&song.artist),
+        "state": format!("via Jukebox in Rex{paused}"),
     });
     if share.time && song.playing {
         let start = now.saturating_sub(at);
@@ -154,7 +153,7 @@ fn activity(song: &Playback, at: u64, share: &Share, now: u64) -> Value {
             activity["assets"]["large_text"] = json!(fit(&song.album));
         }
     } else if share.album && !song.album.is_empty() {
-        activity["state"] = json!(fit(&format!("{} · {}{paused}", song.artist, song.album)));
+        activity["details"] = json!(fit(&format!("{} · {}", song.artist, song.album)));
     }
     if let Some(url) = link(&song.uri).filter(|_| share.link) {
         activity["buttons"] = json!([{ "label": "Play on Spotify", "url": url }]);
@@ -477,9 +476,10 @@ mod tests {
         assert_eq!(fake.borrow().sent.len(), 2);
         let status = fake.borrow().sent[1].1["args"]["activity"].clone();
         assert_eq!(
-            (&status["type"], &status["details"]),
-            (&json!(2), &json!("T "))
+            (&status["type"], &status["name"], &status["details"]),
+            (&json!(2), &json!("T "), &json!("Artist"))
         );
+        assert_eq!(status["state"], "via Jukebox in Rex");
         assert_eq!(status["assets"]["large_text"], "Album");
         assert_eq!(
             status["buttons"][0]["url"],
@@ -504,7 +504,8 @@ mod tests {
         };
         let (song, at) = now_playing(&Report::load(), &chosen, now_ms()).unwrap_or_default();
         let status = activity(&song, at, &chosen, now_ms());
-        assert_eq!(status["state"], "Artist · Album (paused)");
+        assert_eq!(status["details"], "Artist · Album");
+        assert_eq!(status["state"], "via Jukebox in Rex (paused)");
         assert!(status["assets"].is_null() && status["buttons"].is_null());
         assert!(status["timestamps"].is_null());
         write_files(Some(&(song, at)), &chosen);
