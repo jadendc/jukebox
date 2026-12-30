@@ -33,6 +33,10 @@ rex block new dev.rexkit.jukebox
 
 `login` opens your browser and waits up to 5 minutes for the answer, on port 8888.
 
+`rexkit-jukebox doctor` says what is set up (login, Soloist and its key, Rex) and what to do about the rest. It prints no secrets. A new pane starts with a short tour; `esc` skips it.
+
+While nothing plays, the player offers to resume the last song, pick a device or open Liked Songs: choose with up, down and `enter`, or click.
+
 ### Update
 
 Get the new code, then:
@@ -71,6 +75,7 @@ On any screen, `<` goes back to the screen seen before and `>` forward again, as
 | `i` | Add the song to a playlist |
 | `o` | Open in the Spotify app, or on the web |
 | `y` | Copy the link |
+| `Y` | Copy "Artist - Song" and the link |
 | `z` | Sleep timer: off, 15, 30, 45, 60 minutes |
 | `l` | Lyrics, over any screen |
 | `h` | History |
@@ -168,7 +173,7 @@ Press `,`, or click `⚙` at the top right. The sections have a tab each: click 
 - **Playing**: volume step, hide explicit songs, Spotify app or Soloist, Soloist loudness, sleep timer.
 - **Lyrics**: how they look (see [Lyrics](#lyrics)).
 - **Online**: MusicBrainz, Wikipedia and lyrics, each off until you turn it on, and each saying what it sends. While one is off, nothing is sent to it.
-- **More**: recent searches, and restoring the defaults, which takes two presses. It doesn't log out.
+- **More**: recent searches, low power mode (asks Spotify less often and shows no small covers), a notification of the computer's when the song changes (off at first; Linux needs `notify-send`), the song as the pane's title, and restoring the defaults, which takes two presses. It doesn't log out.
 
 They are kept in `settings.json`, which `pictures`, `lyrics`, `player` and `normalize` also write. Where Soloist is stays apart. Font size and screen readers are up to your terminal. Soloist has no setting for audio quality: choose it in a Spotify app, under the device's quality settings ([how](https://support.spotify.com/us/article/lossless-audio-quality/)). The player shows the quality that Soloist reports.
 
@@ -194,6 +199,8 @@ rexkit-jukebox player soloist
 ```
 
 Or choose it for one pane: `rex block new dev.rexkit.jukebox '{"player":"soloist"}'`. `rexkit-jukebox player app` goes back.
+
+With Soloist set up, the devices (`d`) also have a row to play with it, and one to go back to the Spotify app.
 
 With Soloist chosen, playing starts it if it isn't running, and plays on this computer, as a device named Rex. The first time, you may have to pick Rex once in a Spotify app. A Soloist that Jukebox started is stopped after 10 minutes without music.
 

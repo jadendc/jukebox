@@ -258,6 +258,14 @@ mod tests {
     use crate::{api::Tab, state::Listing, testing};
     use rexkit_block::{MouseKind, RexBlock};
 
+    /// A pane that is opened again, by someone who has seen the tour.
+    fn opened() -> Spotify {
+        assert!(settings::update(|settings| settings.tour_seen = true).is_ok());
+        let mut pane = Spotify::load();
+        pane.on_init(None);
+        pane
+    }
+
     fn press(pane: &mut Spotify, keys: &[&str]) {
         for key in keys {
             pane.on_key(testing::key(key));
@@ -397,8 +405,7 @@ mod tests {
         press(&mut pane, &["b"]);
         Listing::default().save();
         let asked = testing::started().len();
-        let mut next = Spotify::load();
-        next.on_init(None);
+        let mut next = opened();
         assert_eq!(at(&next), Some(&Source::Library));
         assert_eq!(testing::started().len(), asked);
         // The draws keep nothing; the first event loads.
@@ -408,8 +415,7 @@ mod tests {
         assert!(!next.screen.history.reopened);
         // Settings are not come back to.
         press(&mut next, &[","]);
-        let mut third = Spotify::load();
-        third.on_init(None);
+        let third = opened();
         assert_eq!(at(&third), Some(&Source::Library));
     }
 
@@ -417,14 +423,12 @@ mod tests {
     fn a_search_screen_or_a_page_comes_back_too() {
         let mut pane = testing::pane();
         press(&mut pane, &["/"]);
-        let mut next = Spotify::load();
-        next.on_init(None);
+        let mut next = opened();
         assert!(matches!(next.screen.mode, Mode::Search));
         press(&mut next, &["a"]);
         assert_eq!(next.screen.input.text(), "a");
         next.tracked(Move::Other, |pane| pane.open_info("spotify:track:t"));
-        let mut third = Spotify::load();
-        third.on_init(None);
+        let mut third = opened();
         third.on_tick(1000);
         assert_eq!(third.page_uri(), "spotify:track:t");
     }
@@ -435,8 +439,7 @@ mod tests {
         press(&mut pane, &["b"]);
         assert!(settings::update(|settings| settings.reopen_off = true).is_ok());
         go(&mut pane, Source::Queue);
-        let mut next = Spotify::load();
-        next.on_init(None);
+        let next = opened();
         assert_eq!(next.screen.view, View::Player);
     }
 }

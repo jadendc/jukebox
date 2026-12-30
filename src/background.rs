@@ -5,7 +5,7 @@
 
 use crate::{
     api::{self, Error, Found, Playback, Source, Window},
-    cover, desktop, explicit, held, info, kept_lists, live, lyrics, once, sleep, soloist,
+    cover, desktop, explicit, held, info, kept_lists, live, lyrics, notify, once, sleep, soloist,
     state::{setting, Listing, Queue, Report, UpNext, ALL},
     store::{now_ms, Lock},
     sys, thumbs,
@@ -75,6 +75,8 @@ pub(crate) fn run(words: &[&str]) -> bool {
         ["sleep"] => sleep::run(),
         ["detect-app"] => desktop::detect(),
         ["copy", url] => desktop::copy(url),
+        ["copy-song", song, url] => desktop::copy_song(song, url),
+        ["popup"] => notify::song(),
         ["open-url", url] => desktop::browse(url),
         ["copy-cover", url] => desktop::copy_image(url),
         ["details", playlist, details] => {

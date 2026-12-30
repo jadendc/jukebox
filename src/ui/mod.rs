@@ -10,6 +10,7 @@ mod big;
 mod chrome;
 mod columns;
 mod edit;
+mod extras;
 mod header;
 mod help;
 mod info;
@@ -29,8 +30,10 @@ mod player;
 mod recent;
 mod seek;
 mod settings;
+mod start;
 mod tabs;
 mod tint;
+mod tour;
 mod travel;
 mod up_next;
 mod view;
@@ -47,9 +50,11 @@ use crate::{
     sys,
     thumbs::Thumbs,
 };
+#[cfg(test)]
+pub(crate) use extras::THIS_BLOCK;
 use rexkit_block::{
     widgets::{truncate, width, List, TextInput},
-    BlockMethodSpec, BlockSpec, Frame, KeyEvent, MouseEvent, MouseKind, RexBlock, Style,
+    BlockMethodSpec, BlockSpec, Frame, KeyEvent, MouseEvent, MouseKind, RexBlock, RexCall, Style,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -213,6 +218,15 @@ struct Screen {
     /// The screens to go back and forward to.
     #[serde(default)]
     history: travel::History,
+    /// The screen of the first-run tour that shows.
+    #[serde(default)]
+    tour: Option<usize>,
+    /// The choice that is selected while nothing plays.
+    #[serde(default)]
+    start_at: usize,
+    /// The title that the pane was given.
+    #[serde(default)]
+    titled: Option<String>,
 }
 
 /// What a file says, so that the program that Rex runs reads it once.
@@ -269,15 +283,21 @@ fn due_at(report: &Report, asked: u64) -> u64 {
 /// While music plays, the answer is only news at the end of the song, or when another device changes
 /// something.
 fn news_at(report: &Report, asked: u64) -> u64 {
+    // Low power asks a third as often.
+    let slow = if crate::settings::get().low_power {
+        3
+    } else {
+        1
+    };
     let Some(now) = &report.playback else {
-        return asked + IDLE_MS;
+        return asked + IDLE_MS * slow;
     };
     if !now.playing {
-        return asked + PAUSED_MS;
+        return asked + PAUSED_MS * slow;
     }
     let left = now.duration_ms.saturating_sub(now.progress_ms);
     let song_over = report.fetched_at_ms + left + 500;
-    song_over.clamp(asked + SOONEST_MS, asked + PLAYING_MS)
+    song_over.clamp(asked + SOONEST_MS, asked + PLAYING_MS * slow)
 }
 
 #[allow(clippy::struct_excessive_bools)] // Unrelated to one another.
@@ -664,6 +684,9 @@ impl Spotify {
             );
             return;
         }
+        if self.screen.tour.is_some() {
+            return self.draw_tour(frame);
+        }
         // `layout` says who gets what above the bar.
         let size = (frame.width, frame.height);
         let areas = self.areas_for(size);
@@ -743,6 +766,7 @@ impl RexBlock for Spotify {
         if state.is_none() {
             UpNext::forget();
             self.reopen();
+            self.offer_tour();
         }
         self.saved = state;
     }
@@ -781,6 +805,9 @@ impl RexBlock for Spotify {
         self.thrown_away = true;
         self.arrive();
         self.take_aim();
+        if self.logged_in {
+            self.want_popup();
+        }
         if !self.logged_in || now_ms() < self.report.wait_until_ms {
             return;
         }
@@ -816,6 +843,10 @@ impl RexBlock for Spotify {
         self.tracked(how, |pane| pane.mouse(&event));
     }
 
+    fn take_calls(&mut self) -> Vec<RexCall> {
+        self.title_calls()
+    }
+
     fn on_call_failed(&mut self, method: &str, error: &str) {
         // Rex starts the background processes for the block on Windows.
         if method == "rexkit.start" {
@@ -844,6 +875,10 @@ impl Spotify {
         self.screen.scrub = None;
         if !self.logged_in {
             return;
+        }
+        // A pane too small to show the tour is not held by it.
+        if self.screen.tour.is_some() && !self.is_mini(self.size) {
+            return self.tour_key(&event.key);
         }
         self.take_aim();
         self.keep_place();
@@ -903,6 +938,9 @@ impl Spotify {
         self.thrown_away = true;
         if !self.logged_in {
             return;
+        }
+        if self.screen.tour.is_some() && !self.is_mini(self.size) {
+            return self.tour_mouse(event);
         }
         self.take_aim();
         if self.is_mini(self.size) {

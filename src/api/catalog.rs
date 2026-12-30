@@ -4,6 +4,7 @@ use super::Playback;
 use super::{clean, is_saved, player, send, thumb_url, Error, API};
 use crate::auth;
 use crate::explicit;
+use crate::soloist::Player;
 use crate::store;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -328,7 +329,7 @@ fn queue_page(body: &Value) -> Page {
 
 /// Each device as a row, with its ID where a song has its URI.
 fn device_page() -> Result<Page, Error> {
-    let rows = player::devices()?
+    let mut rows: Vec<Found> = player::devices()?
         .into_iter()
         .map(|device| Found {
             kind: "device".to_owned(),
@@ -338,6 +339,23 @@ fn device_page() -> Result<Page, Error> {
             ..Found::default()
         })
         .collect();
+    // Soloist isn't a device until it runs, so it has a row of its own.
+    if crate::soloist::installed() == Some(true) {
+        let now = crate::settings::get().player;
+        rows.extend(
+            [
+                (Player::Soloist, "Play with Soloist on this computer"),
+                (Player::App, "Play with the Spotify app"),
+            ]
+            .map(|(player, name)| Found {
+                kind: "device".to_owned(),
+                name: name.to_owned(),
+                by: if player == now { "chosen" } else { "" }.to_owned(),
+                uri: format!("player:{}", player.name()),
+                ..Found::default()
+            }),
+        );
+    }
     Ok(Page {
         rows,
         ..Page::default()

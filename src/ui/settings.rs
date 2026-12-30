@@ -35,7 +35,7 @@ const ROOMY: u16 = 10;
 const VALUE: u16 = 24;
 
 /// Rows whose feature is still to be built. Take one out to show it.
-const NOT_YET: &[Key] = &[Key::Fade, Key::LowPower, Key::Popup, Key::PaneTitle];
+const NOT_YET: &[Key] = &[Key::Fade];
 
 /// A part of the settings.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -365,13 +365,13 @@ impl Spotify {
                 switch(!now.reopen_off),
                 &[],
             ),
-            row(Key::LowPower, "Low power mode", switch(now.low_power), &[]),
-            row(Key::Popup, "Song change popup", switch(now.song_popup), &[]),
+            row(Key::LowPower, "Low power mode", switch(now.low_power), &["Asks Spotify less often and shows no small covers. What other devices change shows later."]),
+            row(Key::Popup, "Song change popup", switch(now.song_popup), &["A notification of your computer's, while Jukebox is open."]),
             row(
                 Key::PaneTitle,
                 "Song in pane title",
                 switch(now.pane_title),
-                &[],
+                &["The pane is named after what plays."],
             ),
             row(
                 Key::Defaults,
@@ -1202,6 +1202,10 @@ mod tests {
             change(&mut settings, key, 1);
         }
         assert!(settings.fade_on_sleep);
+        for key in [Key::LowPower, Key::Popup, Key::PaneTitle] {
+            assert!(keys.contains(&key));
+            change(&mut settings, key, 1);
+        }
         assert!(settings.low_power && settings.song_popup && settings.pane_title);
     }
 

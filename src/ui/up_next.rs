@@ -230,7 +230,8 @@ impl Spotify {
         }
         // As many songs with covers as the fewest without.
         let roomy = size.0 >= COVERS_FROM_WIDTH && lines >= FEWEST * thumbs::ROWS;
-        let two = roomy && !crate::settings::get().compact;
+        let now = crate::settings::get();
+        let two = roomy && !now.compact && !now.low_power;
         let mut section = Section {
             top,
             two,

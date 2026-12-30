@@ -16,6 +16,7 @@ mod auth;
 mod background;
 mod cover;
 mod desktop;
+mod doctor;
 mod explicit;
 mod held;
 mod info;
@@ -23,6 +24,7 @@ mod install;
 mod kept_lists;
 mod live;
 mod lyrics;
+mod notify;
 mod once;
 mod picture;
 mod settings;
@@ -67,6 +69,7 @@ fn command(words: &[&str]) -> Option<Result<String, String>> {
             state::forget();
             Ok(String::new())
         }
+        ["doctor"] => Ok(doctor::report(rexkit_block::config_dir().ok().as_deref())),
         ["install"] => rexkit_block::config_dir()
             .map_err(|err| err.to_string())
             .and_then(|dir| install::install(&dir)),

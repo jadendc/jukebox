@@ -25,6 +25,7 @@ const KEYS: &[(&str, &str)] = &[
     ("r", "refresh"),
     ("o", "open in the Spotify app, or on the web"),
     ("y", "copy the link"),
+    ("Y", "copy artist, song and link"),
     ("z", "sleep timer: off, 15, 30, 45, 60 min"),
     ("/  b  q", "search, library, queue"),
     ("l", "lyrics, on every screen"),

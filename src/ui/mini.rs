@@ -60,7 +60,8 @@ impl Spotify {
     /// Whether what is playing shows, with nothing over it.
     fn on_now(&self) -> bool {
         let screen = &self.screen;
-        screen.view == View::Player && !screen.help && screen.menu.is_none() && !screen.lyrics_open
+        let over = screen.help || screen.menu.is_some() || screen.lyrics_open;
+        screen.view == View::Player && !over && screen.tour.is_none()
     }
 
     /// Whether a pane of this size has the small player.
@@ -217,7 +218,7 @@ impl Spotify {
         let key = event.key.as_str();
         let plays = [
             "Space", " ", "n", "p", "Left", "Right", "Up", "Down", "+", "-", "s", "x", "f", "y",
-            "r", "o",
+            "r", "o", "Y",
         ];
         if !event.ctrl && !event.alt && plays.contains(&key) {
             self.player_key(key);
