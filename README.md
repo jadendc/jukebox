@@ -44,7 +44,9 @@ rex block new dev.rexkit.jukebox
 | `o` | Open the song on the web |
 | `r` | Refresh |
 
-In a list, `enter` plays a song or opens a playlist, album or artist, `p` plays the row, `e` adds a song to the queue, `f` saves or unsaves, follows or unfollows an artist or playlist (press it twice), and `esc` goes back. `i` adds the row to a playlist. In your library, `c` makes a playlist and `m` renames one. In a playlist, `x` removes a song (press it twice) and `[` `]` move it. More results load as you reach the bottom. Podcast episodes go on from where you left them. You can also click the buttons, the progress bar, a result and the device's name.
+In a list, `enter` plays a song or opens a playlist, album or artist, `p` plays the row, `e` adds a song to the queue, `f` saves or unsaves, follows or unfollows an artist or playlist (press it twice), and `esc` goes back. `i` adds the row to a playlist. In your library, `c` makes a playlist and `m` edits one; `m` also edits the playlist that you are looking at. In a playlist, `x` removes a song (press it twice) and `[` `]` move it. More results load as you reach the bottom. Podcast episodes go on from where you left them. You can also click the buttons, the progress bar, a result and the device's name.
+
+The edit form has the name, description, public or private, and a new cover. `tab`, up and down move between them, `space` changes public or private, `enter` saves and `esc` cancels. Only what you change is saved. A cover is the full path of a JPEG file (`~` and quotes are fine); a large one is made smaller before the upload. A description can't be emptied here. Opened from your library, the form doesn't know the description or who sees the playlist, and keeps them unless you set them.
 
 In a pane 80 columns or wider, the cover is beside the player. On macOS and Linux it is Spotify's own picture, as it is, if Rex can show it: that needs Perl, and is experimental, because Rex's Lua has no public way to show pictures. `install` adds [RexKit](https://github.com/ZBGC/rexkit)'s Lua kit for that, so run `install` again after an update. Otherwise, and always on Windows, the cover is drawn with colored characters. `rexkit-jukebox pictures off` draws it everywhere.
 
@@ -67,4 +69,4 @@ Lyrics are off. They come from [LRCLIB](https://lrclib.net), which gets the titl
 
 ## What it saves
 
-The tokens are in `tokens.json`, in `%APPDATA%\rexkit-jukebox` on Windows and `~/.config/rexkit-jukebox` elsewhere. The list on screen is kept there too. Anyone who can read it can control your playback. `rexkit-jukebox logout` deletes it. Spotify ends a login after 6 months; then log in again.
+The tokens are in `tokens.json`, in `%APPDATA%\rexkit-jukebox` on Windows and `~/.config/rexkit-jukebox` elsewhere. The list on screen is kept there too. Anyone who can read it can control your playback. `rexkit-jukebox logout` deletes it. Spotify ends a login after 6 months; then log in again. Uploading a cover needs the `ugc-image-upload` permission: if you logged in before the edit form had a cover, run `rexkit-jukebox login CLIENT_ID` once more.

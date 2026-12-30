@@ -10,7 +10,8 @@ mod player;
 
 pub(crate) use catalog::{list, About, Found, Page, Source, Tab};
 pub(crate) use edit::{
-    add, create, is_saved, remove, rename, reorder, save_details, toggle_saved, Details,
+    add, check_cover, create, is_saved, remove, rename, reorder, save_details, toggle_saved,
+    Details,
 };
 pub(crate) use player::{
     control, cover_url, device_named, next_device, play, play_songs, playback, start, transfer,
@@ -64,22 +65,35 @@ pub(crate) fn agent() -> Result<ureq::Agent, String> {
     Ok(builder.build())
 }
 
+/// What goes with a request.
+#[derive(Clone, Copy)]
+enum Body<'a> {
+    Json(&'a Value),
+    /// A JPEG in base64, which is how Spotify takes a cover.
+    Jpeg(&'a str),
+}
+
 // Boxing ureq's error would only add an allocation.
 #[allow(clippy::result_large_err)]
 fn request(
     agent: &ureq::Agent,
-    (method, url, body): (&str, &str, Option<&Value>),
+    (method, url, body): (&str, &str, Option<Body<'_>>),
     token: &str,
 ) -> Result<ureq::Response, ureq::Error> {
     let request = agent
         .request(method, url)
         .set("Authorization", &format!("Bearer {token}"));
     #[cfg(test)]
-    if let Some(body) = body {
-        crate::testing::sending(body);
+    match body {
+        Some(Body::Json(json)) => crate::testing::sending(json),
+        Some(Body::Jpeg(base64)) => crate::testing::sending(&Value::from(base64)),
+        None => {}
     }
     match body {
-        Some(body) => request.send_json(body),
+        Some(Body::Json(json)) => request.send_json(json),
+        Some(Body::Jpeg(base64)) => request
+            .set("Content-Type", "image/jpeg")
+            .send_string(base64),
         // Spotify refuses a `PUT` or `POST` that doesn't say how long it is.
         None if method != "GET" => request.set("Content-Length", "0").call(),
         None => request.call(),
@@ -88,6 +102,15 @@ fn request(
 
 /// Sends a request. The answer is `Null` when there's nothing in it, as with HTTP 204.
 fn send(method: &str, url: &str, body: Option<&Value>) -> Result<Value, Error> {
+    exchange(method, url, body.map(Body::Json))
+}
+
+/// Uploads a picture.
+fn send_jpeg(url: &str, base64: &str) -> Result<(), Error> {
+    exchange("PUT", url, Some(Body::Jpeg(base64))).map(drop)
+}
+
+fn exchange(method: &str, url: &str, body: Option<Body<'_>>) -> Result<Value, Error> {
     let token = auth::access_token(None)?;
     let agent = agent()?;
     let what = (method, url, body);

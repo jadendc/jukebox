@@ -261,7 +261,8 @@ impl Spotify {
             Mode::Filter => self.filter_key(event),
             Mode::Browse | Mode::Search => {
                 let taken = self.tab_key(event)
-                    || matches!(self.screen.mode, Mode::Browse) && self.view_key(event);
+                    || matches!(self.screen.mode, Mode::Browse)
+                        && (self.view_key(event) || self.held_row_key(event));
                 if !taken {
                     self.list_key(event);
                 }

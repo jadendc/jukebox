@@ -24,7 +24,7 @@ const REDIRECT: &str = "http://127.0.0.1:8888/callback";
 const SCOPES: &str = "user-read-playback-state user-modify-playback-state \
     user-library-read user-library-modify playlist-read-private playlist-read-collaborative \
     playlist-modify-private playlist-modify-public user-follow-read user-follow-modify \
-    user-read-recently-played user-top-read user-read-playback-position";
+    user-read-recently-played user-top-read user-read-playback-position ugc-image-upload";
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 /// The most that is read of one request, and the longest that it may take.
@@ -337,6 +337,7 @@ mod tests {
         assert_eq!(done, Ok(()));
         assert!(page.starts_with("https://accounts.spotify.com/authorize?"));
         assert!(page.contains("client_id=my%20client&"));
+        assert!(page.contains("%20ugc-image-upload&"));
         assert_eq!(answers.len(), 3);
         assert!(answers[1].ends_with("Nothing here."));
         assert!(answers[2].ends_with("Logged in. You can close this tab."));
