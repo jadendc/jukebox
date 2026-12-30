@@ -52,10 +52,13 @@ impl fmt::Display for Error {
 
 pub(crate) fn agent() -> Result<ureq::Agent, String> {
     let tls = native_tls::TlsConnector::new().map_err(|err| err.to_string())?;
-    Ok(ureq::AgentBuilder::new()
+    let builder = ureq::AgentBuilder::new()
         .tls_connector(Arc::new(tls))
-        .timeout(Duration::from_secs(10))
-        .build())
+        .timeout(Duration::from_secs(10));
+    // Tests answer in place of the network.
+    #[cfg(test)]
+    let builder = builder.middleware(crate::testing::http);
+    Ok(builder.build())
 }
 
 // Boxing ureq's error would only add an allocation.
@@ -68,6 +71,10 @@ fn request(
     let request = agent
         .request(method, url)
         .set("Authorization", &format!("Bearer {token}"));
+    #[cfg(test)]
+    if let Some(body) = body {
+        crate::testing::sending(body);
+    }
     match body {
         Some(body) => request.send_json(body),
         // Spotify refuses a `PUT` or `POST` that doesn't say how long it is.
@@ -127,11 +134,42 @@ fn error(status: u16, retry_after: Option<u64>, body: &Value) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing;
     use serde_json::json;
 
     #[test]
     fn drops_control_characters() {
         assert_eq!(clean("a\u{1b}]52;c;eA==\u{7}b\r\n\u{9b}é"), "a]52;c;eA==bé");
+    }
+
+    #[test]
+    fn asks_again_with_a_new_token_after_a_401() {
+        testing::login();
+        testing::reply(401, "");
+        testing::reply(200, r#"{"access_token":"new"}"#);
+        testing::reply(200, "[true]");
+        assert_eq!(is_saved("spotify:track:1"), Ok(true));
+        let sent = testing::requests();
+        assert_eq!(sent.len(), 3);
+        assert_eq!(sent[0].authorization.as_deref(), Some("Bearer token"));
+        assert_eq!(sent[2].authorization.as_deref(), Some("Bearer new"));
+    }
+
+    #[test]
+    fn a_body_is_sent_and_a_wait_is_heeded() {
+        testing::login();
+        testing::reply_with(429, &["Retry-After: 7"], "");
+        assert_eq!(
+            add("spotify:playlist:p", "spotify:track:1"),
+            Err(Error::Wait(7))
+        );
+        assert_eq!(testing::requests()[0].method, "POST");
+        assert_eq!(
+            testing::body(0),
+            Some(json!({ "uris": ["spotify:track:1"] }))
+        );
+        testing::reply_nothing();
+        assert!(matches!(create("new"), Err(Error::Other(_))));
     }
 
     #[test]

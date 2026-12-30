@@ -14,9 +14,9 @@ use crate::{
     soloist::Player,
     state::{Listing, Queue, Report},
     store::{self, now_ms},
+    sys,
 };
 use rexkit_block::{
-    process::run_in_background,
     widgets::{truncate, List, TextInput},
     BlockMethodSpec, BlockSpec, Frame, KeyEvent, MouseEvent, RexBlock, Style,
 };
@@ -133,9 +133,9 @@ impl Spotify {
         let ordered = words.first().is_some_and(|word| ORDERED.contains(word));
         let started = if ordered {
             Queue::push(words);
-            run_in_background(&["queued"])
+            sys::run_in_background(&["queued"])
         } else {
-            run_in_background(words)
+            sys::run_in_background(words)
         };
         if let Err(err) = started {
             self.start_failed(&err.to_string());
@@ -351,6 +351,48 @@ impl RexBlock for Spotify {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing;
+
+    #[test]
+    fn nothing_waits_for_a_process_that_did_not_start() {
+        let mut pane = testing::pane();
+        pane.on_key(testing::key("b"));
+        assert!(Listing::load().loading);
+        pane.on_call_failed("rexkit.start", "nope");
+        let listing = Listing::load();
+        assert_eq!(
+            (listing.loading, listing.problem.as_deref()),
+            (false, Some("nope"))
+        );
+        testing::break_starting();
+        pane.on_key(testing::key("Esc"));
+        pane.on_key(testing::key("q"));
+        assert!(!Listing::load().loading);
+        assert!(testing::screen(&pane).contains("can't start"));
+    }
+
+    #[test]
+    fn quick_presses_are_queued() {
+        let mut pane = testing::pane();
+        Report {
+            playback: Some(Playback {
+                volume: Some(50),
+                ..Playback::default()
+            }),
+            ..Report::default()
+        }
+        .save();
+        let mut pane_again = Spotify::load();
+        pane_again.on_key(testing::key("Up"));
+        pane_again.on_key(testing::key("Up"));
+        pane.on_tick(1000);
+        assert_eq!(testing::started(), [["queued"], ["queued"], ["poll"]]);
+        assert_eq!(
+            Queue::pop(),
+            Some(vec!["volume".to_owned(), "70".to_owned()])
+        );
+        assert_eq!(Queue::pop(), None);
+    }
 
     #[test]
     fn waits_longer_after_each_ask_without_an_answer() {

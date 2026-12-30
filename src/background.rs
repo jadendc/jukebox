@@ -8,8 +8,9 @@ use crate::{
     cover, live, lyrics, soloist,
     state::{Listing, Queue, Report},
     store::{now_ms, Lock},
+    sys,
 };
-use std::{thread, time::Duration};
+use std::time::Duration;
 
 /// Spotify takes a moment to do what it was told.
 const SETTLE: Duration = Duration::from_millis(500);
@@ -64,7 +65,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
             };
             // The last of several in a row looks for them all.
             if done.is_err() || Queue::is_empty() {
-                thread::sleep(SETTLE);
+                sys::sleep(SETTLE);
                 refresh(done.err());
             }
         }
@@ -106,7 +107,7 @@ fn play_here(words: &[&str]) -> bool {
         }
         Err(err) => (Err(err), None),
     };
-    thread::sleep(SETTLE);
+    sys::sleep(SETTLE);
     refresh(done.err());
     if let Some((id, child)) = started {
         if child.is_some() || !live::listening() {
@@ -133,7 +134,7 @@ fn resume(device: &str, last: Option<&Playback>) -> Result<(), Error> {
         if !done.as_ref().is_err_and(nothing_to_resume) {
             return done;
         }
-        thread::sleep(RESUME_WAIT);
+        sys::sleep(RESUME_WAIT);
         done = api::play(Some(device));
     }
     match (done, last) {
@@ -280,7 +281,7 @@ fn reload(before: &Listing) {
         return;
     };
     // Spotify takes a moment to show what it was told.
-    thread::sleep(SETTLE);
+    sys::sleep(SETTLE);
     let mut answer = api::list(source, 0);
     while let Ok(page) = &mut answer {
         let loaded = |next| before.next.is_none_or(|end| next < end);
@@ -313,4 +314,147 @@ fn list(source: &Source, offset: u32) {
             listing.add(answer);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{store, testing};
+    use std::path::PathBuf;
+
+    const SONG: &str = r#"{"is_playing":true,"item":{"name":"S","uri":"spotify:track:1"}}"#;
+
+    fn urls() -> Vec<String> {
+        testing::requests()
+            .iter()
+            .map(|request| request.url.replace("https://api.spotify.com/v1", ""))
+            .collect()
+    }
+
+    fn opened(source: Source, rows: &[(&str, &str)]) {
+        let row = |&(kind, uri): &(&str, &str)| api::Found {
+            kind: kind.to_owned(),
+            name: "N".to_owned(),
+            uri: uri.to_owned(),
+            ..api::Found::default()
+        };
+        Listing {
+            source: Some(source),
+            rows: rows.iter().map(row).collect(),
+            ..Listing::default()
+        }
+        .save();
+    }
+
+    #[test]
+    fn a_poll_without_an_answer_is_counted_until_one_comes() {
+        testing::login();
+        testing::reply_nothing();
+        assert!(run(&["poll"]));
+        assert_eq!(Report::load().failures, 1);
+        testing::reply(200, SONG);
+        testing::reply(200, "[false]");
+        assert!(run(&["poll"]));
+        let report = Report::load();
+        assert_eq!((report.failures, report.problem), (0, None));
+        // Nothing plays any more, but the song is kept to start again with.
+        testing::reply(204, "");
+        assert!(run(&["poll"]));
+        let report = Report::load();
+        assert!(report.playback.is_none());
+        assert_eq!(report.last.map(|song| song.title), Some("S".to_owned()));
+    }
+
+    #[test]
+    fn queued_commands_go_in_order_and_look_once() {
+        testing::login();
+        Queue::push(&["seek", "1"]);
+        Queue::push(&["volume", "2"]);
+        for _ in 0..3 {
+            testing::reply(204, "");
+        }
+        assert!(run(&["queued"]));
+        assert_eq!(
+            urls(),
+            [
+                "/me/player/seek?position_ms=1",
+                "/me/player/volume?volume_percent=2",
+                "/me/player?additional_types=episode",
+            ]
+        );
+        assert!(Queue::is_empty());
+        assert!(!store::path("order.lock").exists());
+    }
+
+    #[test]
+    fn starts_the_last_song_when_there_is_nothing_to_resume() {
+        testing::login();
+        let song = Playback {
+            uri: "spotify:track:1".to_owned(),
+            album_uri: "spotify:album:2".to_owned(),
+            progress_ms: 3000,
+            ..Playback::default()
+        };
+        for _ in 0..=RESUMES {
+            testing::reply(500, r#"{"error":{"message":"Server error."}}"#);
+        }
+        testing::reply(204, "");
+        assert_eq!(resume("d", Some(&song)), Ok(()));
+        let body = testing::body(testing::requests().len() - 1).unwrap_or_default();
+        assert_eq!(body["context_uri"], "spotify:album:2");
+        assert_eq!(body["offset"]["uri"], "spotify:track:1");
+        assert_eq!(body["position_ms"], 3000);
+    }
+
+    #[test]
+    fn plays_with_a_soloist_that_it_starts() {
+        testing::login();
+        assert!(store::write(&store::path("soloist.json"), &PathBuf::from("soloist")).is_ok());
+        testing::reply(200, r#"{"devices":[]}"#);
+        testing::next_process(None, "");
+        testing::reply(200, r#"{"devices":[{"id":"d","name":"Rex"}]}"#);
+        testing::reply(204, "");
+        testing::reply(204, "");
+        // For the listener.
+        testing::next_process(None, "");
+        assert!(run(&["play", HERE]));
+        assert_eq!(testing::requests()[2].method, "PUT");
+        assert_eq!(testing::ran().len(), 3);
+    }
+
+    #[test]
+    fn following_says_who_and_unfollowing_reloads() {
+        testing::login();
+        opened(Source::Library, &[("playlist", "spotify:playlist:p")]);
+        testing::reply(200, "[false]");
+        testing::reply(200, "");
+        assert!(run(&["save", "spotify:playlist:p"]));
+        assert_eq!(Listing::load().note.as_deref(), Some("Following N."));
+        testing::reply(200, "[true]");
+        testing::reply(200, "");
+        testing::reply(200, r#"{"items":[]}"#);
+        assert!(run(&["save", "spotify:playlist:p"]));
+        let listing = Listing::load();
+        assert_eq!(listing.note.as_deref(), Some("Unfollowed N."));
+        // Only the parts of the library are left.
+        assert!(listing.rows.iter().all(|row| row.kind.is_empty()));
+    }
+
+    #[test]
+    fn a_reload_keeps_every_page_that_was_loaded() {
+        testing::login();
+        let source = Source::Liked;
+        opened(source, &[]);
+        Listing::update(|listing| listing.next = Some(100));
+        testing::reply(204, "");
+        let page = |uri: &str| {
+            format!(r#"{{"next":"more","items":[{{"track":{{"type":"track","uri":"{uri}"}}}}]}}"#)
+        };
+        testing::reply(200, &page("a"));
+        testing::reply(200, &page("b"));
+        assert!(run(&["remove", "spotify:playlist:p", "spotify:track:1"]));
+        let listing = Listing::load();
+        assert_eq!((listing.rows.len(), listing.next), (2, Some(100)));
+        assert_eq!(listing.note.as_deref(), Some("Removed."));
+    }
 }

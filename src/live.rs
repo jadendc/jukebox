@@ -10,20 +10,20 @@ use crate::{
     background, soloist,
     state::Report,
     store::{self, now_ms},
+    sys::Process,
 };
 use serde_json::Value;
 use std::{
-    io::{BufRead, BufReader},
-    process::Child,
-    sync::mpsc::{self, RecvTimeoutError},
+    io::{BufRead, BufReader, Read},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread,
     time::Duration,
 };
 
 /// Soloist is stopped after this long without music.
-const IDLE_MS: u64 = 10 * 60_000;
+const IDLE_MS: u64 = if cfg!(test) { 100 } else { 10 * 60_000 };
 /// How often the listener says that it is still there.
-const BEAT: Duration = Duration::from_secs(3);
+const BEAT: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 3000 });
 /// A listener that hasn't said so for this long is gone.
 const STALE_MS: u64 = 10_000;
 
@@ -156,29 +156,43 @@ fn apply(event: &Value, device_id: &str) {
 }
 
 /// Listens until Soloist ends. Stops the `child` that this process started once it sits idle.
-pub(crate) fn follow(mut child: Option<Child>, device_id: &str) {
+pub(crate) fn follow(mut child: Option<Process>, device_id: &str) {
     let Some(mut trace) = soloist::trace() else {
         // Nothing to listen to, so only keep the child's parent alive.
         if let Some(mut child) = child {
-            let _ = child.wait();
+            child.wait();
         }
         return;
     };
-    let (send, events) = mpsc::channel::<Value>();
-    if let Some(out) = trace.stdout.take() {
-        thread::spawn(move || {
-            for line in BufReader::new(out).lines().map_while(Result::ok) {
-                // Each line is a time and an event.
-                let event = line.split_once(' ').map(|(_, json)| json);
-                let Some(event) = event.and_then(|json| serde_json::from_str(json).ok()) else {
-                    continue;
-                };
-                if send.send(event).is_err() {
-                    break;
-                }
-            }
-        });
+    let (send, events) = mpsc::channel();
+    if let Some(out) = trace.stdout() {
+        thread::spawn(move || read_events(out, &send));
     }
+    listen(&events, child.as_mut(), device_id);
+    trace.kill();
+    trace.wait();
+    let _ = std::fs::remove_file(store::path("live.json"));
+    if let Some(mut child) = child {
+        child.wait();
+    }
+}
+
+/// Passes on the events that `ctl trace` prints, until it ends.
+fn read_events(out: impl Read, send: &Sender<Value>) {
+    for line in BufReader::new(out).lines().map_while(Result::ok) {
+        // Each line is a time and an event.
+        let event = line.split_once(' ').map(|(_, json)| json);
+        let Some(event) = event.and_then(|json| serde_json::from_str(json).ok()) else {
+            continue;
+        };
+        if send.send(event).is_err() {
+            break;
+        }
+    }
+}
+
+/// Writes down what happens, until the events end or the `child` has sat idle and is stopped.
+fn listen(events: &Receiver<Value>, mut child: Option<&mut Process>, device_id: &str) {
     let mut active = false;
     let mut last_music = now_ms();
     loop {
@@ -202,23 +216,48 @@ pub(crate) fn follow(mut child: Option<Child>, device_id: &str) {
         }
         if now_ms() > last_music + IDLE_MS {
             if let Some(child) = &mut child {
-                let _ = child.kill();
+                child.kill();
                 break;
             }
         }
-    }
-    let _ = trace.kill();
-    let _ = trace.wait();
-    let _ = std::fs::remove_file(store::path("live.json"));
-    if let Some(mut child) = child {
-        let _ = child.wait();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing;
     use serde_json::json;
+
+    /// A line of `ctl trace` for a song that is paused here.
+    const PAUSED: &str = r#"12 {"type":"playback_state","is_active":true,"status":"paused","item":{"uri":"spotify:track:1","decorations":{"identity":{"name":"S"}}}}"#;
+
+    #[test]
+    fn follows_the_events_until_they_end() {
+        testing::login();
+        assert!(store::write(&store::path("soloist.json"), &"soloist").is_ok());
+        testing::next_process(None, &format!("junk\n{PAUSED}\n"));
+        testing::reply(200, "[true]");
+        follow(None, "d");
+        let report = Report::load();
+        assert_eq!(report.playback.map(|now| now.title), Some("S".to_owned()));
+        assert_eq!(report.saved, Some(("spotify:track:1".to_owned(), true)));
+        assert!(!listening());
+    }
+
+    #[test]
+    fn stops_an_idle_soloist() {
+        assert!(store::write(&store::path("soloist.json"), &"soloist").is_ok());
+        testing::next_process(None, "");
+        let Ok(mut child) = crate::sys::spawn("soloist".as_ref(), &[], false) else {
+            return;
+        };
+        // Kept open, so only idleness ends it.
+        let (_send, events) = mpsc::channel();
+        listen(&events, Some(&mut child), "d");
+        assert!(child.ended().is_some());
+        assert!(listening());
+    }
 
     #[test]
     fn reads_what_soloist_says() {

@@ -277,12 +277,66 @@ impl Spotify {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing;
     use rexkit_block::RexBlock;
+
+    fn open_with(pane: &mut Spotify, source: Source, names: &[&str]) {
+        pane.open(source);
+        let row = |name: &&str| Found {
+            kind: "playlist".to_owned(),
+            name: (*name).to_owned(),
+            uri: format!("spotify:playlist:{name}"),
+            ..Found::default()
+        };
+        Listing::update(|listing| {
+            listing.loading = false;
+            listing.rows = names.iter().map(row).collect();
+        });
+    }
+
+    #[test]
+    fn a_note_goes_when_what_was_armed_is_taken_back() {
+        let mut pane = testing::pane();
+        open_with(&mut pane, Source::Library, &["a"]);
+        pane.on_key(testing::key("f"));
+        assert!(testing::screen(&pane).contains("Press f again"));
+        pane.on_key(testing::key("Down"));
+        assert_eq!(Listing::load().note, None);
+    }
+
+    #[test]
+    fn a_second_enter_does_not_add_the_song_again() {
+        let mut pane = testing::pane();
+        let source = Source::AddTo {
+            uri: "spotify:track:1".to_owned(),
+        };
+        open_with(&mut pane, source, &["a"]);
+        pane.on_key(testing::key("Enter"));
+        pane.on_key(testing::key("Enter"));
+        let added = testing::started()
+            .into_iter()
+            .filter(|words| words[0] == "add");
+        assert_eq!(added.count(), 1);
+    }
+
+    #[test]
+    fn a_shorter_list_keeps_a_selected_row() {
+        let mut pane = testing::pane();
+        let source = Source::Playlist {
+            uri: "spotify:playlist:p".to_owned(),
+            name: "P".to_owned(),
+        };
+        open_with(&mut pane, source, &["a", "b"]);
+        // As after removing the last row.
+        pane.screen.list.selected = 2;
+        pane.on_key(testing::key("["));
+        assert_eq!(pane.screen.list.selected, 0);
+        assert_eq!(Listing::load().rows[0].name, "b");
+    }
 
     #[test]
     fn typing_a_search_keeps_its_letters_and_survives_a_restart() {
-        let mut block = Spotify::load();
-        block.logged_in = true;
+        let mut block = testing::pane();
         block.screen.view = View::List;
         block.screen.typing = true;
         for key in ["n", "p", "Space", "d"] {

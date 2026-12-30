@@ -20,6 +20,9 @@ mod lyrics;
 mod soloist;
 mod state;
 mod store;
+mod sys;
+#[cfg(test)]
+mod testing;
 mod ui;
 
 use rexkit_block::BlockLuaOptions;
@@ -29,39 +32,44 @@ fn main() -> ExitCode {
     store::migrate();
     let args: Vec<String> = env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    match words[..] {
+    let done = command(&words).unwrap_or_else(|| {
+        let options = BlockLuaOptions::default().tick_interval(Duration::from_secs(1));
+        let done = rexkit_block::run(ui::Spotify::load(), &options);
+        done.map(|()| String::new()).map_err(|err| err.to_string())
+    });
+    report(done)
+}
+
+/// Does what `words` ask, and returns what to say about it. `None` when they are for the pane.
+fn command(words: &[&str]) -> Option<Result<String, String>> {
+    Some(match *words {
         // Commands for the user.
-        ["login", client_id] => report(auth::login(client_id), "Logged in."),
+        ["login", client_id] => auth::login(client_id).map(|()| "Logged in.".to_owned()),
         ["logout"] => {
             auth::logout();
             state::forget();
-            ExitCode::SUCCESS
+            Ok(String::new())
         }
-        ["lyrics", switch @ ("on" | "off")] => {
-            let done = lyrics::set_enabled(switch == "on").map_err(|err| err.to_string());
-            report(done, &format!("Lyrics are {switch}."))
+        ["lyrics", switch @ ("on" | "off")] => lyrics::set_enabled(switch == "on")
+            .map(|()| format!("Lyrics are {switch}."))
+            .map_err(|err| err.to_string()),
+        ["player", name] => soloist::Player::parse(name)
+            .ok_or_else(|| "Choose app or soloist.".to_owned())
+            .and_then(soloist::Player::save)
+            .map(|()| format!("Music plays with: {name}.")),
+        ["soloist", path] => {
+            soloist::set_program(path).map(|()| "Saved where Soloist is.".to_owned())
         }
-        ["player", name] => {
-            let done = soloist::Player::parse(name)
-                .ok_or_else(|| "Choose app or soloist.".to_owned())
-                .and_then(soloist::Player::save);
-            report(done, &format!("Music plays with: {name}."))
-        }
-        ["soloist", path] => report(soloist::set_program(path), "Saved where Soloist is."),
         // Work that the pane starts in the background. Anything else is Rex's.
-        _ if background::run(&words) => ExitCode::SUCCESS,
-        _ => {
-            let options = BlockLuaOptions::default().tick_interval(Duration::from_secs(1));
-            let done = rexkit_block::run(ui::Spotify::load(), &options);
-            report(done.map_err(|err| err.to_string()), "")
-        }
-    }
+        _ if background::run(words) => Ok(String::new()),
+        _ => return None,
+    })
 }
 
 /// Says how a command went.
-fn report(done: Result<(), String>, success: &str) -> ExitCode {
+fn report(done: Result<String, String>) -> ExitCode {
     match done {
-        Ok(()) => {
+        Ok(success) => {
             if !success.is_empty() {
                 println!("{success}");
             }
@@ -71,5 +79,65 @@ fn report(done: Result<(), String>, success: &str) -> ExitCode {
             eprintln!("{err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn says(words: &[&str]) -> Option<Result<String, String>> {
+        command(words)
+    }
+
+    #[test]
+    fn commands_for_the_user_save_settings() {
+        let done = |text: &str| Some(Ok(text.to_owned()));
+        assert_eq!(says(&["lyrics", "on"]), done("Lyrics are on."));
+        assert!(lyrics::enabled());
+        assert_eq!(says(&["lyrics", "off"]), done("Lyrics are off."));
+        assert!(!lyrics::enabled());
+        assert_eq!(
+            says(&["player", "soloist"]),
+            done("Music plays with: soloist.")
+        );
+        assert_eq!(soloist::Player::saved(), soloist::Player::Soloist);
+        assert!(says(&["player", "radio"]).is_some_and(|done| done.is_err()));
+        assert!(says(&["soloist", "no such file"]).is_some_and(|done| done.is_err()));
+        assert_eq!(says(&["spec"]), None);
+    }
+
+    #[test]
+    fn logout_keeps_settings_and_removes_the_rest() {
+        testing::login();
+        let kept = ["lyrics-on", "player.json"];
+        let removed = [
+            "tokens.json",
+            "cover.json",
+            "lyrics.json",
+            "lyrics-asked.json",
+            "queue.json",
+            "report.123.new",
+        ];
+        for name in kept.iter().chain(&removed[1..]) {
+            assert!(store::write(&store::path(name), &1).is_ok());
+        }
+        assert_eq!(says(&["logout"]), Some(Ok(String::new())));
+        assert!(kept.iter().all(|name| store::path(name).is_file()));
+        assert!(!removed.iter().any(|name| store::path(name).exists()));
+        assert!(!store::path("refresh.lock").exists());
+    }
+
+    #[test]
+    fn exit_codes_follow_the_outcome() {
+        let code = |done| format!("{:?}", report(done));
+        assert_eq!(
+            code(Ok("fine".to_owned())),
+            format!("{:?}", ExitCode::SUCCESS)
+        );
+        assert_eq!(
+            code(Err("bad".to_owned())),
+            format!("{:?}", ExitCode::FAILURE)
+        );
     }
 }

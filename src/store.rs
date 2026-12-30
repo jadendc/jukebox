@@ -3,13 +3,19 @@
 // Clippy wants `pub`, which `unreachable_pub` rejects.
 #![allow(clippy::redundant_pub_crate)]
 
+use crate::sys;
+#[cfg(test)]
+use crate::testing::dir as base;
+#[cfg(not(test))]
 use rexkit_block::process::home_dir;
 use serde::{de::DeserializeOwned, Serialize};
+#[cfg(not(test))]
+use std::env;
 use std::{
-    env, fs,
+    fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    process, thread,
+    process,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -26,6 +32,7 @@ pub(crate) fn now_ms() -> u64 {
 }
 
 /// Where the block's folder is kept: `%APPDATA%` on Windows and `~/.config` elsewhere.
+#[cfg(not(test))]
 fn base() -> PathBuf {
     let var = if cfg!(windows) {
         "APPDATA"
@@ -84,7 +91,7 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
         if fs::rename(from, to).is_ok() {
             return Ok(());
         }
-        thread::sleep(Duration::from_millis(10));
+        sys::sleep(Duration::from_millis(10));
     }
     fs::rename(from, to)
 }
@@ -121,7 +128,7 @@ impl Lock {
             if old {
                 let _ = fs::remove_file(&file);
             }
-            thread::sleep(wait);
+            sys::sleep(wait);
         }
         None
     }
@@ -143,13 +150,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_folder_of_the_old_name_is_taken_over() {
+        let old = base().join("rexkit-spotify");
+        assert!(write(&old.join("tokens.json"), &1).is_ok());
+        migrate();
+        assert_eq!(read::<u8>(&path("tokens.json")), Some(1));
+        assert!(!old.exists());
+    }
+
+    #[test]
+    fn a_lock_is_held_until_dropped_or_left_behind() {
+        let held = Lock::brief("a.lock");
+        assert!(held.is_some());
+        assert!(Lock::brief("a.lock").is_none());
+        // Stale at once.
+        assert!(Lock::take("a.lock", Duration::ZERO, 20, Duration::from_millis(1)).is_some());
+        drop(held);
+        assert!(Lock::brief("a.lock").is_some());
+    }
+
+    #[test]
     fn a_write_that_fails_leaves_nothing_behind() {
-        let dir = env::temp_dir().join(format!("rexkit-jukebox-write-{}", process::id()));
+        let dir = path("");
         // A folder can't be replaced by a file.
         let taken = dir.join("taken.json");
         assert!(fs::create_dir_all(&taken).is_ok());
         assert!(write(&taken, &1).is_err());
         assert_eq!(fs::read_dir(&dir).map(Iterator::count).ok(), Some(1));
-        let _ = fs::remove_dir_all(dir);
     }
 }

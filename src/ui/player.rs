@@ -16,9 +16,9 @@
 use super::{line, Spotify, View, ACCENT};
 use crate::{
     api::{Playback, Source},
-    auth,
     cover::{self, Cover},
     store::now_ms,
+    sys,
 };
 use rexkit_block::{
     widgets::{bar, width},
@@ -357,7 +357,7 @@ impl Spotify {
             .playback
             .as_ref()
             .map_or("", |now| now.uri.as_str());
-        if let Err(err) = auth::open_url(&web_url(uri)) {
+        if let Err(err) = sys::open_url(&web_url(uri)) {
             self.report.problem = Some(err.to_string());
         }
     }

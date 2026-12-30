@@ -77,20 +77,37 @@ pub(crate) fn fetch(url: &str) {
     {
         return;
     }
-    if let Some(pixels) = shrink(&jpeg) {
-        let _ = store::write(
-            &store::path("cover.json"),
-            &Cover {
-                url: url.to_owned(),
-                pixels,
-            },
-        );
+    keep(url, &jpeg);
+}
+
+fn keep(url: &str, jpeg: &[u8]) {
+    if let Some(pixels) = shrink(jpeg) {
+        let url = url.to_owned();
+        let _ = store::write(&store::path("cover.json"), &Cover { url, pixels });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::{codecs::jpeg::JpegEncoder, RgbImage};
+
+    #[test]
+    fn keeps_a_picture_shrunk_and_ignores_other_bytes() {
+        keep("url", b"not a picture");
+        assert_eq!(Cover::load().url, "");
+        let mut jpeg = Vec::new();
+        let picture = RgbImage::new(64, 64);
+        assert!(picture
+            .write_with_encoder(JpegEncoder::new(&mut jpeg))
+            .is_ok());
+        keep("url", &jpeg);
+        let cover = Cover::load();
+        assert_eq!(
+            (cover.url.as_str(), cover.pixels.len()),
+            ("url", usize::from(COLUMNS) * PIXELS as usize)
+        );
+    }
 
     #[test]
     fn draws_a_row_for_each_two_rows_of_pixels() {

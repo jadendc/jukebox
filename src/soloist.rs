@@ -7,13 +7,12 @@
 use crate::{
     api::{self, Error},
     store,
+    sys::{self, Process},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    path::PathBuf,
-    process::{Child, Command, Stdio},
-    thread,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -68,24 +67,12 @@ fn program() -> Result<PathBuf, Error> {
         .ok_or_else(|| Error::Other("Run: rexkit-jukebox soloist PATH".to_owned()))
 }
 
-fn command(program: &PathBuf) -> Command {
-    let mut command = Command::new(program);
-    command.stdin(Stdio::null()).stderr(Stdio::null());
-    // No console window.
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
-    command
-}
-
 /// Whether a copy is running already.
-fn running(program: &PathBuf) -> bool {
-    command(program)
-        .args(["ctl", "status"])
-        .output()
-        .is_ok_and(|output| {
-            let said = String::from_utf8_lossy(&output.stdout).to_lowercase();
-            output.status.success() && !said.contains("not running") && !said.contains("stale")
-        })
+fn running(program: &Path) -> bool {
+    sys::output(program, &["ctl", "status"]).is_ok_and(|(success, stdout)| {
+        let said = String::from_utf8_lossy(&stdout).to_lowercase();
+        success && !said.contains("not running") && !said.contains("stale")
+    })
 }
 
 /// The words that `soloist ctl` takes for a command of the pane.
@@ -109,37 +96,26 @@ pub(crate) fn ctl(words: &[&str]) -> bool {
     let (Some(words), Ok(program)) = (ctl_words(words), program()) else {
         return false;
     };
-    command(&program)
-        .arg("ctl")
-        .args(words)
-        .stdout(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+    let args: Vec<&str> = std::iter::once("ctl").chain(words).collect();
+    sys::output(&program, &args).is_ok_and(|(success, _)| success)
 }
 
 /// What Soloist is playing, as one `playback_state` event.
 pub(crate) fn state() -> Option<Value> {
-    let output = command(&program().ok()?)
-        .args(["ctl", "now", "--json"])
-        .output()
-        .ok()?;
-    serde_json::from_slice(&output.stdout).ok()
+    let (_, stdout) = sys::output(&program().ok()?, &["ctl", "now", "--json"]).ok()?;
+    serde_json::from_slice(&stdout).ok()
 }
 
 /// Prints a line for each thing that happens.
-pub(crate) fn trace() -> Option<Child> {
-    command(&program().ok()?)
-        .args(["ctl", "trace"])
-        .stdout(Stdio::piped())
-        .spawn()
-        .ok()
+pub(crate) fn trace() -> Option<Process> {
+    sys::spawn(&program().ok()?, &["ctl", "trace"], true).ok()
 }
 
 /// The ID of this computer's device, after starting Soloist if it isn't there.
 ///
 /// The second value is the Soloist that this call started. The caller has to wait for it: when a
 /// program that Rex started ends, Rex may stop what it started too.
-pub(crate) fn device() -> Result<(String, Option<Child>), Error> {
+pub(crate) fn device() -> Result<(String, Option<Process>), Error> {
     if let Some(id) = api::device_named(NAME)? {
         return Ok((id, None));
     }
@@ -147,21 +123,16 @@ pub(crate) fn device() -> Result<(String, Option<Child>), Error> {
     let mut child = if running(&program) {
         None
     } else {
-        let started = command(&program)
-            // A socket on this computer only, for `ctl`. It has no password.
-            .args(["--device-name", NAME, "--ws", "127.0.0.1:0"])
-            .stdout(Stdio::null())
-            .spawn()
+        // A socket on this computer only, for `ctl`. It has no password.
+        let args = ["--device-name", NAME, "--ws", "127.0.0.1:0"];
+        let started = sys::spawn(&program, &args, false)
             .map_err(|err| Error::Other(format!("Soloist: {err}")))?;
         Some(started)
     };
     for _ in 0..PATIENCE {
-        thread::sleep(Duration::from_secs(1));
-        if let Some(status) = child
-            .as_mut()
-            .and_then(|child| child.try_wait().ok().flatten())
-        {
-            return Err(Error::Other(match status.code() {
+        sys::sleep(Duration::from_secs(1));
+        if let Some((code, status)) = child.as_mut().and_then(Process::ended) {
+            return Err(Error::Other(match code {
                 Some(EXPIRED) => "Soloist is too old. Download it again.".to_owned(),
                 _ => format!("Soloist stopped: {status}"),
             }));
@@ -178,6 +149,46 @@ pub(crate) fn device() -> Result<(String, Option<Child>), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing;
+
+    /// A logged-in user who told where Soloist is.
+    fn set_up() {
+        testing::login();
+        assert!(store::write(&store::path("soloist.json"), &PathBuf::from("soloist")).is_ok());
+    }
+
+    #[test]
+    fn starts_soloist_and_waits_for_it_to_show_up() {
+        set_up();
+        testing::reply(200, r#"{"devices":[]}"#);
+        testing::program_says(false, "not running");
+        testing::next_process(None, "");
+        testing::reply(200, r#"{"devices":[{"id":"d","name":"Rex"}]}"#);
+        let found = device().map(|(id, child)| (id, child.is_some()));
+        assert_eq!(found, Ok(("d".to_owned(), true)));
+        assert_eq!(testing::ran()[1][1], "--device-name");
+    }
+
+    #[test]
+    fn says_when_soloist_is_too_old() {
+        set_up();
+        testing::reply(200, r#"{"devices":[]}"#);
+        testing::next_process(Some(EXPIRED), "");
+        let said = device().err().map(|err| err.to_string());
+        assert_eq!(
+            said.as_deref(),
+            Some("Soloist is too old. Download it again.")
+        );
+    }
+
+    #[test]
+    fn tells_soloist_directly() {
+        set_up();
+        testing::program_says(true, "");
+        assert!(ctl(&["seek", "5"]));
+        assert_eq!(testing::ran(), [["soloist", "ctl", "seek", "5"]]);
+        assert!(!ctl(&["device"]));
+    }
 
     #[test]
     fn turns_commands_into_ctl_words() {

@@ -4,7 +4,10 @@
 // Clippy wants `pub`, which `unreachable_pub` rejects.
 #![allow(clippy::redundant_pub_crate)]
 
-use crate::store::{self, now_ms, Lock};
+use crate::{
+    store::{self, now_ms, Lock},
+    sys,
+};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,8 +16,6 @@ use std::{
     fs,
     io::{self, BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
-    process::{Command, Stdio},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -58,25 +59,6 @@ pub(crate) fn logout() {
     // A refresh that is under way would write them back.
     let _lock = refresh_lock();
     remove_tokens();
-}
-
-/// Opens a page in the default browser, without a shell that would read the `&` in it.
-pub(crate) fn open_url(url: &str) -> io::Result<()> {
-    let mut command = if cfg!(windows) {
-        let mut command = Command::new("rundll32");
-        command.arg("url.dll,FileProtocolHandler");
-        command
-    } else if cfg!(target_os = "macos") {
-        Command::new("open")
-    } else {
-        Command::new("xdg-open")
-    };
-    command
-        .arg(url)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(drop)
 }
 
 /// Encodes a value for a URL's query.
@@ -153,7 +135,7 @@ fn wait_for_code(listener: &TcpListener, state: &str) -> io::Result<String> {
         let stream = match listener.accept() {
             Ok((stream, _)) => stream,
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(100));
+                sys::sleep(Duration::from_millis(100));
                 continue;
             }
             Err(err) => return Err(err),
@@ -226,7 +208,7 @@ pub(crate) fn login(client_id: &str) -> Result<(), String> {
         challenge(&verifier)
     );
     println!("Log in to Spotify in your browser. If it didn't open, go to:\n{url}");
-    let _ = open_url(&url);
+    let _ = sys::open_url(&url);
     let code = wait_for_code(&listener, &state).map_err(text)?;
     let answer = token_request(&[
         ("grant_type", "authorization_code"),
@@ -283,6 +265,8 @@ pub(crate) fn access_token(rejected: Option<&str>) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing;
+    use serde_json::json;
 
     /// The example in RFC 7636, appendix B.
     #[test]
@@ -317,6 +301,28 @@ mod tests {
         let endless = request_line(io::repeat(b'a'), later);
         assert_eq!(endless.map(|line| line.len() as u64), Some(REQUEST_BYTES));
         assert_eq!(request_line(io::repeat(b'a'), Instant::now()), None);
+    }
+
+    #[test]
+    fn a_token_near_its_end_is_refreshed_and_kept() {
+        let old = json!({ "client_id": "c", "access_token": "old",
+            "refresh_token": "r", "expires_at_ms": 0 });
+        assert!(store::write(&store::path("tokens.json"), &old).is_ok());
+        testing::reply(200, r#"{"access_token":"new","expires_in":3600}"#);
+        assert_eq!(access_token(None), Ok("new".to_owned()));
+        // Kept, so no second request.
+        assert_eq!(access_token(None), Ok("new".to_owned()));
+        assert_eq!(testing::requests().len(), 1);
+        assert!(!store::path("refresh.lock").exists());
+    }
+
+    #[test]
+    fn a_login_that_spotify_ended_is_removed() {
+        testing::login();
+        testing::reply(400, r#"{"error":"invalid_grant"}"#);
+        assert_eq!(access_token(Some("token")), Err("log in again".to_owned()));
+        assert!(!logged_in());
+        assert_eq!(access_token(None), Err("not logged in".to_owned()));
     }
 
     #[test]
