@@ -94,18 +94,32 @@ impl Spotify {
             // A part of the library can't be played by name, so open it to play what is in it.
             return self.open(source.clone());
         }
-        let loose = matches!(
-            listing.source,
-            Some(Source::Liked | Source::Recent | Source::TopSongs)
-        );
-        if loose {
+        if let Some(
+            Source::Liked
+            | Source::Recent
+            | Source::TopSongs
+            | Source::Episodes
+            | Source::Podcast { .. },
+        ) = listing.source
+        {
             // These have no playlist to go on in, so send the ones after it too.
             let uris: Vec<&str> = from_here
                 .iter()
                 .take(SENT_AT_ONCE)
                 .map(|&at| listing.rows[at].uri.as_str())
                 .collect();
-            self.start_playing(&["songs", &uris.join(",")]);
+            let uris = uris.join(",");
+            let from = found.resume_ms.to_string();
+            match listing.source {
+                // Has a context of its own, in Spotify's order only.
+                Some(Source::Liked) if !self.screen.reordered() => {
+                    self.start_playing(&["liked", &uris]);
+                }
+                Some(Source::Episodes | Source::Podcast { .. }) => {
+                    self.start_playing(&["songs", &uris, &from]);
+                }
+                _ => self.start_playing(&["songs", &uris]),
+            }
         } else {
             let context = found.context.as_deref().unwrap_or_default();
             let from = found.resume_ms.to_string();
@@ -422,7 +436,7 @@ mod tests {
     fn plays_loose_songs_with_the_ones_after_and_others_in_their_list() {
         let mut pane = showing(Source::Liked, vec![song("1"), song("2")]);
         press(&mut pane, &["Enter"]);
-        assert!(done()[0].starts_with("songs spotify:track:1,spotify:track:2"));
+        assert!(done()[0].starts_with("liked spotify:track:1,spotify:track:2"));
         assert_eq!(pane.screen.trail.len(), 0);
         let within = Found {
             context: Some("spotify:playlist:p".to_owned()),
@@ -492,6 +506,32 @@ mod tests {
         let mut pane = showing(playlist(), vec![song("1")]);
         press(&mut pane, &["x"]);
         assert!(testing::screen(&pane).contains("remove every copy of 1."));
+    }
+
+    #[test]
+    fn lists_without_a_context_go_on_within_themselves() {
+        let songs = || vec![song("1"), song("2"), song("3")];
+        let both = "spotify:track:2,spotify:track:3";
+        let show = Source::Podcast {
+            uri: "spotify:show:s".to_owned(),
+            name: "S".to_owned(),
+        };
+        for (source, command) in [
+            (Source::Liked, format!("liked {both}")),
+            (Source::Recent, format!("songs {both}")),
+            (Source::TopSongs, format!("songs {both}")),
+            (Source::Episodes, format!("songs {both} 0")),
+            (show, format!("songs {both} 0")),
+        ] {
+            let mut pane = showing(source, songs());
+            press(&mut pane, &["Down", "Enter"]);
+            assert_eq!(done().pop(), Some(command));
+        }
+        // Liked Songs sorted or filtered go on as they are shown.
+        let mut pane = showing(Source::Liked, songs());
+        press(&mut pane, &["S", "Enter"]);
+        let shown = "songs spotify:track:3,spotify:track:2,spotify:track:1";
+        assert_eq!(done().pop().as_deref(), Some(shown));
     }
 
     #[test]

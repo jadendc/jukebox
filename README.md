@@ -111,6 +111,7 @@ Unfollowing a playlist of your own is how Spotify deletes it.
 - Your library: liked songs, saved albums, followed artists, recently played, top songs and artists, saved episodes, podcasts, audiobooks and playlists. More rows load as you reach the bottom. Sort and filter cover up to the first 500.
 - Playlists: make one (private), add, remove and move songs, and change the name, description, public or private, and cover.
 - The queue, and a choice of device. A tall player also lists the next songs under it; click one to open the queue.
+- A song from a playlist or album plays within it, and a liked one within Liked Songs. Recently played, top songs, and episodes go on with the next 50 of their list.
 - Episodes go on from where you left them.
 - A sleep timer that pauses the music.
 

@@ -48,8 +48,8 @@ const SOONEST_MS: u64 = 2000;
 const ORDERED: [&str; 5] = ["seek", "volume", "shuffle", "repeat", "move"];
 /// Commands after which a seek from before no longer counts. But for the first two, which set it
 /// themselves, neither does a play or pause.
-const MOVES: [&str; 8] = [
-    "play", "pause", "next", "previous", "start", "songs", "transfer", "device",
+const MOVES: [&str; 9] = [
+    "play", "pause", "next", "previous", "start", "songs", "liked", "transfer", "device",
 ];
 const ACCENT: &str = "#f5a623";
 

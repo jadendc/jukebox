@@ -269,9 +269,28 @@ pub(crate) fn start(
     put_on(&body, device)
 }
 
-/// Plays these songs, one after another.
-pub(crate) fn play_songs(uris: &[&str], device: Option<&str>) -> Result<(), Error> {
-    put_on(&json!({ "uris": uris }), device)
+/// Plays these songs, one after another, the first from `from_ms`.
+pub(crate) fn play_songs(uris: &[&str], from_ms: u64, device: Option<&str>) -> Result<(), Error> {
+    let mut body = json!({ "uris": uris });
+    if from_ms > 0 {
+        body["position_ms"] = from_ms.into();
+    }
+    put_on(&body, device)
+}
+
+/// Plays `uris`, the Liked Songs from the one chosen on, within Liked Songs. Spotify doesn't
+/// document their context, so without it they are sent as they are, and end with the last.
+pub(crate) fn play_liked(uris: &[&str], device: Option<&str>) -> Result<(), Error> {
+    let first = uris.first().copied().unwrap_or_default();
+    let within = send("GET", &format!("{API}/me"), None).and_then(|me| {
+        let id = me["id"].as_str().ok_or_else(|| "No user.".to_owned())?;
+        let context = format!("spotify:user:{id}:collection");
+        start(first, Some(&context), 0, device)
+    });
+    match within {
+        Err(Error::Other(_)) => play_songs(uris, 0, device),
+        done => done,
+    }
 }
 
 fn put_on(body: &Value, device: Option<&str>) -> Result<(), Error> {
@@ -391,7 +410,7 @@ mod tests {
             crate::testing::reply(200, devices);
             crate::testing::reply(204, "");
             let done = if start {
-                play_songs(&["spotify:track:1"], None)
+                play_songs(&["spotify:track:1"], 0, None)
             } else {
                 play(None)
             };

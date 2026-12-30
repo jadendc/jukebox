@@ -221,7 +221,14 @@ fn change(words: &[&str], device: Option<&str>) -> Option<Result<(), Error>> {
             let playing = Report::load().playback.is_none_or(|now| now.playing);
             api::transfer(id, playing)
         }
-        ["songs", uris] => api::play_songs(&uris.split(',').collect::<Vec<_>>(), device),
+        ["songs", uris, ref from @ ..] => {
+            let from = from
+                .first()
+                .and_then(|ms| ms.parse().ok())
+                .unwrap_or_default();
+            api::play_songs(&uris.split(',').collect::<Vec<_>>(), from, device)
+        }
+        ["liked", uris] => api::play_liked(&uris.split(',').collect::<Vec<_>>(), device),
         _ => api::control(words)?,
     })
 }
@@ -623,6 +630,33 @@ mod tests {
         pane.on_options(serde_json::json!({ "player": "soloist" }));
         pane.on_key(testing::key("Space"));
         assert_eq!(poll("d"), Some(true));
+    }
+
+    #[test]
+    fn a_liked_song_plays_within_liked_songs() {
+        testing::login();
+        testing::reply(200, r#"{"id":"me"}"#);
+        testing::reply(204, "");
+        testing::reply(200, SONG);
+        testing::reply(200, "[false]");
+        assert!(run(&["liked", "spotify:track:1,spotify:track:2"]));
+        let body = testing::body(1).unwrap_or_default();
+        assert_eq!(body["context_uri"], "spotify:user:me:collection");
+        assert_eq!(body["offset"]["uri"], "spotify:track:1");
+    }
+
+    #[test]
+    fn liked_songs_are_sent_one_by_one_when_their_context_is_refused() {
+        testing::login();
+        testing::reply(200, r#"{"id":"me"}"#);
+        testing::reply(400, r#"{"error":{"message":"Invalid context uri"}}"#);
+        testing::reply(204, "");
+        testing::reply(200, SONG);
+        testing::reply(200, "[false]");
+        assert!(run(&["liked", "spotify:track:1,spotify:track:2"]));
+        let body = testing::body(2).unwrap_or_default();
+        assert_eq!(body["uris"][1], "spotify:track:2");
+        assert_eq!(Report::load().problem, None);
     }
 
     #[test]
