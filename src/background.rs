@@ -5,7 +5,7 @@
 
 use crate::{
     api::{self, Error, Found, Playback, Source, Window},
-    cover, desktop, explicit, held, info, kept_lists, live, lyrics, once, sleep, soloist,
+    cover, desktop, explicit, held, info, kept_lists, live, lyrics, once, played, sleep, soloist,
     state::{setting, Listing, Queue, Report, UpNext, ALL},
     store::{now_ms, Lock},
     sys, thumbs,
@@ -19,6 +19,8 @@ const RESUMES: u32 = 3;
 const RESUME_WAIT: Duration = Duration::from_secs(1);
 /// Times to ask where a new song is, while Spotify may still tell of the one before.
 const LOOKS: u32 = 3;
+/// The time between the pages of a list past its first `ALL` rows.
+const PAGE_REST: Duration = Duration::from_millis(200);
 
 /// The most songs kept of what plays next.
 pub(crate) const UP_NEXT: usize = 20;
@@ -614,7 +616,13 @@ fn next_page(
     offset: u32,
     last: Option<&Found>,
 ) -> (Result<api::Page, String>, bool) {
-    let answer = page_of(source, offset, last).map_err(|err| err.to_string());
+    let answer = page_of(source, offset, last).map_err(|err| {
+        // Nothing more is asked until then.
+        if let Error::Wait(seconds) = err {
+            Report::update(|report| report.wait_until_ms = now_ms() + seconds * 1000);
+        }
+        err.to_string()
+    });
     let none = matches!(&answer, Ok(page) if page.rows.is_empty() && page.hidden > 0);
     (answer, none)
 }
@@ -634,7 +642,7 @@ fn list(source: &Source, offset: u32, generation: u64) {
             if asked_for(listing, source, generation) {
                 listing.add(answer);
                 let wanted = none
-                    || listing.all && listing.rows.len() < ALL
+                    || listing.all && listing.rows.len() < listing.most()
                     || listing.rows.len() < listing.until;
                 if wanted && listing.problem.is_none() {
                     let queue = *source == Source::Queue && listing.rows.len() >= MOST;
@@ -643,10 +651,17 @@ fn list(source: &Source, offset: u32, generation: u64) {
                 }
             }
         });
+        // A long load goes slower, to stay within Spotify's limits.
+        if from.is_some_and(|next| next as usize >= ALL) {
+            sys::sleep(PAGE_REST);
+        }
     }
     let listing = Listing::load();
     if asked_for(&listing, source, generation) {
         kept_lists::keep(&listing);
+        if *source == Source::Library {
+            played::refresh();
+        }
     }
 }
 
@@ -665,7 +680,8 @@ fn replace(source: &Source, generation: u64) -> Option<u32> {
         if !asked_for(&shown, source, generation) {
             return None;
         }
-        let wanted = none || shown.all && fresh.rows.len() < ALL || fresh.rows.len() < shown.until;
+        let wanted =
+            none || shown.all && fresh.rows.len() < fresh.most() || fresh.rows.len() < shown.until;
         from = fresh.next.filter(|_| wanted && fresh.problem.is_none());
     }
     Listing::update(|listing| {
@@ -687,7 +703,7 @@ fn replace(source: &Source, generation: u64) -> Option<u32> {
         listing.problem = None;
         listing.stale = false;
         // A sort or filter may have been asked for since the last look.
-        if listing.all && listing.rows.len() < ALL {
+        if listing.all && listing.rows.len() < listing.most() {
             from = listing.next;
             listing.loading = from.is_some();
         }

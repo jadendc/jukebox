@@ -3,7 +3,8 @@
 use super::{pins, Mode, Screen, Spotify};
 use crate::{
     api::{Found, Source},
-    state::{Listing, ALL},
+    played,
+    state::Listing,
 };
 use rexkit_block::{widgets::List, KeyEvent};
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,8 @@ pub(super) enum Sort {
     By,
     Time,
     Year,
+    /// The library only: what was played last first.
+    Recent,
 }
 
 impl Sort {
@@ -27,12 +30,25 @@ impl Sort {
             Self::Title => Self::By,
             Self::By => Self::Time,
             Self::Time => Self::Year,
-            Self::Year => Self::List,
+            Self::Year | Self::Recent => Self::List,
         }
     }
 
-    const fn name(self) -> &'static str {
+    /// The library has names and owners, and what was played.
+    const fn next_in_library(self) -> Self {
         match self {
+            Self::List => Self::Title,
+            Self::Title => Self::By,
+            Self::By => Self::Recent,
+            Self::Time | Self::Year | Self::Recent => Self::List,
+        }
+    }
+
+    const fn name(self, library: bool) -> &'static str {
+        match self {
+            Self::Title if library => "name",
+            Self::By if library => "owner",
+            Self::Recent => "recently played",
             Self::List => "list",
             Self::Title => "title",
             Self::By => "by",
@@ -58,14 +74,19 @@ fn pinned(listing: &Listing, row: &Found) -> bool {
 /// The index in `listing.rows` of each row that shows, from the top.
 pub(super) fn visible(listing: &Listing, screen: &Screen) -> Vec<usize> {
     let all = 0..listing.rows.len();
+    let library = listing.source == Some(Source::Library);
+    // The chip of the playlists leaves out the parts of the library.
+    let chosen =
+        |&at: &usize| !(library && screen.playlists_only) || listing.rows[at].kind == "playlist";
     if !screen.reordered() {
-        let mut rows: Vec<usize> = all.collect();
+        let mut rows: Vec<usize> = all.filter(chosen).collect();
         pins::arrange(listing, &mut rows);
         return rows;
     }
     let rows = &listing.rows;
-    let (mut top, mut rest): (Vec<usize>, Vec<usize>) =
-        all.partition(|&at| pinned(listing, &rows[at]));
+    let (mut top, mut rest): (Vec<usize>, Vec<usize>) = all
+        .filter(chosen)
+        .partition(|&at| pinned(listing, &rows[at]));
     let wanted = screen.filter.text().to_lowercase();
     if !wanted.is_empty() {
         rest.retain(|&at| {
@@ -81,6 +102,11 @@ pub(super) fn visible(listing: &Listing, screen: &Screen) -> Vec<usize> {
         Sort::By => rest.sort_by_cached_key(|&at| rows[at].by.to_lowercase()),
         Sort::Time => rest.sort_by_key(|&at| rows[at].duration_ms),
         Sort::Year => rest.sort_by_key(|&at| rows[at].year),
+        Sort::Recent => {
+            let played = played::all();
+            let place = |at: usize| played.iter().position(|one| one.uri == rows[at].uri);
+            rest.sort_by_cached_key(|&at| place(at).unwrap_or(usize::MAX));
+        }
     }
     if screen.reverse {
         rest.reverse();
@@ -97,8 +123,9 @@ pub(super) fn count(listing: &Listing, shown: usize) -> String {
         .iter()
         .filter(|row| pinned(listing, row))
         .count();
-    let capped = if listing.next.is_some() && listing.rows.len() >= ALL {
-        format!(" · only the first {ALL} loaded")
+    let most = listing.most();
+    let capped = if listing.next.is_some() && listing.rows.len() >= most {
+        format!(" · only the first {most} loaded")
     } else {
         String::new()
     };
@@ -117,7 +144,14 @@ impl Spotify {
             return false;
         }
         match event.key.as_str() {
-            "s" if !event.shift => self.screen.sort = self.screen.sort.next(),
+            "s" if !event.shift => {
+                let sort = self.screen.sort;
+                self.screen.sort = if self.listing().source == Some(Source::Library) {
+                    sort.next_in_library()
+                } else {
+                    sort.next()
+                };
+            }
             "s" | "S" => self.screen.reverse = !self.screen.reverse,
             "v" => self.screen.mode = Mode::Filter,
             "Esc" if !self.screen.filter.is_empty() => {
@@ -127,6 +161,7 @@ impl Spotify {
         }
         self.screen.list = List::default();
         self.disarm();
+        self.keep_order(&self.listing());
         self.load_all();
         true
     }
@@ -163,11 +198,16 @@ impl Spotify {
         if !self.screen.reordered() && !matches!(self.screen.mode, Mode::Filter) {
             return;
         }
+        self.load_rest();
+    }
+
+    /// Asks for the pages that are left, up to the most that are loaded.
+    pub(super) fn load_rest(&mut self) {
         // A process that is loading a page sees this, and goes on.
         let listing = self.update_listing(|listing| listing.all = true);
         if let (false, true, Some(source), Some(next)) = (
             listing.loading,
-            listing.rows.len() < ALL,
+            listing.rows.len() < listing.most(),
             &listing.source,
             listing.next,
         ) {
@@ -180,7 +220,9 @@ impl Spotify {
         let mut parts = Vec::new();
         if self.screen.sort != Sort::List || self.screen.reverse {
             let arrow = if self.screen.reverse { "↓" } else { "↑" };
-            parts.push(format!("sort: {} {arrow}", self.screen.sort.name()));
+            let library = listing.source == Some(Source::Library);
+            let name = self.screen.sort.name(library);
+            parts.push(format!("sort: {name} {arrow}"));
         }
         let filter = self.screen.filter.text();
         if !filter.is_empty() {
@@ -194,7 +236,7 @@ impl Spotify {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{background, testing};
+    use crate::{background, state::ALL, testing};
     use rexkit_block::RexBlock;
 
     fn row(name: &str, by: &str, duration_ms: u64, year: u16) -> Found {
@@ -355,7 +397,7 @@ mod tests {
     #[test]
     fn stops_loading_at_the_cap_and_says_so() {
         let rows = vec![row("a", "b", 1, 2000); ALL];
-        let mut pane = opened(Source::Liked, rows, Some(500));
+        let mut pane = opened(Source::TopSongs, rows, Some(500));
         press(&mut pane, &["s", "End"]);
         assert_eq!(testing::started().len(), 1);
         assert!(testing::screen(&pane).contains("only the first 500 loaded"));

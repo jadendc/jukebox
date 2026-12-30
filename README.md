@@ -98,6 +98,9 @@ On the volume slider, `♪ ━━━━━●───── − 60% +`, click o
 | `v` | Filter: `enter` keeps it, `esc` clears it |
 | `/` | New search |
 | tab, left, right | Type of search result |
+| left, right | In your library: all, playlists, albums, artists |
+| up | From the top of your library: recently played |
+| `'` and a letter | Jump to the next row that starts with it |
 | `c`, `m` | In your library: new playlist, edit playlist. `m` also edits the open playlist |
 | `x` | In a playlist: remove the song (press twice). Every copy of it goes |
 | `[`, `]` | In a playlist: move the song up or down, when it isn't sorted or filtered |
@@ -118,8 +121,10 @@ Unfollowing a playlist of your own is how Spotify deletes it.
 ## Features
 
 - Search for songs, albums, artists, playlists, podcasts, episodes and audiobooks.
+- Results show as you type, from three letters, with the closest match on top. Paste a Spotify link or URI into the search to open it (a song opens its page; nothing starts to play).
 - A History tab (`h`): the songs played last, as Spotify keeps them, which leaves out those skipped early and shows each once.
-- Your library: liked songs, saved albums, followed artists, recently played, top songs and artists, saved episodes, podcasts, audiobooks and playlists. More rows load as you reach the bottom. Sort and filter cover up to the first 500.
+- Your library: liked songs, saved albums, followed artists, recently played, top songs and artists, saved episodes, podcasts, audiobooks and playlists. More rows load as you reach the bottom. Sort and filter cover up to the first 500, and in Liked Songs up to the first 2,000.
+- The chips above your library ([Playlists] [Albums] [Artists]) show one type. `s` in the library sorts by name, owner or recently played, and it stays sorted so. The playlists, albums and artists played last are on a line above it: click one, or press up from the top row.
 - Playlists: make one (private), add, remove and move songs, and change the name, description, public or private, and cover.
 - An open playlist starts with its cover, name, song count and total time (once every row is loaded), and buttons to play or shuffle it.
 - Pinned playlists (`P`, or "Pin to the top" in the actions menu) stay above the others in your library, marked `*`. One further down than the rows loaded so far moves up once it loads.

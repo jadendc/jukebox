@@ -130,6 +130,8 @@ impl Spotify {
         match screen.trail.last() {
             _ if screen.view != View::List || matches!(screen.mode, Mode::Edit(_)) => false,
             None | Some(Source::Search { .. }) => false,
+            // As a chip of the library shows them.
+            Some(Source::SavedAlbums | Source::FollowedArtists) if self.chipped() => false,
             Some(Source::Library | Source::Queue | Source::Recent) => {
                 screen.trail.len() > 1 || screen.returns.is_some()
             }

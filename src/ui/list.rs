@@ -7,14 +7,13 @@ use super::{
     chrome::{credits_on_tabs, TAB_ROW},
     columns, line,
     nav::{draw_page_header, over_back},
-    recent,
     view::{count, visible},
     wrap, Mode, Spotify, View,
 };
 use crate::{
     api::{About, Found, Source, Tab},
     kept_lists,
-    state::{Listing, ALL},
+    state::Listing,
     thumbs::{self, Thumbs},
 };
 use rexkit_block::{
@@ -33,7 +32,7 @@ const TEXT_X: u16 = 3 + thumbs::COLUMNS + 1;
 impl Spotify {
     /// The first row of the list, under the header of a playlist where there is one.
     pub(super) fn rows_from(&self) -> u16 {
-        ROWS_FROM + self.header_rows()
+        ROWS_FROM + self.header_rows() + self.shelf_rows()
     }
 
     /// The lines that the rows may take.
@@ -56,6 +55,17 @@ impl Spotify {
     /// the library's menu takes one line, and an empty one sets the playlists off from the menu.
     /// With bigger targets, a row of one line has an empty one that is its own.
     fn row_lines(&self, listing: &Listing, rows: &[usize], n: usize) -> (u16, u16) {
+        let (own, after) = self.row_itself(listing, rows, n);
+        (own + u16::from(self.is_top(listing, rows, n)), after)
+    }
+
+    /// Whether the row is the top result of a search, which has a line above it that says so.
+    fn is_top(&self, listing: &Listing, rows: &[usize], n: usize) -> bool {
+        let all = matches!(listing.source, Some(Source::Search { tab: Tab::All, .. }));
+        all && rows[n] == 0 && !self.screen.reordered()
+    }
+
+    fn row_itself(&self, listing: &Listing, rows: &[usize], n: usize) -> (u16, u16) {
         let tall = self.row_height();
         if tall == 1 && crate::settings::get().big_targets {
             return (2, 0);
@@ -134,6 +144,7 @@ impl Spotify {
 
     /// Shows an empty search box.
     pub(super) fn search(&mut self) {
+        self.screen.typed_ms = 0;
         self.show(View::List);
         self.screen.mode = Mode::Search;
         self.screen.trail.clear();
@@ -167,7 +178,9 @@ impl Spotify {
         };
         self.screen.list = List::default();
         self.screen.added.clear();
+        self.screen.shelf = None;
         self.unsorted();
+        self.restore_order(&source);
         if let Source::Search { query, tab } = &source {
             // Setting it moves the cursor, so not for what only differs in spaces.
             if self.screen.input.text().trim() != query {
@@ -178,12 +191,17 @@ impl Spotify {
         // Loading already, so that `load_rows` has nothing to write. A list seen before shows as it
         // was, until the answer is here.
         let kept = kept_lists::show(&source, until);
-        self.new_listing(kept.unwrap_or_else(|| Listing {
+        let mut listing = kept.unwrap_or_else(|| Listing {
             source: Some(source.clone()),
             loading: true,
             until,
             ..Listing::default()
-        }));
+        });
+        listing.typed =
+            matches!(source, Source::Search { .. }) && matches!(self.screen.mode, Mode::Search);
+        // A kept order is only right with every row.
+        listing.all = self.screen.reordered();
+        self.new_listing(listing);
         self.ask_for_rows(&source, 0);
     }
 
@@ -214,7 +232,7 @@ impl Spotify {
 
     /// Asks for more rows once the last one is selected.
     fn load_more(&mut self, listing: &Listing) {
-        if self.screen.reordered() && listing.rows.len() >= ALL {
+        if self.screen.reordered() && listing.rows.len() >= listing.most() {
             return;
         }
         let at_end = self.screen.list.selected + 1 >= visible(listing, &self.screen).len();
@@ -262,7 +280,11 @@ impl Spotify {
                 if let Some(row) = hints_row {
                     line(frame, 3, row, help, dim.clone());
                 }
+                // The chips stay beside the sort. A note or a problem takes their row.
+                let said = listing.note.is_some() || listing.problem.is_some();
+                let chips = self.chipped() && !said && !matches!(self.screen.mode, Mode::Filter);
                 match status {
+                    status if chips => frame.print(3, 4, self.chip_bar(cells, status)),
                     Some(status) => frame.print(3, 4, status),
                     None if search => frame.print(3, 4, self.tab_bar(cells)),
                     None => {}
@@ -272,6 +294,7 @@ impl Spotify {
         let rows_from = self.rows_from();
         if rows_from > ROWS_FROM {
             self.draw_header(frame, &listing, ROWS_FROM);
+            self.draw_shelf(frame);
         }
         if listing.source.is_none() {
             self.draw_recent(frame, rows_from);
@@ -299,13 +322,24 @@ impl Spotify {
             let (own, after) = self.row_lines(&listing, &rows, at);
             below += own + after;
             let found = &listing.rows[rows[at]];
+            let top = u16::from(self.is_top(&listing, &rows, at));
+            if top > 0 {
+                line(
+                    frame,
+                    3,
+                    row,
+                    "Top result",
+                    Style::plain().fg(accent()).bold(),
+                );
+            }
+            let row = row + top;
             let mark = self.row_mark(found, playing);
             // A pin is marked, but its row stays as the others.
             let plays = mark == Some("▸");
             if let Some(mark) = mark {
                 frame.print_styled(1, row, mark, Style::plain().fg(accent()));
             }
-            let selects = !typing && at == selected;
+            let selects = !typing && at == selected && self.screen.shelf.is_none();
             let style = if selects {
                 Some(accent_fill())
             } else {
@@ -401,6 +435,7 @@ impl Spotify {
         let name = match &listing.source {
             Some(Source::Library) => "Your library",
             Some(Source::Liked) => "Liked Songs",
+            Some(Source::Link { .. }) => "Link",
             Some(Source::SavedAlbums) => "Saved albums",
             Some(Source::FollowedArtists) => "Followed artists",
             Some(Source::Recent) => "Recently played",
@@ -490,9 +525,13 @@ impl Spotify {
         match event.key.as_str() {
             "Esc" => self.back(),
             "Enter" if searching => self.submit_search(),
-            "Down" if searching => self.screen.mode = Mode::Browse,
+            "Down" if searching => self.leave_box(),
             _ if searching => {
+                let before = self.screen.input.text().to_owned();
                 self.screen.input.on_key(event);
+                if self.screen.input.text() != before {
+                    self.typed();
+                }
             }
             "/" => self.search(),
             key if self.row_key(key, armed.as_deref()) => {}
@@ -538,6 +577,7 @@ impl Spotify {
             })
             .sum::<u16>()
             + self.rows_from()
+            + u16::from(self.is_top(listing, rows, n))
             + 1;
         let cells = usize::from(self.body().0.saturating_sub(TEXT_X + 1));
         let under = columns::two_lines(found, cells).1;
@@ -602,7 +642,7 @@ impl Spotify {
         if self.is_page() && over_back(event) {
             return self.back();
         }
-        if self.header_mouse(event) || self.recent_mouse(event) {
+        if self.shelf_mouse(event) || self.header_mouse(event) || self.recent_mouse(event) {
             return;
         }
         let rows_from = self.rows_from();
@@ -636,14 +676,6 @@ impl Spotify {
         let page = self.page_of(&listing, &rows);
         self.screen.list.settle(count, page);
         self.load_more(&listing);
-    }
-
-    fn submit_search(&mut self) {
-        if !self.screen.input.text().trim().is_empty() {
-            self.screen.mode = Mode::Browse;
-            recent::keep(self.screen.input.text().trim());
-            self.load_search();
-        }
     }
 
     /// Loads what was typed, for the type of the tab. It goes on the trail, so that Esc comes back

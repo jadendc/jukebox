@@ -72,7 +72,7 @@ pub(crate) fn show(source: &Source, until: usize) -> Option<Listing> {
 
 /// Keeps the rows of `listing`, if they are fresh.
 pub(crate) fn keep(listing: &Listing) {
-    let fresh = !listing.stale && listing.problem.is_none() && auth::logged_in();
+    let fresh = !listing.stale && !listing.typed && listing.problem.is_none() && auth::logged_in();
     let Some(source) = listing.source.clone().filter(|_| fresh) else {
         return;
     };
@@ -80,7 +80,7 @@ pub(crate) fn keep(listing: &Listing) {
         return;
     };
     let mut rows = listing.rows.clone();
-    rows.truncate(ALL);
+    rows.truncate(listing.most().min(ALL));
     let entry = Entry {
         hide_explicit: settings::get().hide_explicit,
         source,

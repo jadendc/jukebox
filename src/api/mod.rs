@@ -7,6 +7,7 @@
 mod catalog;
 mod edit;
 mod player;
+mod top;
 
 pub(crate) use catalog::{
     after_queue, continued, holds, list, looked_up, window, About, Found, Page, Source, Tab, Window,
