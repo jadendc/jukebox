@@ -449,11 +449,19 @@ impl Spotify {
             "a" => self.open_album(),
             "t" => self.open_artist(),
             "l" => self.show(View::Lyrics),
+            "j" => self.scroll_up_next(true),
+            "k" => self.scroll_up_next(false),
             _ => {}
         }
     }
 
     pub(super) fn player_mouse(&mut self, event: &MouseEvent) {
+        if matches!(event.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
+            if self.over_up_next(event.y) {
+                self.scroll_up_next(event.kind == MouseKind::ScrollDown);
+            }
+            return;
+        }
         if event.kind != MouseKind::Down {
             return;
         }

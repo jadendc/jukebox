@@ -1,51 +1,218 @@
-//! What plays next, under the player where a tall pane would be blank.
+//! What played, what plays and what plays next, under the player where a tall pane would be blank.
+//!
+//! It starts just before the song that plays, and the wheel or `j` and `k` scroll it until another
+//! song plays. Where the playlist or album ends, a line says so, but only where that can be told:
+//! its last songs are known, and it plays in order.
 //!
 //! Each look at the queue is a request, so it is asked for only when another song plays, a pane is
 //! opened or the queue was changed, and only by a player with room to show it.
 
 use super::{columns, line, Spotify, View, ACCENT};
 use crate::{
-    background::UP_NEXT,
+    api::{Found, Playback},
+    background::{self, UP_NEXT},
     state::UpNext,
     store::{self, now_ms},
     thumbs,
 };
 use rexkit_block::{Frame, Style};
-use std::rc::Rc;
 
 /// From this width, songs may have small covers.
 const COVERS_FROM_WIDTH: u16 = 60;
-/// With room for fewer songs, none show.
+/// With fewer lines, nothing shows.
 const FEWEST: u16 = 3;
+/// The most songs that a click has played one after another.
+const SENT: usize = 30;
+
+/// Where a song stands to the one that plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Place {
+    Before,
+    Now,
+    Next,
+    /// Past the end of the playlist or album, so not part of it.
+    Beyond,
+}
+
+pub(super) enum Item {
+    Song(Place, Box<Found>),
+    /// The line under the last song.
+    End(&'static str),
+}
+
+/// The part of the timeline that shows.
+pub(super) struct Section {
+    /// The row of the heading.
+    pub(super) top: u16,
+    /// Whether songs take two lines, with a small cover.
+    two: bool,
+    items: Vec<Item>,
+    name: String,
+    /// The items that show, each with its row.
+    shown: Vec<(u16, usize)>,
+    /// The first item shown unscrolled, and the last that may be scrolled to the top.
+    start: usize,
+    furthest: usize,
+}
+
+impl Section {
+    fn height(&self, at: usize) -> u16 {
+        match self.items[at] {
+            Item::Song(..) if self.two => thumbs::ROWS,
+            _ => 1,
+        }
+    }
+
+    /// The first row below it.
+    fn end(&self) -> u16 {
+        let last = self.shown.last();
+        last.map_or(self.top + 1, |&(y, at)| y + self.height(at))
+    }
+
+    /// The addresses of the small covers that show.
+    pub(super) fn covers(&self) -> Vec<&str> {
+        let image = |&(_, at): &(u16, usize)| match &self.items[at] {
+            Item::Song(_, found) if self.two => Some(found.image.as_str()),
+            _ => None,
+        };
+        self.shown.iter().filter_map(image).collect()
+    }
+}
+
+/// Every song known of, with the line where the playlist or album ends among them.
+fn items(next: &UpNext, playing: &Playback) -> Vec<Item> {
+    let now = background::found(playing);
+    let songs: Vec<&Found> = next.before.iter().chain([&now]).chain(&next.rows).collect();
+    let current = next.before.len();
+    let end = &next.end;
+    let ends = !playing.shuffle
+        && playing.repeat != "track"
+        && !end.last.is_empty()
+        && (playing.context.is_empty() || playing.context == end.context);
+    // By its last two songs, as one alone could also have been queued by hand.
+    let is_last = |&at: &usize| {
+        songs[at].uri == end.last
+            && (end.before_last.is_empty()
+                || at == current
+                || at > 0 && songs[at - 1].uri == end.before_last)
+    };
+    let last = ends
+        .then(|| {
+            let ahead = (current..songs.len()).find(is_last);
+            ahead.or_else(|| (0..current).rev().find(is_last))
+        })
+        .flatten();
+    let repeats = playing.repeat == "context";
+    let mut items = Vec::with_capacity(songs.len() + 1);
+    for (at, song) in songs.iter().enumerate() {
+        let place = match at {
+            _ if at == current => Place::Now,
+            _ if !repeats && last.is_some_and(|last| at > last) => Place::Beyond,
+            _ if at < current => Place::Before,
+            _ => Place::Next,
+        };
+        items.push(Item::Song(place, Box::new((*song).clone())));
+        if last == Some(at) {
+            items.push(Item::End(if repeats {
+                " · repeat is on, so it starts over"
+            } else if at + 1 < songs.len() {
+                " · what follows isn't in it"
+            } else {
+                ""
+            }));
+        }
+    }
+    items
+}
 
 impl Spotify {
     /// The heading's row and how many lines fit under it, above an empty row and the links.
-    fn up_next_room(&self, size: (u16, u16)) -> Option<(u16, usize)> {
+    fn up_next_room(&self, size: (u16, u16)) -> Option<(u16, u16)> {
         self.report.playback.as_ref()?;
         let top = self.player_end(size) + 1;
         let room = size.1.saturating_sub(2).saturating_sub(top + 1);
-        (room >= FEWEST).then(|| (top, usize::from(room)))
+        (room >= FEWEST).then_some((top, room))
     }
 
-    fn up_next(&self) -> Rc<UpNext> {
-        self.up_next.get(self.one_shot, UpNext::load)
-    }
-
-    /// The heading's row, the songs, how many of them show, and whether each takes two lines, with
-    /// its small cover. The file is only read when there is room.
-    pub(super) fn up_next_shown(&self, size: (u16, u16)) -> Option<(u16, Rc<UpNext>, usize, bool)> {
+    /// What of the timeline shows. The file is only read when there is room.
+    pub(super) fn section(&self, size: (u16, u16)) -> Option<Section> {
         let (top, lines) = self.up_next_room(size)?;
-        let next = self.up_next();
-        let playing = &self.report.playback.as_ref()?.uri;
+        let next = self.up_next.get(self.one_shot, UpNext::load);
+        let playing = self.report.playback.as_ref()?;
+        let alone = next.before.is_empty() && next.rows.is_empty();
+        if next.after != playing.uri || alone {
+            return None;
+        }
         // As many songs with covers as the fewest without.
-        let two = size.0 >= COVERS_FROM_WIDTH && lines >= usize::from(FEWEST * thumbs::ROWS);
-        let room = if two {
-            lines / usize::from(thumbs::ROWS)
-        } else {
-            lines
+        let two = size.0 >= COVERS_FROM_WIDTH && lines >= FEWEST * thumbs::ROWS;
+        let mut section = Section {
+            top,
+            two,
+            items: items(&next, playing),
+            name: next.end.name.clone(),
+            shown: Vec::new(),
+            start: 0,
+            furthest: 0,
         };
-        let count = room.min(UP_NEXT).min(next.rows.len());
-        (count > 0 && next.after == *playing).then_some((top, next, count, two))
+        let songs: Vec<usize> = (0..section.items.len())
+            .filter(|&at| matches!(section.items[at], Item::Song(..)))
+            .collect();
+        let fits = lines / if two { thumbs::ROWS } else { 1 };
+        // One or two of those before, as there is room.
+        let lead = match fits {
+            0 | 1 => 0,
+            2..=4 => 1,
+            _ => 2,
+        };
+        section.start = songs[next.before.len().saturating_sub(lead)];
+        let mut used = 0;
+        let fitting = (0..section.items.len()).rev().take_while(|&at| {
+            used += section.height(at);
+            used <= lines
+        });
+        section.furthest = fitting.last().unwrap_or(0).max(section.start);
+        let scrolled = if self.screen.scrolled == playing.uri {
+            self.screen.scroll
+        } else {
+            0
+        };
+        let first = section
+            .start
+            .saturating_add_signed(isize::from(scrolled))
+            .min(section.furthest);
+        let mut y = top + 1;
+        for at in first..section.items.len() {
+            let height = section.height(at);
+            if y + height > top + 1 + lines {
+                break;
+            }
+            section.shown.push((y, at));
+            y += height;
+        }
+        Some(section)
+    }
+
+    /// Scrolls the timeline by one song or line.
+    pub(super) fn scroll_up_next(&mut self, later: bool) {
+        let Some(section) = self.section(self.size) else {
+            return;
+        };
+        let first = section.shown.first().map_or(section.start, |&(_, at)| at);
+        let to = if later {
+            (first + 1).min(section.furthest)
+        } else {
+            first.saturating_sub(1)
+        };
+        // No timeline is near the limits of `i16`.
+        let by = |at: usize| i16::try_from(at).unwrap_or(0);
+        self.screen.scroll = by(to) - by(section.start);
+        self.screen.scrolled = self.uri().to_owned();
+    }
+
+    /// Whether row `y` is of the timeline.
+    pub(super) fn over_up_next(&self, y: u16) -> bool {
+        self.section(self.size)
+            .is_some_and(|section| (section.top..section.end()).contains(&y))
     }
 
     /// Asks for the queue if the one kept is not of this song.
@@ -59,13 +226,15 @@ impl Spotify {
             return;
         }
         let uri = self.uri().to_owned();
-        if uri.is_empty() || self.up_next().after == uri {
+        let kept = self.up_next.get(self.one_shot, UpNext::load);
+        if uri.is_empty() || kept.after == uri {
             return;
         }
         // Noted first, so that the next ticks and other panes don't ask too.
         let asked = UpNext {
             after: uri.clone(),
-            rows: Vec::new(),
+            rows: Vec::with_capacity(UP_NEXT),
+            ..(*kept).clone()
         };
         if store::write(&store::path("upnext.json"), &asked).is_ok() {
             self.up_next.set(asked);
@@ -74,46 +243,71 @@ impl Spotify {
     }
 
     pub(super) fn draw_up_next(&self, frame: &mut Frame) {
-        let size = (frame.width, frame.height);
-        let Some((top, next, count, two)) = self.up_next_shown(size) else {
+        let Some(section) = self.section((frame.width, frame.height)) else {
             return;
         };
-        line(frame, 3, top, "Up next", Style::plain().fg(ACCENT));
-        if two {
-            let thumbs = self.thumbs();
-            let covers = (&*thumbs, self.marks_pictures());
-            let rows = (top + 1..).step_by(usize::from(thumbs::ROWS));
-            for (y, found) in rows.zip(&next.rows[..count]) {
-                Self::draw_song(frame, y, found, covers, None, None);
+        let accent = Style::plain().fg(ACCENT);
+        let dim = Style::plain().dim();
+        line(frame, 3, section.top, "Queue", accent.clone());
+        let thumbs = section.two.then(|| self.thumbs());
+        for &(y, at) in &section.shown {
+            let (place, found) = match &section.items[at] {
+                Item::Song(place, found) => (*place, found),
+                Item::End(more) => {
+                    let says = format!("── End of {}{more} ──", section.name);
+                    line(frame, 3, y, &says, accent.clone());
+                    continue;
+                }
+            };
+            let style = match place {
+                Place::Now => {
+                    frame.print_styled(1, y, "▸", accent.clone());
+                    Some(accent.clone())
+                }
+                Place::Next => None,
+                Place::Before | Place::Beyond => Some(dim.clone()),
+            };
+            if let Some(thumbs) = &thumbs {
+                let covers = (&**thumbs, self.marks_pictures());
+                Self::draw_song(frame, y, found, covers, style, None);
+            } else {
+                let text = columns::queued(found, frame.width);
+                line(frame, 3, y, &text, style.unwrap_or_default());
             }
-            return;
-        }
-        for (y, found) in (top + 1..).zip(&next.rows[..count]) {
-            let text = columns::queued(found, frame.width);
-            line(frame, 3, y, &text, Style::plain());
         }
     }
 
-    /// Opens the queue for a click on the heading, and plays a song that is clicked. `false`
-    /// if it was elsewhere.
+    /// Opens the queue for a click on the heading, and plays a song that is clicked. `false` if it
+    /// was elsewhere.
     pub(super) fn click_up_next(&mut self, y: u16) -> bool {
-        let Some((top, next, count, two)) = self.up_next_shown(self.size) else {
+        let Some(section) = self.section(self.size) else {
             return false;
         };
-        let Some(line) = y.checked_sub(top) else {
-            return false;
-        };
-        if line == 0 {
+        if y == section.top {
             self.player_key("q");
             return true;
         }
-        let tall = if two { thumbs::ROWS } else { 1 };
-        let at = usize::from((line - 1) / tall);
-        if at >= count {
+        let hit = |&&(row, at): &&(u16, usize)| (row..row + section.height(at)).contains(&y);
+        let Some(&(_, at)) = section.shown.iter().find(hit) else {
             return false;
+        };
+        let Item::Song(place, _) = section.items[at] else {
+            return true;
+        };
+        let uris: Vec<&str> = section.items[at..]
+            .iter()
+            .filter_map(|item| match item {
+                Item::Song(_, found) => Some(found.uri.as_str()),
+                Item::End(_) => None,
+            })
+            .take(SENT)
+            .collect();
+        match place {
+            Place::Now => {}
+            // Not in what plays, so there is no place in it to go to.
+            Place::Beyond => self.start(&["songs", &uris.join(",")]),
+            Place::Before | Place::Next => self.jump_to(&uris),
         }
-        let uris: Vec<&str> = next.rows[at..].iter().map(|row| row.uri.as_str()).collect();
-        self.jump_to(&uris);
         true
     }
 }
@@ -122,7 +316,7 @@ impl Spotify {
 mod tests {
     use super::*;
     use crate::{
-        api::{Found, Playback, Source},
+        api::{End, Found, Playback, Source},
         state::{Listing, Report},
         testing,
     };
@@ -168,7 +362,12 @@ mod tests {
             })
             .collect();
         let after = after.to_owned();
-        UpNext { after, rows }.save();
+        UpNext {
+            after,
+            rows,
+            ..UpNext::default()
+        }
+        .save();
     }
 
     /// The rows from the heading on, without the links.
@@ -181,7 +380,7 @@ mod tests {
             (op.y, op.x, spans.collect::<String>())
         };
         let all = frame.ops.iter().map(text);
-        all.skip_while(|(.., text)| text != "Up next").collect()
+        all.skip_while(|(.., text)| text != "Queue").collect()
     }
 
     #[test]
@@ -193,11 +392,12 @@ mod tests {
             let shown = section(&pane);
             // The cover ends above row 19, and without one the status above row 15.
             let top = if columns >= 80 { 20 } else { 16 };
-            assert_eq!(shown[0], (top, 3, "Up next".to_owned()), "{columns}");
+            assert_eq!(shown[0], (top, 3, "Queue".to_owned()), "{columns}");
             // Two lines and a square for each cover from 60 columns, as many songs as fit.
             let (songs, x) = match columns {
-                100 | 80 => (8, 8),
-                60 => (10, 8),
+                // The song that plays takes the first place.
+                100 | 80 => (7, 8),
+                60 => (9, 8),
                 _ => (10, 3),
             };
             let titles: Vec<_> = shown
@@ -222,15 +422,15 @@ mod tests {
     #[test]
     fn takes_as_many_songs_as_fit_and_at_least_three() {
         for (columns, height, songs) in [
-            (60, 22, 3),
+            (60, 22, 2),
             (60, 21, 0),
-            (60, 24, 5),
+            (60, 24, 4),
             // Room for three songs of two lines.
-            (60, 25, 3),
-            (59, 25, 6),
+            (60, 25, 2),
+            (59, 25, 5),
             (100, 25, 0),
-            (100, 26, 3),
-            (100, 60, 10),
+            (100, 26, 2),
+            (100, 60, 12),
         ] {
             let pane = playing(columns, height);
             queued("spotify:track:1", 12);
@@ -241,7 +441,7 @@ mod tests {
         // A short queue shows what there is.
         let pane = playing(50, 30);
         queued("spotify:track:1", 1);
-        assert_eq!(section(&pane).len(), 2);
+        assert_eq!(section(&pane).iter().filter(|(_, x, _)| *x == 3).count(), 3);
     }
 
     #[test]
@@ -327,9 +527,10 @@ mod tests {
         for (y, song) in [
             (19, None),
             (20, None),
-            (21, Some(1)),
-            (24, Some(2)),
-            (26, Some(3)),
+            // The song that plays.
+            (21, None),
+            (23, Some(3)),
+            (26, Some(2)),
         ]
         .into_iter()
         .chain([(27, None)])
@@ -342,7 +543,7 @@ mod tests {
             pane.on_mouse(testing::mouse(MouseKind::Down, 4, y));
             let skip = crate::state::Queue::pop()
                 .map(|words| (words[0].clone(), words[1].split(',').count()));
-            let left = song.map(|number| ("jump".to_owned(), 4 - number));
+            let left = song.map(|songs| ("jump".to_owned(), songs));
             assert_eq!(skip, left, "{y}");
             assert_eq!(pane.screen.view == View::List, y == 20, "{y}");
             if y == 20 {
@@ -350,5 +551,189 @@ mod tests {
                 assert!(Listing::load().loading);
             }
         }
+    }
+
+    fn row(id: &str) -> Found {
+        Found {
+            kind: "song".to_owned(),
+            name: format!("Song {id}"),
+            uri: format!("spotify:track:{id}"),
+            by: "Band".to_owned(),
+            ..Found::default()
+        }
+    }
+
+    const MIX: &str = "spotify:playlist:p";
+
+    /// A pane that plays song `c` of the playlist, after `a` and `b`, with `rows` to come.
+    fn timeline(height: u16, rows: &[&str], change: impl FnOnce(&mut Playback)) -> Spotify {
+        let mut pane = playing(100, height);
+        report(|report| {
+            let mut now = song("spotify:track:c");
+            now.title = "Song c".to_owned();
+            now.context = MIX.to_owned();
+            change(&mut now);
+            report.playback = Some(now);
+        });
+        pane.report = Report::load();
+        UpNext {
+            after: "spotify:track:c".to_owned(),
+            rows: rows.iter().map(|id| row(id)).collect(),
+            before: ["x", "a", "b"].iter().map(|id| row(id)).collect(),
+            end: End {
+                context: MIX.to_owned(),
+                name: "Mix".to_owned(),
+                before_last: "spotify:track:d".to_owned(),
+                last: "spotify:track:e".to_owned(),
+            },
+            ..UpNext::default()
+        }
+        .save();
+        pane
+    }
+
+    /// The titles and marker of the section, from the top.
+    fn titles(pane: &Spotify) -> Vec<String> {
+        section(pane)
+            .into_iter()
+            .filter_map(|(.., text)| {
+                let named = text.find("Song ").map(|at| text[at..at + 6].to_owned());
+                named.or_else(|| text.contains("End of").then_some(text))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn shows_two_songs_before_the_one_that_plays_and_what_follows() {
+        let pane = timeline(34, &["d", "e"], |_| {});
+        assert_eq!(
+            titles(&pane),
+            [
+                "Song a",
+                "Song b",
+                "Song c",
+                "Song d",
+                "Song e",
+                "── End of Mix ──"
+            ]
+        );
+        let marked = section(&pane)
+            .into_iter()
+            .filter(|(_, x, text)| *x == 1 && text == "▸");
+        assert_eq!(marked.count(), 1);
+    }
+
+    #[test]
+    fn marks_the_end_only_where_it_can_be_known() {
+        let marker = |pane: &Spotify| titles(pane).into_iter().find(|text| text.contains("End"));
+        // Past it, with repeat off and on.
+        let pane = timeline(38, &["d", "e", "y"], |_| {});
+        let says = "── End of Mix · what follows isn't in it ──";
+        assert_eq!(marker(&pane).as_deref(), Some(says));
+        assert_eq!(titles(&pane)[5..], [says.to_owned(), "Song y".to_owned()]);
+        let pane = timeline(34, &["d", "e", "a"], |now| {
+            now.repeat = "context".to_owned();
+        });
+        let says = "── End of Mix · repeat is on, so it starts over ──";
+        assert_eq!(marker(&pane).as_deref(), Some(says));
+        // Shuffled, another playlist, repeating one song, or the last song not after its neighbor.
+        for pane in [
+            timeline(34, &["d", "e"], |now| now.shuffle = true),
+            timeline(34, &["d", "e"], |now| {
+                now.context = "spotify:album:z".to_owned();
+            }),
+            timeline(34, &["d", "e"], |now| "track".clone_into(&mut now.repeat)),
+            timeline(34, &["e", "d"], |_| {}),
+        ] {
+            assert_eq!(marker(&pane), None);
+        }
+        // It has ended, and Spotify no longer says what plays.
+        let pane = timeline(34, &[], |now| {
+            now.context = String::new();
+            now.uri = "spotify:track:c".to_owned();
+        });
+        let mut next = UpNext::load();
+        next.before = vec![row("d"), row("e")];
+        next.save();
+        assert_eq!(
+            titles(&pane)[1..3],
+            ["Song e", "── End of Mix · what follows isn't in it ──"]
+        );
+    }
+
+    #[test]
+    fn the_wheel_and_keys_scroll_until_the_song_changes() {
+        // Room for three songs of two lines.
+        let mut pane = timeline(30, &["d", "f", "g"], |_| {});
+        let at_start = ["Song b", "Song c", "Song d"];
+        assert_eq!(titles(&pane), at_start);
+        let wheel = |pane: &mut Spotify, kind, y| pane.on_mouse(testing::mouse(kind, 10, y));
+        wheel(&mut pane, MouseKind::ScrollDown, 22);
+        assert_eq!(titles(&pane), ["Song c", "Song d", "Song f"]);
+        for _ in 0..9 {
+            wheel(&mut pane, MouseKind::ScrollDown, 22);
+        }
+        assert_eq!(titles(&pane), ["Song d", "Song f", "Song g"]);
+        for _ in 0..9 {
+            pane.on_key(testing::key("k"));
+        }
+        assert_eq!(titles(&pane), ["Song x", "Song a", "Song b"]);
+        pane.on_key(testing::key("j"));
+        assert_eq!(titles(&pane), ["Song a", "Song b", "Song c"]);
+        // Not from above the section, such as over the volume.
+        wheel(&mut pane, MouseKind::ScrollDown, 11);
+        assert_eq!(titles(&pane), ["Song a", "Song b", "Song c"]);
+        // Another song brings it back.
+        report(|report| {
+            if let Some(now) = &mut report.playback {
+                now.uri = "spotify:track:d".to_owned();
+                now.title = "Song d".to_owned();
+            }
+        });
+        pane.report = Report::load();
+        let mut next = UpNext::load();
+        next.after = "spotify:track:d".to_owned();
+        next.rows.remove(0);
+        next.before.push(row("c"));
+        next.save();
+        assert_eq!(titles(&pane)[..2], ["Song c", "Song d"]);
+    }
+
+    #[test]
+    fn a_click_jumps_to_a_song_before_or_after_and_not_to_the_one_that_plays() {
+        let started = |y: u16| {
+            let mut pane = timeline(38, &["d", "e", "y"], |_| {});
+            while crate::state::Queue::pop().is_some() {}
+            let before = testing::started().len();
+            pane.on_mouse(testing::mouse(MouseKind::Down, 10, y));
+            let queued = crate::state::Queue::pop().map(|words| words.join(" "));
+            queued.or_else(|| {
+                let new = testing::started().split_off(before);
+                new.first().map(|words| words.join(" "))
+            })
+        };
+        let line = |name: &str| {
+            let pane = timeline(38, &["d", "e", "y"], |_| {});
+            let found = section(&pane)
+                .into_iter()
+                .find(|(.., text)| text.contains(name));
+            found.map_or(0, |(y, ..)| y)
+        };
+        let uris = |ids: &[&str]| {
+            let uris: Vec<String> = ids.iter().map(|id| row(id).uri).collect();
+            uris.join(",")
+        };
+        let from_a = format!("jump {}", uris(&["a", "b", "c", "d", "e", "y"]));
+        assert_eq!(started(line("Song a")), Some(from_a));
+        let from_e = format!("jump {}", uris(&["e", "y"]));
+        // Either line of a row.
+        assert_eq!(started(line("Song e") + 1), Some(from_e));
+        assert_eq!(started(line("Song c")), None);
+        assert_eq!(started(line("End of")), None);
+        // Past the end is no part of the playlist.
+        assert_eq!(
+            started(line("Song y")),
+            Some(format!("songs {}", uris(&["y"])))
+        );
     }
 }

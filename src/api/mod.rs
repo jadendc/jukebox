@@ -8,7 +8,7 @@ mod catalog;
 mod edit;
 mod player;
 
-pub(crate) use catalog::{holds, list, About, Found, Page, Source, Tab};
+pub(crate) use catalog::{end_of, holds, list, played, About, End, Found, Page, Source, Tab};
 pub(crate) use edit::{
     add, check_cover, create, is_saved, remove, rename, reorder, save_details, toggle_saved,
     Details,

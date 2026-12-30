@@ -11,6 +11,7 @@ const KEYS: &[(&str, &str)] = &[
     ("left  right", "seek 10 s, or 15 s in episodes and chapters"),
     ("up down + -", "volume"),
     ("s  x", "shuffle, repeat"),
+    ("j  k  wheel", "scroll the queue under the player"),
     ("d", "devices"),
     ("r", "refresh"),
     ("o", "open in the Spotify app, or on the web"),

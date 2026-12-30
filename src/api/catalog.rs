@@ -372,6 +372,78 @@ fn about(source: &Source) -> Option<About> {
     })
 }
 
+/// Where the music of a playlist, album or Liked Songs ends, in Spotify's own order.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct End {
+    pub(crate) context: String,
+    pub(crate) name: String,
+    /// The last song, and the one before it, which is empty without one.
+    pub(crate) last: String,
+    pub(crate) before_last: String,
+}
+
+/// The songs played last, the oldest first. Spotify leaves out what was skipped early.
+pub(crate) fn played() -> Result<Vec<Found>, Error> {
+    let url = format!("{API}/me/player/recently-played?limit={PLAYED}");
+    let body = send("GET", &url, None)?;
+    let mut rows = library_page(&body, Some("track"), 0, PLAYED).rows;
+    rows.reverse();
+    Ok(rows)
+}
+
+/// The name of a playlist, album or Liked Songs, and its last two songs. They are left empty where
+/// there is no order to end, or it may not be read.
+pub(crate) fn end_of(context: &str) -> Result<End, Error> {
+    let mut end = End {
+        context: context.to_owned(),
+        ..End::default()
+    };
+    match last_two(context, &mut end) {
+        Ok(()) | Err(Error::Other(_)) => Ok(end),
+        Err(err) => Err(err),
+    }
+}
+
+fn last_two(context: &str, end: &mut End) -> Result<(), Error> {
+    let get = |path: String| send("GET", &format!("{API}/{path}"), None);
+    let total = |body: &Value| body["total"].as_u64().unwrap_or_default();
+    let (name, songs, count) = if context.ends_with(":collection") {
+        let count = total(&get("me/tracks?limit=1".to_owned())?);
+        ("Liked Songs".to_owned(), "me/tracks?".to_owned(), count)
+    } else if context.starts_with("spotify:album:") {
+        let album = get(format!("albums/{}", id(context)))?;
+        let songs = format!("albums/{}/tracks?", id(context));
+        (text(&album["name"]), songs, total(&album["tracks"]))
+    } else if context.contains(":playlist:") {
+        let playlist = format!("playlists/{}", id(context));
+        let name = text(&get(format!("{playlist}?fields=name"))?["name"]);
+        let count = total(&get(format!("{playlist}/items?fields=total&limit=1"))?);
+        let songs = format!("{playlist}/items?fields=items(item(uri))&");
+        (name, songs, count)
+    } else {
+        return Ok(());
+    };
+    let offset = count.saturating_sub(2);
+    let body = get(format!("{songs}limit=2&offset={offset}"))?;
+    let mut uris = body["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|one| {
+            let song = [&one["item"], &one["track"], one];
+            song.iter().find_map(|song| song["uri"].as_str())
+        })
+        .rev();
+    uris.next().unwrap_or_default().clone_into(&mut end.last);
+    uris.next()
+        .unwrap_or_default()
+        .clone_into(&mut end.before_last);
+    end.name = name;
+    Ok(())
+}
+
+/// The most songs asked for that played before.
+const PLAYED: u32 = 10;
 /// The pages of a playlist or album that are looked through for a song.
 const PAGES_LOOKED_THROUGH: u32 = 4;
 

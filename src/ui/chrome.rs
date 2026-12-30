@@ -655,11 +655,17 @@ mod tests {
             })
             .collect();
         let after = "spotify:track:1".to_owned();
-        crate::state::UpNext { after, rows }.save();
+        crate::state::UpNext {
+            after,
+            rows,
+            ..Default::default()
+        }
+        .save();
         pane.on_resize(100, 30);
         pane.on_resize(100, 30);
         assert_eq!(asked().len(), 1);
-        assert_eq!(asked()[0].len(), 4);
+        // The song that plays is listed first, and has no cover here.
+        assert_eq!(asked()[0].len(), 3);
         // One line each in a narrow pane.
         pane.on_resize(50, 30);
         assert_eq!(asked().len(), 1);

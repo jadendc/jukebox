@@ -111,6 +111,11 @@ struct Screen {
     /// Playlists that the song was just added to, so that a second Enter doesn't add it again.
     #[serde(default)]
     added: Vec<String>,
+    /// How far the timeline is scrolled, and the song during which it was.
+    #[serde(default)]
+    scroll: i16,
+    #[serde(default)]
+    scrolled: String,
     /// The mouse was pressed on the volume slider and hasn't been let go.
     #[serde(default)]
     dragging: bool,
@@ -273,12 +278,12 @@ impl Spotify {
                 (list, self.list_thumbs(&listing))
             }
             View::Player => {
-                let Some((_, shown, count, true)) = self.up_next_shown(self.size) else {
+                let Some(section) = self.section(self.size) else {
                     return;
                 };
-                next = shown;
-                let urls = next.rows[..count].iter().map(|row| row.image.as_str());
-                (format!("next {}", next.after), urls.collect())
+                next = section;
+                let list = format!("next {}", self.uri());
+                (list, next.covers())
             }
             _ => return,
         };

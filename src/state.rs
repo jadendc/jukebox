@@ -4,7 +4,7 @@
 #![allow(clippy::redundant_pub_crate)]
 
 use crate::{
-    api::{About, Found, Page, Playback, Source},
+    api::{About, End, Found, Page, Playback, Source},
     store::{self, Lock},
     thumbs,
 };
@@ -230,11 +230,20 @@ impl Listing {
 
 /// What plays after the song, as last asked for. It has a file of its own, so that it can't disturb
 /// the list on screen.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(crate) struct UpNext {
     /// The song that played when this was asked for.
     pub(crate) after: String,
     pub(crate) rows: Vec<Found>,
+    /// What played before it, the oldest first.
+    #[serde(default)]
+    pub(crate) before: Vec<Found>,
+    /// The song itself, to be the one before the next.
+    #[serde(default)]
+    pub(crate) now: Found,
+    /// Where what plays ends.
+    #[serde(default)]
+    pub(crate) end: End,
 }
 
 impl UpNext {
@@ -244,6 +253,13 @@ impl UpNext {
 
     pub(crate) fn save(&self) {
         let _ = store::write(&store::path("upnext.json"), self);
+    }
+
+    /// Has it asked for again, but keeps what played.
+    pub(crate) fn stale() {
+        let mut kept = Self::load();
+        kept.after.clear();
+        kept.save();
     }
 
     /// Has it asked for again, when a player next wants it.
