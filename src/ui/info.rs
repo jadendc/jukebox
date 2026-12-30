@@ -13,6 +13,7 @@ use crate::{
     cover::{self, Cover},
     desktop,
     info::{self, Info as Page},
+    store::now_ms,
 };
 use rexkit_block::{
     widgets::{truncate, width},
@@ -30,6 +31,10 @@ const LABEL: usize = 12;
 const PHOTO: usize = cover::COLUMNS as usize / 2 + 1;
 /// Lines scrolled by one turn of the wheel.
 const WHEEL: isize = 3;
+/// The times that a busy `MusicBrainz` is asked again while its page is open, and how long after
+/// the wait that it asked for the first one comes. Each takes twice as long as the one before.
+const RETRIES: u8 = 3;
+const RETRY_MS: u64 = 4000;
 
 struct Piece {
     x: u16,
@@ -188,7 +193,7 @@ fn layout(uri: &str, kept: Option<Page>, (columns, height): (u16, u16)) -> Layou
     if !page.problem.is_empty() {
         facts.at += 1;
         facts.text(0, &page.problem, &Style::plain().bold(), None);
-        facts.link(0, "retry (r)", "retry:", "");
+        facts.link(0, "try again (r)", "retry:", "");
     }
     if !artist {
         facts.spotify("On Spotify:", uri);
@@ -257,11 +262,26 @@ impl Spotify {
 
     /// Asks for the page that shows, unless all of it is kept, and was asked with what is on now.
     pub(super) fn want_info(&mut self) {
+        self.screen.retries = 0;
         let uri = self.page_uri().to_owned();
         let kept = info::load(&uri);
         if !uri.is_empty() && !kept.is_some_and(|page| page.whole && page.asked == info::may_ask())
         {
             self.start(&["info", &uri]);
+        }
+    }
+
+    /// Asks again for a page that found `MusicBrainz` busy, once that is due.
+    pub(super) fn want_retry(&mut self) {
+        if self.screen.retries >= RETRIES {
+            return;
+        }
+        let uri = self.page_uri().to_owned();
+        let wait = RETRY_MS << self.screen.retries;
+        let due = |page: &Page| page.problem == info::BUSY && now_ms() >= page.again_at_ms + wait;
+        // Not while the one before is under way.
+        if info::load(&uri).is_some_and(|page| due(&page)) && self.try_start(&["info", &uri]) {
+            self.screen.retries += 1;
         }
     }
 
@@ -800,5 +820,43 @@ mod tests {
         assert_eq!(lines("ab cd efghij k", 4), ["ab", "cd", "efgh", "ij k"]);
         assert_eq!(lines("", 4), [""]);
         assert_eq!(lines("日本", 1), ["日", "本"]);
+    }
+
+    #[test]
+    fn a_busy_page_is_asked_again_a_few_times_while_it_is_open() {
+        let mut pane = playing(&[("The Band", ARTIST)]);
+        let busy = |again_at_ms| {
+            let said = Page {
+                uri: TRACK.to_owned(),
+                problem: info::BUSY.to_owned(),
+                asked: info::may_ask(),
+                again_at_ms,
+                ..Page::default()
+            };
+            assert!(store::write(&store::path("info.json"), &[said]).is_ok());
+        };
+        busy(0);
+        pane.open_info(TRACK);
+        let asked = || {
+            let started = testing::started().into_iter();
+            started.filter(|words| words[0] == "info").count()
+        };
+        // Not before the wait is over.
+        busy(now_ms() + 60_000);
+        crate::once::forget();
+        pane.on_tick(1000);
+        assert_eq!(asked(), 1);
+        busy(0);
+        for _ in 0..10 {
+            crate::once::forget();
+            pane.on_tick(1000);
+        }
+        assert_eq!(asked(), 1 + usize::from(RETRIES));
+        // Asked for by hand, it starts over.
+        crate::once::forget();
+        pane.on_key(testing::key("r"));
+        crate::once::forget();
+        pane.on_tick(1000);
+        assert_eq!(asked(), 3 + usize::from(RETRIES));
     }
 }

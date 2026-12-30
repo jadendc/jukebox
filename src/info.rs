@@ -40,6 +40,8 @@ const LONGEST_MS: u64 = 16_000;
 /// What shows while it is asked again, and once that is given up.
 const RETRYING: &str = "MusicBrainz is busy, retrying…";
 pub(crate) const BUSY: &str = "MusicBrainz is busy.";
+/// The most answers of `MusicBrainz` kept for a page that isn't whole yet.
+const ANSWERS: usize = 8;
 /// The most pages kept.
 const KEPT: usize = 30;
 /// The most characters of a biography.
@@ -72,6 +74,9 @@ pub(crate) struct Info {
     /// Which of `MusicBrainz` and Wikipedia were on when it was asked.
     #[serde(default)]
     pub(crate) asked: (bool, bool),
+    /// When a busy `MusicBrainz` may be asked again.
+    #[serde(default)]
+    pub(crate) again_at_ms: u64,
 }
 
 impl Info {
@@ -154,10 +159,49 @@ pub(crate) fn fetch(uri: &str) {
         artist(&mut info, &id)
     };
     match done {
-        Ok(()) => info.whole = true,
-        Err(why) => info.problem = why,
+        Ok(()) => {
+            info.whole = true;
+            let _ = std::fs::remove_file(store::path("answers.json"));
+        }
+        Err(why) => {
+            // What was found before stays, where this time got less far.
+            if let Some(before) = load(uri).filter(|page| page.facts.len() > info.facts.len()) {
+                info = Info {
+                    asked: info.asked,
+                    whole: false,
+                    ..before
+                };
+            }
+            if why == BUSY {
+                let from: u64 = store::read(&store::path("musicbrainz.json")).unwrap_or_default();
+                info.again_at_ms = from.max(now_ms());
+            }
+            info.problem = why;
+        }
     }
     keep(&info);
+}
+
+/// Shows what there is while more is asked for, unless the page kept has more already.
+fn show(info: &Info) {
+    if load(&info.uri).is_none_or(|kept| kept.facts.len() <= info.facts.len()) {
+        keep(info);
+    }
+}
+
+/// `musicbrainz`, but not asked again for what it already answered to a page that then failed.
+fn remembered(path: &str) -> Result<Option<Value>, String> {
+    let file = store::path("answers.json");
+    let kept = || store::read::<Vec<(String, Value)>>(&file).unwrap_or_default();
+    if let Some((_, answer)) = kept().into_iter().find(|(asked, _)| asked == path) {
+        return Ok(Some(answer).filter(|answer| !answer.is_null()));
+    }
+    let answer = musicbrainz(path)?;
+    let mut all = kept();
+    all.push((path.to_owned(), answer.clone().unwrap_or_default()));
+    let spare = all.len().saturating_sub(ANSWERS);
+    let _ = store::write(&file, &all[spare..].to_vec());
+    Ok(answer)
 }
 
 fn spotify(path: &str) -> Result<Value, String> {
@@ -289,7 +333,7 @@ fn matching(found: &Value, sought: &Sought<'_>, by_isrc: bool) -> Option<String>
 fn recording(isrc: &str, sought: &Sought<'_>) -> Result<Option<String>, String> {
     if !isrc.is_empty() {
         let path = format!("isrc/{}?inc=artist-credits", encode(isrc));
-        let found = musicbrainz(&path)?;
+        let found = remembered(&path)?;
         if let Some(id) = found.and_then(|found| matching(&found, sought, true)) {
             return Ok(Some(id));
         }
@@ -303,7 +347,7 @@ fn recording(isrc: &str, sought: &Sought<'_>) -> Result<Option<String>, String> 
         quoted(sought.title),
         quoted(artist)
     );
-    let found = musicbrainz(&format!("recording?query={}&limit=25", encode(&query)))?;
+    let found = remembered(&format!("recording?query={}&limit=25", encode(&query)))?;
     Ok(found.and_then(|found| matching(&found, sought, false)))
 }
 
@@ -380,7 +424,7 @@ fn song(info: &mut Info, id: &str) -> Result<(), String> {
     let explicit: Vec<String> = explicit.map(str::to_owned).into_iter().collect();
     info.told("Explicit", &explicit);
     // What Spotify says shows while MusicBrainz is asked.
-    keep(info);
+    show(info);
     if !info.asked.0 {
         info.heading("MusicBrainz");
         info.fact("Credits", "off: press , to turn MusicBrainz on", "");
@@ -394,7 +438,7 @@ fn song(info: &mut Info, id: &str) -> Result<(), String> {
     };
     let isrc = text(&song["external_ids"]["isrc"]);
     let recording = match recording(&isrc, &sought)? {
-        Some(id) => musicbrainz(&format!(
+        Some(id) => remembered(&format!(
             "recording/{id}?inc=artist-rels+work-rels+work-level-rels"
         ))?,
         None => None,
@@ -433,7 +477,7 @@ fn artist(info: &mut Info, id: &str) -> Result<(), String> {
     }
     let albums = format!("albums:spotify:artist:{id}");
     info.fact("Albums", "on Spotify", &albums);
-    keep(info);
+    show(info);
     if !info.asked.0 {
         info.heading("Facts");
         info.fact("More", "off: press , to turn MusicBrainz on", "");
@@ -444,13 +488,13 @@ fn artist(info: &mut Info, id: &str) -> Result<(), String> {
 
     let link = desktop::link(&info.uri).unwrap_or_default();
     let path = format!("url?resource={}&inc=artist-rels", encode(&link));
-    let found = musicbrainz(&path)?.unwrap_or_default();
+    let found = remembered(&path)?.unwrap_or_default();
     let mbid = list(&found["relations"]).find_map(|one| one["artist"]["id"].as_str());
     info.heading("From MusicBrainz");
     let known = match mbid {
         Some(mbid) => {
             let inc = "url-rels+artist-rels+genres";
-            musicbrainz(&format!("artist/{}?inc={inc}", encode(mbid)))?
+            remembered(&format!("artist/{}?inc={inc}", encode(mbid)))?
         }
         None => None,
     };
@@ -781,6 +825,35 @@ mod tests {
         let from: u64 = store::read(&store::path("musicbrainz.json")).unwrap_or_default();
         assert!(from > now_ms() + 60_000);
         assert!(AGENT.ends_with("( https://github.com/ZBGC/rexkit-examples )"));
+    }
+
+    #[test]
+    fn asking_again_goes_on_from_what_was_answered_and_keeps_what_shows() {
+        testing::login();
+        allow(true, true);
+        track("US1");
+        testing::reply(200, &found("So Long", "The Band", 200_000));
+        for _ in 0..TRIES {
+            testing::reply(503, "");
+        }
+        fetch(TRACK);
+        let info = load(TRACK).unwrap_or_default();
+        assert_eq!(info.problem, BUSY);
+        assert!(info.again_at_ms >= now_ms());
+        // Spotify fails this time, and what was found stays.
+        testing::reply(500, "");
+        fetch(TRACK);
+        assert_eq!(value(&load(TRACK).unwrap_or_default(), "Album"), "First");
+        let before = urls().len();
+        track("US1");
+        testing::reply(200, CREDITS);
+        fetch(TRACK);
+        let info = load(TRACK).unwrap_or_default();
+        assert!(info.whole, "{}", info.problem);
+        assert_eq!(value(&info, "Writer"), "Wes");
+        // The song by its ISRC was answered already.
+        assert_eq!(urls().len(), before + 2);
+        assert!(!store::path("answers.json").exists());
     }
 
     #[test]

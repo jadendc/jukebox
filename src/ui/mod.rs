@@ -167,6 +167,9 @@ struct Screen {
     page_top: u16,
     #[serde(default)]
     picked: usize,
+    /// The times that a busy `MusicBrainz` was asked again for the page that shows.
+    #[serde(default)]
+    retries: u8,
     #[serde(default)]
     setting: usize,
     #[serde(default)]
@@ -770,7 +773,8 @@ impl RexBlock for Spotify {
                 self.want_app();
                 self.want_up_next();
             }
-            View::Player | View::List | View::Info | View::Settings => {}
+            View::Info => self.want_retry(),
+            View::Player | View::List | View::Settings => {}
         }
         if self.screen.lyrics_open {
             self.want_lyrics();
