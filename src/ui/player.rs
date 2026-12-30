@@ -579,7 +579,7 @@ impl Spotify {
             }
             return;
         }
-        if event.kind != MouseKind::Down {
+        if self.up_next_bar(event) || event.kind != MouseKind::Down {
             return;
         }
         let rows = rows(self.body().1);

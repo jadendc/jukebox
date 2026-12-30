@@ -40,12 +40,14 @@ mod player;
 mod previous;
 mod range;
 mod recent;
+mod scrollbar;
 mod seek;
 mod select;
 mod settings;
 mod shelf;
 mod sidebar;
 mod start;
+mod table;
 mod tabs;
 mod tint;
 mod tour;
@@ -189,6 +191,12 @@ struct Screen {
     scroll: i16,
     #[serde(default)]
     scrolled: String,
+    /// The songs before the one that plays show, and aren't folded into one line.
+    #[serde(default)]
+    earlier: bool,
+    /// The mouse was pressed on a scrollbar and hasn't been let go.
+    #[serde(default)]
+    scrolling: bool,
     /// The pages of songs and artists opened one from another, the one that shows last.
     #[serde(default)]
     pages: Vec<String>,

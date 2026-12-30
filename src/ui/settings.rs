@@ -263,7 +263,7 @@ impl Spotify {
             row(Key::Contrast, "High contrast", switch(now.high_contrast), &["White on black, and no dim text."]),
             row(Key::Plain, "Plain symbols", switch(now.plain), &["ASCII in place of special glyphs."]),
             row(Key::Labels, "Words on buttons", switch(now.labels), &[]),
-            row(Key::Compact, "Compact rows", switch(now.compact), &["One line each, without covers."]),
+            row(Key::Compact, "Compact rows", switch(now.compact), &["One line each, without covers. The compact layout always does."]),
             row(Key::BigTargets, "Bigger click targets", switch(now.big_targets), &["Room between rows, and a click beside or below a button counts."]),
             row(Key::Pictures, "Pictures", switch(cover::pictures()), &["Real pictures where Rex can show them."]),
         ]

@@ -11,7 +11,9 @@
 use super::{
     accent,
     chrome::{clicked, quiet_fill},
-    columns, line, Spotify, View,
+    columns, line,
+    list::TEXT_X,
+    scrollbar, table, Spotify, View,
 };
 use crate::{
     api::{Found, Playback, Window},
@@ -21,7 +23,10 @@ use crate::{
     store::{self, now_ms},
     thumbs,
 };
-use rexkit_block::{widgets::width, Frame, Style};
+use rexkit_block::{
+    widgets::{truncate, width},
+    Frame, MouseEvent, Style,
+};
 
 /// From this width, songs may have small covers.
 const COVERS_FROM_WIDTH: u16 = 60;
@@ -31,6 +36,8 @@ const FEWEST: u16 = 3;
 const NEARLY: usize = 12;
 /// The most songs that a click has played one after another.
 const SENT: usize = 30;
+/// From this many lines, columns have their names, and sections a heading and a row before it.
+const HEADED: u16 = 10;
 /// The button back to the song that plays, the roomy one first.
 const JUMP: [&str; 2] = [" jump to now ", " now "];
 
@@ -52,6 +59,10 @@ pub(super) enum Item {
     Shuffled,
     /// After the last song that was sent, of a list with more.
     Stops,
+    /// The line that the songs before fold into, with how many they are.
+    Earlier(usize),
+    Heading(&'static str),
+    Gap,
 }
 
 /// The part of the timeline that shows.
@@ -71,6 +82,10 @@ pub(super) struct Section {
     furthest: usize,
     /// Whether it was scrolled from where it starts.
     away: bool,
+    /// The first row of the items and how many lines they may take.
+    rows: (u16, u16),
+    /// The columns, where songs have them.
+    plan: Option<table::Plan>,
 }
 
 impl Section {
@@ -105,6 +120,11 @@ impl Section {
             Item::Song(..) if self.two => thumbs::ROWS,
             _ => 1,
         }
+    }
+
+    /// Whether the columns have their names, in a row between the heading and the items.
+    const fn head(&self) -> bool {
+        self.rows.0 > self.top + 1
     }
 
     /// The first row below it.
@@ -143,6 +163,44 @@ fn around<'a>(next: &'a UpNext, playing: &Playback) -> Option<&'a Window> {
         .iter()
         .any(|row| row.at == window.at && row.uri == playing.uri);
     (held && (playing.context.is_empty() || playing.context == window.context)).then_some(window)
+}
+
+/// Folds the songs before the one that plays into a line, which `open` keeps above them, and parts
+/// the sections where there is room.
+fn arrange(items: &mut Vec<Item>, open: bool, roomy: bool) {
+    let earlier = items
+        .iter()
+        .take_while(|item| matches!(item, Item::Song(Place::Before, _)))
+        .count();
+    if earlier > 0 {
+        if !open {
+            items.drain(..earlier);
+        }
+        items.insert(0, Item::Earlier(earlier));
+    }
+    if !roomy {
+        return;
+    }
+    let mut parted = Vec::new();
+    let mut next = false;
+    for item in items.drain(..) {
+        let heading = match item {
+            Item::Song(Place::Now, _) => Some(Some("Now playing")),
+            Item::Song(Place::Next, _) if !next => Some(Some("Next up")),
+            // These have a line of their own that says what they are.
+            Item::Shuffled | Item::End(_) => Some(None),
+            _ => None,
+        };
+        next |= matches!(item, Item::Song(Place::Next, _) | Item::Shuffled);
+        if let Some(heading) = heading {
+            if !parted.is_empty() {
+                parted.push(Item::Gap);
+            }
+            parted.extend(heading.map(Item::Heading));
+        }
+        parted.push(item);
+    }
+    *items = parted;
 }
 
 /// What shows, from the top: the songs before the one that plays, it, and those after.
@@ -223,14 +281,29 @@ impl Spotify {
         if next.after != playing.uri {
             return None;
         }
-        let items = items(&next, playing, size.0);
+        let mut items = items(&next, playing, size.0);
         if items.len() < 2 {
             return None;
         }
+        let modern = table::on();
+        let roomy_rows = modern && lines >= HEADED;
+        if modern {
+            arrange(&mut items, self.screen.earlier, roomy_rows);
+        }
+        let head = roomy_rows && size.0 >= columns::NARROW;
+        let below = top + 1 + u16::from(head);
+        let lines = lines - u16::from(head);
         // As many songs with covers as the fewest without.
         let roomy = size.0 >= COVERS_FROM_WIDTH && lines >= FEWEST * thumbs::ROWS;
-        let now = crate::settings::get();
-        let two = roomy && !now.compact && !now.low_power;
+        let two = roomy && !crate::settings::get().one_line();
+        let plan = modern.then(|| {
+            let room = size.0.saturating_sub(if two { TEXT_X } else { 3 } + 1);
+            let songs = items.iter().filter_map(|item| match item {
+                Item::Song(_, found) => Some(&**found),
+                _ => None,
+            });
+            table::plan(usize::from(room), two, songs)
+        });
         let mut section = Section {
             top,
             two,
@@ -241,6 +314,8 @@ impl Spotify {
             start: 0,
             furthest: 0,
             away: false,
+            rows: (below, lines),
+            plan,
         };
         let songs: Vec<usize> = (0..section.items.len())
             .filter(|&at| matches!(section.items[at], Item::Song(..)))
@@ -255,7 +330,12 @@ impl Spotify {
         };
         let now = |&at: &usize| matches!(section.items[at], Item::Song(Place::Now, _));
         let current = songs.iter().position(now).unwrap_or(0);
-        section.start = songs[current.saturating_sub(lead)];
+        // From the very top where that leaves out no song, for the line of the earlier ones.
+        section.start = if modern && current <= lead {
+            0
+        } else {
+            songs[current.saturating_sub(lead)]
+        };
         let mut used = 0;
         let fitting = (0..section.items.len()).rev().take_while(|&at| {
             used += section.height(at);
@@ -272,10 +352,10 @@ impl Spotify {
             .saturating_add_signed(isize::from(scrolled))
             .min(section.furthest);
         section.away = first != section.start;
-        let mut y = top + 1;
+        let mut y = below;
         for at in first..section.items.len() {
             let height = section.height(at);
-            if y + height > top + 1 + lines {
+            if y + height > below + lines {
                 break;
             }
             section.shown.push((y, at));
@@ -322,6 +402,26 @@ impl Spotify {
         if later && to + NEARLY >= section.items.len() {
             self.want_more();
         }
+    }
+
+    /// Scrolls for a press or drag on the scrollbar. `false` if the event is not for it.
+    pub(super) fn up_next_bar(&mut self, event: &MouseEvent) -> bool {
+        let Some(section) = self.section(self.body()) else {
+            return false;
+        };
+        let (page, all) = (section.shown.len(), section.items.len());
+        let total = section.furthest + page;
+        let x = self.body().0;
+        let Some(first) = self.scrollbar_mouse(event, x, section.rows, page, total.min(all)) else {
+            return false;
+        };
+        let by = |at: usize| i16::try_from(at).unwrap_or(0);
+        self.screen.scroll = by(first) - by(section.start);
+        self.screen.scrolled = self.uri().to_owned();
+        if first + NEARLY >= all {
+            self.want_more();
+        }
+        true
     }
 
     /// Asks for the songs after the last one kept of the playlist or album, if it has more.
@@ -398,17 +498,53 @@ impl Spotify {
             frame.print_styled(x, section.top, label, accent.clone());
         }
         let thumbs = section.two.then(|| self.thumbs());
+        let x = if section.two { TEXT_X } else { 3 };
+        if let (true, Some(plan)) = (section.head(), &section.plan) {
+            for (at, name, _) in table::heads(plan, x) {
+                frame.print_styled(at, section.top + 1, name, dim.clone());
+            }
+        }
+        let (all, page) = (section.items.len(), section.shown.len());
+        let total = (section.furthest + page).min(all);
+        let scrolls = section.plan.is_some() && total > page;
+        let end = frame.width - u16::from(scrolls);
+        let bold = Style::plain().bold();
         for &(y, at) in &section.shown {
             let marker = match &section.items[at] {
                 Item::Song(place, found) => Ok((*place, found)),
-                Item::End(more) => Err(format!("── End of {}{more} ──", section.name)),
-                Item::Shuffled => Err("Up next · shuffled".to_owned()),
-                Item::Stops => Err("── Stops here · click a song below to go on ──".to_owned()),
+                Item::End(more) => Err((
+                    format!("── End of {}{more} ──", section.name),
+                    accent.clone(),
+                )),
+                Item::Shuffled => Err((
+                    "Up next · shuffled".to_owned(),
+                    section
+                        .plan
+                        .as_ref()
+                        .map_or_else(|| accent.clone(), |_| bold.clone()),
+                )),
+                Item::Stops => Err((
+                    "── Stops here · click a song below to go on ──".to_owned(),
+                    accent.clone(),
+                )),
+                Item::Earlier(songs) => {
+                    let mark = if self.screen.earlier { "▾" } else { "▸" };
+                    let of = if section.shuffled {
+                        format!(" in {}", section.name)
+                    } else {
+                        String::new()
+                    };
+                    let s = if *songs == 1 { "" } else { "s" };
+                    let says = format!("{mark} Earlier{of} · {songs} song{s}");
+                    Err((says, accent.clone()))
+                }
+                Item::Heading(says) => Err(((*says).to_owned(), bold.clone())),
+                Item::Gap => continue,
             };
             let (place, found) = match marker {
                 Ok(song) => song,
-                Err(says) => {
-                    line(frame, 3, y, &says, accent.clone());
+                Err((says, style)) => {
+                    line(frame, 3, y, &says, style);
                     continue;
                 }
             };
@@ -422,11 +558,31 @@ impl Spotify {
             };
             if let Some(thumbs) = &thumbs {
                 let covers = (&**thumbs, self.marks_pictures());
-                Self::draw_song(frame, y, found, covers, style, None);
+                if let Some(plan) = &section.plan {
+                    let room = usize::from(frame.width.saturating_sub(TEXT_X + 1));
+                    let who = truncate(&table::who(found), plan[0].2.min(room));
+                    let lines = (table::text(plan, found), who);
+                    Self::draw_covered(frame, y, found, covers, lines, (style, None));
+                } else {
+                    Self::draw_song(frame, y, found, covers, style, None);
+                }
             } else {
-                let text = columns::queued(found, frame.width);
+                let text = section.plan.as_ref().map_or_else(
+                    || columns::queued(found, frame.width),
+                    |plan| table::text(plan, found),
+                );
                 line(frame, 3, y, &text, style.unwrap_or_default());
             }
+            if section.plan.is_some() && place == Place::Now {
+                let fill = quiet_fill().fg(crate::ui::accent());
+                for y in y..y + section.height(at) {
+                    table::bar(frame, y, &fill, false, section.two, end);
+                }
+            }
+        }
+        if scrolls {
+            let first = section.shown.first().map_or(0, |&(_, at)| at);
+            scrollbar::draw(frame, section.rows, first, page, total);
         }
     }
 
@@ -468,10 +624,20 @@ impl Spotify {
             self.player_key(if back { "u" } else { "q" });
             return true;
         }
+        if section.head() && y == section.top + 1 {
+            return true;
+        }
         let hit = |&&(row, at): &&(u16, usize)| (row..row + section.height(at)).contains(&y);
         let Some(&(_, at)) = section.shown.iter().find(hit) else {
             return false;
         };
+        if let Item::Earlier(_) = section.items[at] {
+            self.screen.earlier = !self.screen.earlier;
+            // Opened, they show from the first, and "jump to now" goes back.
+            self.screen.scroll = if self.screen.earlier { i16::MIN } else { 0 };
+            self.screen.scrolled = self.uri().to_owned();
+            return true;
+        }
         let Item::Song(place, ref clicked) = section.items[at] else {
             return true;
         };
@@ -482,7 +648,7 @@ impl Spotify {
             .iter()
             .filter_map(|item| match item {
                 Item::Song(_, found) => Some(found.uri.as_str()),
-                Item::End(_) | Item::Shuffled | Item::Stops => None,
+                _ => None,
             })
             .take(SENT)
             .collect();
