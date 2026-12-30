@@ -76,7 +76,9 @@ On any screen, `<` goes back to the screen seen before and `>` forward again, as
 | `o` | Open in the Spotify app, or on the web |
 | `y` | Copy the link |
 | `Y` | Copy "Artist - Song" and the link |
-| `z` | Sleep timer: off, 15, 30, 45, 60 minutes |
+| `z` | Sleep timer: off, 15, 30, 45, 60 minutes, end of the song, end of the album |
+| `0` to `9` | Seek to 0% to 90% of the song. Also in lists and on pages, but not while typing or in the settings |
+| `U` | Back to what played before, at the spot where you left it (also in the actions menu) |
 | `l` | Lyrics, over any screen |
 | `h` | History |
 | `u` | Back to the playlist, album or Liked Songs that plays, at the song playing or last picked (also `‹ Back to …` above the queue) |
@@ -113,6 +115,7 @@ On the volume slider, `♪ ━━━━━●───── − 60% +`, click o
 | `x` | In a playlist: remove the song (press twice). Every copy of it goes |
 | `[`, `]` | In a playlist: move the song up or down, when it isn't sorted or filtered |
 | `z` | Sleep timer |
+| `r` | Try again, when a list failed to load (or click the message) |
 | `P` | In your library: pin the playlist to the top, or unpin it |
 | down, `x` | On the empty Search screen: go to the recent searches, forget the selected one |
 
@@ -144,7 +147,8 @@ Unfollowing a playlist of your own is how Spotify deletes it.
 - The queue, and a choice of device. A tall player also lists the songs around the one that plays (`▸`): those of the playlist, album or Liked Songs, in its own order and numbered. Scroll with the wheel or `j` and `k`; it returns when the song changes, or at once with `jump to now` beside the heading or the `Home` key. Click a song to play it, or the heading to open the queue. A line marks where the list ends, when its last song shows. With shuffle on, the songs before stay in the list's order under "Earlier in …", and what follows is the queue, under "Up next · shuffled"; without a playlist or album, only the queue shows. A song picked from the queue, there or in its list, plays at once: within the playlist or album if that has it, and else followed by the songs listed after it.
 - A song from a playlist or album plays within it, and a liked one within Liked Songs. Recently played, top songs, and episodes go on with the next 50 of their list; under the player the whole list shows around the song, and a click there sends the 50 from it.
 - Episodes go on from where you left them.
-- A sleep timer that pauses the music.
+- A sleep timer that pauses the music after some minutes, or at the end of the song or the album (the run of songs from it). With "Fade out on sleep" on, the volume goes down first and comes back once paused.
+- What a key did is said in a few words, dots move while something loads, and when Spotify can't be reached the pane says how old what it shows is; `r` or a click tries again.
 
 In the edit form, `tab`, up and down move between fields, `space` changes public or private, `enter` saves and `esc` cancels. A cover is the full path of a JPEG file (`~` and quotes are fine), up to 192 KB. A description can't be emptied here. Opened from your library, the form doesn't know the description or who sees the playlist, and keeps them unless you set them.
 

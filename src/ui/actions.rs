@@ -50,7 +50,7 @@ impl Spotify {
             return self.play_selected();
         }
         match found.kind.as_str() {
-            "device" => self.move_to(&found.uri),
+            "device" => self.move_to(&found.uri, &found.name),
             "playlist" => self.open(Source::Playlist {
                 uri: found.uri,
                 name: found.name,
@@ -87,7 +87,7 @@ impl Spotify {
             return;
         };
         if found.kind == "device" {
-            return self.move_to(&found.uri);
+            return self.move_to(&found.uri, &found.name);
         }
         // A line that only says something.
         if found.uri.is_empty() && found.opens.is_none() {
@@ -110,6 +110,8 @@ impl Spotify {
                 let at = before
                     .filter(|&&at| !listing.rows[at].uri.is_empty())
                     .count();
+                // Before the list takes the place of the one held for what plays.
+                self.keep_before();
                 // Sorted or filtered, the pages after these aren't what follows.
                 let next = listing.next.filter(|_| !self.screen.reordered());
                 held::keep(source, songs.cloned().collect(), at, next);
@@ -169,15 +171,19 @@ impl Spotify {
         self.show(View::Player);
     }
 
-    fn move_to(&mut self, device: &str) {
+    fn move_to(&mut self, device: &str, name: &str) {
         // A row that chooses what Jukebox plays with, and no device.
-        if let Some(player) = device.strip_prefix("player:").and_then(Player::parse) {
+        let player = device.strip_prefix("player:").and_then(Player::parse);
+        if let Some(player) = player {
             self.use_player(player);
         } else {
             self.start(&["transfer", device]);
         }
         self.screen.trail.clear();
         self.show(View::Player);
+        if player.is_none() {
+            self.say(format!("Moving to {name}."));
+        }
     }
 
     /// Plays with `player` from now on. A song that plays moves to Soloist, which is started for

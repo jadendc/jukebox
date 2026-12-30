@@ -34,9 +34,6 @@ const ROOMY: u16 = 10;
 /// Where the values start.
 const VALUE: u16 = 24;
 
-/// Rows whose feature is still to be built. Take one out to show it.
-const NOT_YET: &[Key] = &[Key::Fade];
-
 /// A part of the settings.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Section {
@@ -265,7 +262,9 @@ impl Spotify {
 
     fn playing_rows(&self) -> Vec<Row> {
         let now = settings::get();
-        let sleeps = sleep::minutes_left(now_ms());
+        let sleeps = sleep::minutes_left(now_ms())
+            .map(|minutes| format!("{minutes} min left"))
+            .or_else(|| sleep::ending(now_ms()).map(|end| format!("end of {end}")));
         let player = match now.player {
             Player::App => "Spotify app",
             Player::Soloist => "Soloist",
@@ -302,10 +301,15 @@ impl Spotify {
             row(
                 Key::Sleep,
                 "Sleep timer",
-                sleeps.map_or_else(|| "off".to_owned(), |minutes| format!("{minutes} min left")),
+                sleeps.unwrap_or_else(|| "off".to_owned()),
                 &[],
             ),
-            row(Key::Fade, "Fade out on sleep", switch(now.fade_on_sleep), &[]),
+            row(
+                Key::Fade,
+                "Fade out on sleep",
+                switch(now.fade_on_sleep),
+                &["The volume goes down first, and comes back once paused."],
+            ),
             about,
         ]
     }
@@ -384,15 +388,13 @@ impl Spotify {
     }
 
     fn rows_of(&self, section: Section) -> Vec<Row> {
-        let mut rows = match section {
+        match section {
             Section::Looks => self.looks_rows(),
             Section::Playing => self.playing_rows(),
             Section::Lyrics => Self::lyric_rows(),
             Section::Online => Self::online_rows(),
             Section::More => self.more_rows(),
-        };
-        rows.retain(|row| row.key.is_none_or(|key| !NOT_YET.contains(&key)));
-        rows
+        }
     }
 
     fn setting_rows(&self) -> Vec<Row> {
@@ -536,7 +538,7 @@ impl Spotify {
     fn choose_setting(&mut self, by: isize) {
         match self.picked_setting() {
             Some(Key::Sleep) => {
-                if sleep::cycle().is_some() {
+                if sleep::cycle() {
                     self.start(&["sleep"]);
                 }
             }
@@ -1191,21 +1193,24 @@ mod tests {
     }
 
     #[test]
-    fn only_what_works_is_offered() {
+    fn what_was_added_is_offered_and_kept() {
         let pane = pane();
         let shown = SECTIONS.iter().flat_map(|one| pane.rows_of(one.0));
         let keys: Vec<Key> = shown.filter_map(|row| row.key).collect();
-        assert!(NOT_YET.iter().all(|key| !keys.contains(key)));
-        // Each is kept all the same, for when it does.
         let mut settings = Settings::default();
-        for &key in NOT_YET {
-            change(&mut settings, key, 1);
-        }
-        assert!(settings.fade_on_sleep);
-        for key in [Key::LowPower, Key::Popup, Key::PaneTitle] {
+        let added = [
+            Key::FromCover,
+            Key::Fade,
+            Key::Reopen,
+            Key::LowPower,
+            Key::Popup,
+            Key::PaneTitle,
+        ];
+        for key in added {
             assert!(keys.contains(&key));
             change(&mut settings, key, 1);
         }
+        assert!(settings.accent_from_cover && settings.fade_on_sleep && settings.reopen_off);
         assert!(settings.low_power && settings.song_popup && settings.pane_title);
     }
 

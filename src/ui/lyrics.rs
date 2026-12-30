@@ -1,7 +1,9 @@
 //! The words of the song that is playing: looking them up, and drawing them in the part of the pane
 //! that `layout` gives the overlay.
 
-use super::{accent, big, info::lines_by, layout::Rect, nav::draw_header_in, Spotify};
+use super::{
+    accent, big, feedback::waiting, info::lines_by, layout::Rect, nav::draw_header_in, Spotify,
+};
 use crate::{
     lyrics::{self, Lyrics},
     settings::{self, Align, LyricLook},
@@ -217,7 +219,7 @@ impl Spotify {
         }
         let lyrics = self.lyrics();
         if lyrics.uri != song.uri {
-            return say(frame, area, "looking…", &dim);
+            return say(frame, area, &waiting("looking"), &dim);
         }
         if lyrics.lines.is_empty() {
             let why = lyrics.problem.as_deref().unwrap_or("No lyrics found.");
@@ -373,7 +375,7 @@ mod tests {
         pane = open();
         assert!(testing::screen(&pane).contains("Title · Artist"));
         assert!(testing::screen(&pane).contains("lyrics from lrclib.net"));
-        assert!(testing::screen(&pane).contains("looking…"));
+        assert!(testing::screen(&pane).contains("looking."));
         pane.want_lyrics();
         assert_eq!(testing::started(), [["lyrics-fetch"]]);
 

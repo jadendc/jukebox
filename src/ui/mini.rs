@@ -136,9 +136,9 @@ impl Spotify {
             line(frame, 1, 1, "Run: rexkit-jukebox login", Style::plain());
             return;
         }
-        let said = self.report.note.as_ref().or(self.report.problem.as_ref());
+        let said = self.said();
         let Some(playback) = &self.report.playback else {
-            let first = said.map_or("Nothing is playing.", String::as_str);
+            let first = said.as_deref().unwrap_or("Nothing is playing.");
             line(frame, 1, 1, first, Style::plain().bold());
             if height > 1 {
                 line(frame, 1, 2, "o opens Spotify", dim);
@@ -184,7 +184,7 @@ impl Spotify {
         }
         if height > NEXT_ROW {
             let volume = playback.volume.map(|volume| format!("♪ {volume}%"));
-            if let Some(text) = said.cloned().or(volume) {
+            if let Some(text) = said.or(volume) {
                 line(frame, 1, NEXT_ROW + 1, &text, dim.clone());
             }
         }
@@ -224,8 +224,10 @@ impl Spotify {
             self.player_key(key);
             return true;
         }
-        // Where nothing but this shows, nothing is opened that could not be seen.
-        self.size.1 <= LINES && key != "z"
+        // The sleep timer, the digits and going back work as everywhere. Where nothing but this
+        // shows, nothing is opened that could not be seen.
+        let digit = key.len() == 1 && key.starts_with(|one: char| one.is_ascii_digit());
+        self.size.1 <= LINES && !(digit || key == "z" || key == "U")
     }
 
     pub(super) fn mini_mouse(&mut self, event: &MouseEvent) {
@@ -314,6 +316,14 @@ mod tests {
                 assert!(taken.insert((x, op.y)), "{at}");
             }
         }
+    }
+
+    #[test]
+    fn the_digits_seek_in_a_pane_of_one_line_too() {
+        let mut pane = pane(40, 1);
+        pane.on_key(testing::key("5"));
+        let queued = std::iter::from_fn(Queue::pop).map(|words| words.join(" "));
+        assert_eq!(queued.collect::<Vec<_>>(), ["seek 107500"]);
     }
 
     #[test]

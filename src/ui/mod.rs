@@ -11,6 +11,7 @@ mod chrome;
 mod columns;
 mod edit;
 mod extras;
+mod feedback;
 mod find;
 mod header;
 mod heads;
@@ -30,6 +31,7 @@ mod nav;
 mod overlay;
 mod pins;
 mod player;
+mod previous;
 mod range;
 mod recent;
 mod seek;
@@ -471,6 +473,7 @@ impl Spotify {
         if !self.logged_in || !once::claim(words) {
             return false;
         }
+        self.keep_before_of(words);
         if words.iter().take(2).any(|word| MOVES.contains(word)) {
             // Soloist's play comes with a word before it, and holds nothing.
             let sets = matches!(words, ["play" | "pause"]);
@@ -563,6 +566,7 @@ impl Spotify {
         if row.uri.is_empty() {
             return;
         }
+        self.keep_before();
         let now = now_ms();
         let playing = self.report.playback.as_ref();
         let context = row.context.clone();
@@ -633,29 +637,34 @@ impl Spotify {
             "?" => {
                 self.screen.help = true;
                 self.screen.help_top = 0;
-                None
+                false
             }
             "z" => {
-                let until = sleep::cycle();
-                if until.is_some() {
+                if sleep::cycle() {
                     self.start(&["sleep"]);
                 }
-                Some(until)
+                true
             }
-            _ => return false,
+            "U" => {
+                self.play_before();
+                return true;
+            }
+            key => {
+                let mut digits = key.chars();
+                let digit = digits.next().and_then(|one| one.to_digit(10));
+                let Some(tenth) = digit.filter(|_| digits.next().is_none()) else {
+                    return false;
+                };
+                self.seek_tenth(tenth.into());
+                false
+            }
         };
         // Like any other key, takes back what was armed.
         if self.screen.view == View::List {
             self.disarm();
-            // The list has no line for the timer, so says it once.
-            if let Some(until) = slept {
-                let says = until.and_then(|_| sleep::minutes_left(now_ms()));
-                let says = says.map_or_else(
-                    || "Sleep timer off.".to_owned(),
-                    |minutes| format!("Pausing in {minutes} min."),
-                );
-                self.update_listing(|listing| listing.note = Some(says));
-            }
+        }
+        if slept {
+            self.say_sleep();
         }
         true
     }
@@ -665,7 +674,8 @@ impl Spotify {
             Mode::Edit(_) => self.edit_key(event),
             Mode::Filter => self.filter_key(event),
             Mode::Browse | Mode::Search => {
-                let taken = self.recent_key(event)
+                let taken = self.retry_key(event)
+                    || self.recent_key(event)
                     || matches!(self.screen.mode, Mode::Browse) && self.shelf_key(event)
                     || self.tab_key(event)
                     || self.range_key(event)
@@ -1052,7 +1062,11 @@ impl Spotify {
         match self.screen.view {
             View::Player => self.player_mouse(event),
             View::List if matches!(self.screen.mode, Mode::Edit(_)) => self.edit_mouse(event),
-            View::List => self.list_mouse(event),
+            View::List => {
+                if !self.click_retry(event) {
+                    self.list_mouse(event);
+                }
+            }
             View::Info | View::Settings => {}
         }
     }
@@ -1130,9 +1144,15 @@ mod tests {
             pane.on_key(testing::key("z"));
             assert_eq!(Listing::load().note.as_deref(), Some(says));
         }
-        pane.on_key(testing::key("z"));
-        pane.on_key(testing::key("z"));
-        assert_eq!(Listing::load().note.as_deref(), Some("Sleep timer off."));
+        for says in [
+            "Pausing in 60 min.",
+            "Pausing at the end of this song.",
+            "Pausing at the end of this album.",
+            "Sleep timer off.",
+        ] {
+            pane.on_key(testing::key("z"));
+            assert_eq!(Listing::load().note.as_deref(), Some(says));
+        }
         pane.on_key(testing::key("/"));
         pane.on_key(testing::key("?"));
         pane.on_key(testing::key("z"));

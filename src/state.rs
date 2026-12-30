@@ -436,6 +436,7 @@ pub(crate) fn forget() {
         "lyrics-asked.json",
         "queue.json",
         "sleep.json",
+        "before.json",
         "upnext.json",
         "places.json",
         "asked.json",

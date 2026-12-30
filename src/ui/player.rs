@@ -220,16 +220,16 @@ fn device_text(playback: &Playback) -> String {
 }
 
 /// What a key just did, or else what went wrong, and where it goes.
-struct Message<'a> {
+struct Message {
     x: u16,
     y: u16,
-    first: &'a str,
-    rest: &'a str,
+    first: String,
+    rest: String,
 }
 
 impl Spotify {
-    fn message(&self, (pane, height): (u16, u16)) -> Option<Message<'_>> {
-        let text = self.report.note.as_ref().or(self.report.problem.as_ref())?;
+    fn message(&self, (pane, height): (u16, u16)) -> Option<Message> {
+        let text = &self.said()?;
         let indent = indent(pane);
         let long = width(text) > usize::from(pane.saturating_sub(indent + 4));
         // A link is only of use whole, so a long one goes below the cover, where there is room.
@@ -242,6 +242,7 @@ impl Spotify {
         // In a short pane it moves up, over the links if it has to.
         let taken = if rest.is_empty() { 1 } else { 2 };
         let y = y.min(height.saturating_sub(taken)).max(1);
+        let (first, rest) = (first.to_owned(), rest.to_owned());
         Some(Message { x, y, first, rest })
     }
 
@@ -304,9 +305,9 @@ impl Spotify {
 
         self.draw_tabs(frame);
         if let Some(message) = self.message(size) {
-            line(frame, message.x, message.y, message.first, dim.clone());
+            line(frame, message.x, message.y, &message.first, dim.clone());
             if !message.rest.is_empty() {
-                line(frame, message.x, message.y + 1, message.rest, dim.clone());
+                line(frame, message.x, message.y + 1, &message.rest, dim.clone());
             }
         }
         if !self.links_covered(size) && !credits_on_tabs(frame.width) {
@@ -318,8 +319,9 @@ impl Spotify {
                 line(frame, left, y, text, style);
             }
         };
-        if let Some(minutes) = sleep::minutes_left(now_ms()) {
-            let sleeps = format!("sleep {minutes}m");
+        let minutes = sleep::minutes_left(now_ms()).map(|minutes| format!("sleep {minutes}m"));
+        let ending = || sleep::ending(now_ms()).map(|end| format!("sleep: end of {end}"));
+        if let Some(sleeps) = minutes.or_else(ending) {
             text(frame, rows.device + 1, &sleeps, dim.clone());
         }
 
@@ -376,6 +378,19 @@ impl Spotify {
             slider.draw(frame);
         }
         self.draw_up_next(frame);
+    }
+
+    /// A click on what went wrong while asking what plays asks again.
+    fn click_problem(&mut self, y: u16) -> bool {
+        let failed = self.report.note.is_none() && self.report.failures > 0;
+        let on = self.message(self.body()).is_some_and(|message| {
+            let lines = 1 + u16::from(!message.rest.is_empty());
+            (message.y..message.y + lines).contains(&y)
+        });
+        if failed && on {
+            self.retry_playing();
+        }
+        failed && on
     }
 
     /// Takes away what the last key said.
@@ -453,13 +468,19 @@ impl Spotify {
                 self.open(Source::Devices);
             }
             "r" => {
-                self.command("poll");
+                self.retry_playing();
                 // It may have been installed since the last look.
                 if !self.installed() {
                     self.start(&["detect-app"]);
                 }
             }
-            "o" => self.opened(desktop::open(self.uri(), self.installed())),
+            "o" => {
+                let done = desktop::open(self.uri(), self.installed());
+                if done.is_ok() {
+                    self.say("Opening Spotify.");
+                }
+                self.opened(done);
+            }
             "y" => self.copy_link(),
             "Y" => {
                 if let Some(now) = self.report.playback.clone() {
@@ -508,6 +529,9 @@ impl Spotify {
             return;
         }
         let rows = rows(self.body().1);
+        if self.click_problem(event.y) {
+            return;
+        }
         if self.click_up_next(event.x, event.y) {
             return;
         }
@@ -608,12 +632,18 @@ impl Spotify {
         }
         if let Some(on) = self.report.playback.as_ref().map(|now| !now.shuffle) {
             self.change(&["shuffle", &on.to_string()], |now| now.shuffle = on);
+            self.say(if on { "Shuffle on." } else { "Shuffle off." });
         }
     }
 
     fn change_repeat(&mut self) {
         if let Some(state) = self.report.playback.as_ref().and_then(next_repeat) {
             self.change(&["repeat", state], |now| state.clone_into(&mut now.repeat));
+            self.say(match state {
+                "context" => "Repeating all.",
+                "track" => "Repeating this one.",
+                _ => "Repeat off.",
+            });
         }
     }
 
@@ -815,6 +845,7 @@ mod tests {
         }
         assert!(!screen.contains("sleep"));
         press(&mut pane, &["z"]);
+        pane.report.note = None;
         pane.report.saved = Some(("spotify:track:1".to_owned(), true));
         pane.report.problem = Some("Oops.".to_owned());
         if let Some(now) = &mut pane.report.playback {
