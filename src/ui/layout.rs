@@ -14,7 +14,8 @@
 //! Columns and rows count from 1.
 
 use super::Spotify;
-use crate::settings::{self, LyricLook, LyricMode};
+use crate::settings::{self, Layout, LyricLook, LyricMode, Settings};
+use rexkit_block::Frame;
 
 /// The columns that a view keeps beside the panel, or else the lyrics take all.
 const BESIDE: u16 = 44;
@@ -48,6 +49,37 @@ pub(super) struct Areas {
     pub(super) overlay: Option<Rect>,
     /// The lyrics take all, so no view is drawn or clicked.
     pub(super) hidden: bool,
+    /// The columns of the sidebar left of the view, and of the panel right of it.
+    pub(super) side: u16,
+    pub(super) panel: u16,
+}
+
+/// The pane widths from which there is room for the sidebar, and for the panel too.
+const SIDE_FROM: u16 = 110;
+const PANEL_FROM: u16 = 150;
+const SIDE: u16 = 28;
+const PANEL: u16 = 40;
+/// The columns that the view keeps, however wide the others are asked to be.
+const MIDDLE: u16 = 70;
+
+/// The columns of the sidebar and the panel in a pane this wide.
+fn beside(width: u16, set: &Settings) -> (u16, u16) {
+    let or = |own: u16, usual: u16| if own == 0 { usual } else { own };
+    let shows = |from: u16, hidden: bool| width >= from && !hidden;
+    if set.layout == Layout::Classic {
+        return (0, 0);
+    }
+    let left = if shows(SIDE_FROM, set.hide_side) {
+        or(set.side_width, SIDE).min(width.saturating_sub(MIDDLE))
+    } else {
+        0
+    };
+    let panel = if shows(PANEL_FROM, set.hide_panel) && set.layout == Layout::Spotify {
+        or(set.panel_width, PANEL).min(width.saturating_sub(MIDDLE + left))
+    } else {
+        0
+    };
+    (left, panel)
 }
 
 /// The rows that the strip asks for: a title, and its lines with the space between them.
@@ -72,6 +104,8 @@ fn split(width: u16, footer: u16, look: &LyricLook) -> Areas {
             height: rows,
         }),
         hidden: true,
+        side: 0,
+        panel: 0,
     };
     match look.mode {
         LyricMode::Full => full,
@@ -90,6 +124,8 @@ fn split(width: u16, footer: u16, look: &LyricLook) -> Areas {
                     height: rows,
                 }),
                 hidden: false,
+                side: 0,
+                panel: 0,
             }
         }
         LyricMode::Strip => {
@@ -107,6 +143,8 @@ fn split(width: u16, footer: u16, look: &LyricLook) -> Areas {
                     height: strip,
                 }),
                 hidden: false,
+                side: 0,
+                panel: 0,
             }
         }
     }
@@ -127,10 +165,19 @@ impl Spotify {
         let footer = self.footer_of(size);
         let away = self.screen.help || self.screen.menu.is_some();
         if !self.screen.lyrics_open || away {
+            // The tour and the smallest layout have the pane to themselves.
+            let alone = self.screen.tour.is_some() || self.is_mini(size);
+            let (left, panel) = if alone {
+                (0, 0)
+            } else {
+                beside(size.0, &settings::get())
+            };
             return Areas {
-                view: (size.0, footer),
+                view: (size.0 - left - panel, footer),
                 overlay: None,
                 hidden: false,
+                side: left,
+                panel,
             };
         }
         split(size.0, footer, &settings::get().lyric_look)
@@ -139,6 +186,26 @@ impl Spotify {
     /// The width and height that the view has.
     pub(super) fn body(&self) -> (u16, u16) {
         self.areas_for(self.size).view
+    }
+
+    /// Draws a part of its own, `width` columns from column `x`, down to the bar.
+    pub(super) fn draw_part(
+        &self,
+        frame: &mut Frame,
+        (x, width): (u16, u16),
+        draw: impl FnOnce(&Self, &mut Frame),
+    ) {
+        let height = self.footer_of((frame.width, frame.height));
+        let mut part = Frame::new(width, height);
+        draw(self, &mut part);
+        let inside = part
+            .ops
+            .into_iter()
+            .filter(|op| op.y < height && op.x <= width);
+        frame.ops.extend(inside.map(|mut op| {
+            op.x += x - 1;
+            op
+        }));
     }
 
     pub(super) fn view_hidden(&self) -> bool {

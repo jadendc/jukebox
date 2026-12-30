@@ -21,6 +21,8 @@ mod jump;
 #[cfg(test)]
 mod kept_tests;
 mod layout;
+#[cfg(test)]
+mod layout_tests;
 mod list;
 mod look;
 mod lyric_settings;
@@ -29,6 +31,7 @@ mod menu;
 mod mini;
 mod nav;
 mod overlay;
+mod panel;
 mod pins;
 mod player;
 mod previous;
@@ -38,6 +41,7 @@ mod seek;
 mod select;
 mod settings;
 mod shelf;
+mod sidebar;
 mod start;
 mod tabs;
 mod tint;
@@ -743,6 +747,7 @@ impl Spotify {
         // `layout` says who gets what above the bar.
         let size = (frame.width, frame.height);
         let areas = self.areas_for(size);
+        let (left, width) = (areas.side, areas.view.0);
         if !areas.hidden {
             (frame.width, frame.height) = areas.view;
             self.draw_view(frame);
@@ -752,6 +757,16 @@ impl Spotify {
                 frame.ops.retain(|op| op.y < height && op.x <= width);
             }
             (frame.width, frame.height) = size;
+            for op in &mut frame.ops {
+                op.x += left;
+            }
+        }
+        if left > 0 {
+            self.draw_part(frame, (1, left), Self::draw_sidebar);
+        }
+        if areas.panel > 0 {
+            let part = (left + width + 1, areas.panel);
+            self.draw_part(frame, part, Self::draw_panel);
         }
         if let Some(rect) = areas.overlay {
             self.draw_overlay(frame, rect);
@@ -898,7 +913,24 @@ impl RexBlock for Spotify {
         self.tracked(travel::Move::Other, |pane| pane.paste(text));
     }
 
-    fn on_mouse(&mut self, event: MouseEvent) {
+    fn on_mouse(&mut self, mut event: MouseEvent) {
+        let areas = self.areas_for(self.size);
+        // Above the bar each column has its own clicks, counted from its own left edge. A drag that
+        // began in the view stays there.
+        let above = event.y < areas.view.1;
+        let dragged = self.screen.dragging && !self.screen.dragging_bar;
+        let left = areas.side;
+        if above && !dragged && event.x <= left {
+            return self.tracked(travel::Move::Other, |pane| pane.sidebar_mouse(&event));
+        }
+        let panel_from = left + areas.view.0;
+        if above && !dragged && areas.panel > 0 && event.x > panel_from {
+            event.x -= panel_from;
+            return self.tracked(travel::Move::Other, |pane| pane.panel_mouse(&event));
+        }
+        if above || dragged {
+            event.x = event.x.saturating_sub(left).max(1);
+        }
         let how = if nav::over_back(&event) {
             travel::Move::Back
         } else {

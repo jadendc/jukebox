@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     cover, kept_lists,
-    settings::{self, Settings},
+    settings::{self, Layout, Settings},
     sleep,
     soloist::Player,
     state::{Listing, UpNext},
@@ -103,6 +103,7 @@ pub(super) enum Key {
     MusicBrainz,
     Wikipedia,
     Lyrics,
+    Layout,
     Theme,
     Accent,
     Custom,
@@ -187,6 +188,7 @@ fn change(settings: &mut Settings, key: Key, by: isize) {
     let flip = |on: &mut bool| *on = !*on;
     match key {
         Key::Lyric(key) => lyric_settings::change(&mut settings.lyric_look, key, by),
+        Key::Layout => settings.layout = turn(&Layout::ALL, settings.layout, by),
         Key::MusicBrainz => flip(&mut settings.musicbrainz),
         Key::Wikipedia => flip(&mut settings.wikipedia),
         Key::Lyrics => flip(&mut settings.lyrics),
@@ -252,6 +254,7 @@ impl Spotify {
         let typed = &self.screen.hex;
         let custom = if typed.is_empty() { &accent } else { typed };
         vec![
+            row(Key::Layout, "Layout", now.layout.name(), &["Classic is one column, as before."]),
             row(Key::Theme, "Theme", now.theme().name(), &["All but default paint the whole pane."]),
             row(Key::Accent, "Accent color", color, &[]),
             row(Key::Custom, "Custom color", custom.as_str(), &["Type six hex digits."]),

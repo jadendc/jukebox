@@ -57,8 +57,39 @@ pub(crate) struct Settings {
     /// Empty leaves it to Soloist.
     pub(crate) normalize: String,
     pub(crate) lyric_look: LyricLook,
+    pub(crate) layout: Layout,
+    pub(crate) hide_side: bool,
+    pub(crate) hide_panel: bool,
+    /// Zero for the usual.
+    pub(crate) side_width: u16,
+    pub(crate) panel_width: u16,
     /// Searches are kept unless this is on, so that older files keep the default.
     pub(crate) recent_off: bool,
+}
+
+/// How the pane is laid out.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Layout {
+    /// A library sidebar, the view, and a now-playing panel, as wide as they fit.
+    #[cfg_attr(not(test), default)]
+    Spotify,
+    /// The same without the panel, with a line to a row.
+    Compact,
+    /// One column. The default in tests, which were written for it.
+    #[cfg_attr(test, default)]
+    Classic,
+}
+
+impl Layout {
+    pub(crate) const ALL: [Self; 3] = [Self::Spotify, Self::Compact, Self::Classic];
+
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Spotify => "spotify-like",
+            Self::Compact => "compact",
+            Self::Classic => "classic",
+        }
+    }
 }
 
 /// Where the lyrics go.
