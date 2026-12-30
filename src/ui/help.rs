@@ -13,6 +13,7 @@ const KEYS: &[(&str, &str)] = &[
     ("s  x", "shuffle, repeat"),
     ("j  k  wheel", "scroll the songs under the player"),
     ("h", "history"),
+    ("u", "back to the playing list"),
     ("g  w  click a name", "about the song, about the artist"),
     (",", "settings"),
     ("d", "devices"),

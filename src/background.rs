@@ -464,7 +464,9 @@ fn list(source: &Source, offset: u32, generation: u64) {
             // Another list, or this one anew, may have been opened meanwhile.
             if listing.generation == generation && listing.source.as_ref() == Some(source) {
                 listing.add(answer);
-                if listing.all && listing.problem.is_none() && listing.rows.len() < ALL {
+                let wanted =
+                    listing.all && listing.rows.len() < ALL || listing.rows.len() < listing.until;
+                if wanted && listing.problem.is_none() {
                     from = listing.next;
                     listing.loading = from.is_some();
                 }

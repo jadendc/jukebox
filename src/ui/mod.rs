@@ -5,6 +5,7 @@
 #![allow(clippy::redundant_pub_crate)]
 
 mod actions;
+mod back;
 mod chrome;
 mod columns;
 mod edit;
@@ -112,6 +113,12 @@ struct Screen {
     /// The lists opened on the way to this one, which is last.
     #[serde(default)]
     trail: Vec<Source>,
+    /// Where the lists that can play were left, the last one last.
+    #[serde(default)]
+    kept: Vec<(String, List)>,
+    /// The song to select once its rows arrive.
+    #[serde(default)]
+    find: Option<String>,
     /// What a second press of the same key will do.
     #[serde(default)]
     armed: Option<String>,
@@ -650,7 +657,8 @@ impl RexBlock for Spotify {
                 self.want_up_next();
             }
             View::Lyrics => self.want_lyrics(),
-            View::List | View::Info | View::Settings => {}
+            View::List => self.find_row(),
+            View::Info | View::Settings => {}
         }
         self.poll();
     }
@@ -662,6 +670,7 @@ impl RexBlock for Spotify {
         if !self.logged_in {
             return;
         }
+        self.keep_place();
         if self.screen.help {
             return self.help_key(&event);
         }
@@ -700,6 +709,7 @@ impl RexBlock for Spotify {
         if !self.logged_in {
             return;
         }
+        self.keep_place();
         if self.screen.help {
             let link = help::SETTINGS_COLUMN..help::SETTINGS_COLUMN + 10;
             if event.kind == MouseKind::Down && event.y == 1 && link.contains(&event.x) {

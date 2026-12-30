@@ -472,6 +472,7 @@ impl Spotify {
             "a" => self.open_album(),
             "t" => self.open_artist(),
             "l" => self.show(View::Lyrics),
+            "u" => self.return_to_list(),
             "j" => self.scroll_up_next(true),
             "k" => self.scroll_up_next(false),
             _ => {}
@@ -496,7 +497,7 @@ impl Spotify {
             }
             return;
         }
-        if self.click_up_next(event.y) {
+        if self.click_up_next(event.x, event.y) {
             return;
         }
         // Clicks left of the player are on the cover.

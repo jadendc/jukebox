@@ -16,7 +16,7 @@ use crate::{
     store::{self, now_ms},
     thumbs,
 };
-use rexkit_block::{Frame, Style};
+use rexkit_block::{widgets::width, Frame, Style};
 
 /// From this width, songs may have small covers.
 const COVERS_FROM_WIDTH: u16 = 60;
@@ -61,6 +61,16 @@ pub(super) struct Section {
 }
 
 impl Section {
+    /// Says whose the songs at the top are, where they aren't what comes next.
+    fn heading(&self) -> String {
+        let first = self.shown.first().map(|&(_, at)| &self.items[at]);
+        if self.shuffled && matches!(first, Some(Item::Song(Place::Before, _))) {
+            format!("Earlier in {}", self.name)
+        } else {
+            "Queue".to_owned()
+        }
+    }
+
     fn height(&self, at: usize) -> u16 {
         match self.items[at] {
             Item::Song(..) if self.two => thumbs::ROWS,
@@ -97,7 +107,7 @@ fn numbered(found: &Found, number: bool, width: u16, image: &str) -> Box<Found> 
 }
 
 /// The window, if it is of what plays and has the song.
-fn around<'a>(next: &'a UpNext, playing: &Playback) -> Option<&'a Window> {
+pub(super) fn around<'a>(next: &'a UpNext, playing: &Playback) -> Option<&'a Window> {
     let window = &next.window;
     let held = window
         .rows
@@ -294,12 +304,10 @@ impl Spotify {
         let accent = Style::plain().fg(accent());
         let dim = Style::plain().dim();
         // Says whose the songs at the top are, where they aren't what comes next.
-        let first = section.shown.first().map(|&(_, at)| &section.items[at]);
-        if section.shuffled && matches!(first, Some(Item::Song(Place::Before, _))) {
-            let says = format!("Earlier in {}", section.name);
-            line(frame, 3, section.top, &says, accent.clone());
-        } else {
-            line(frame, 3, section.top, "Queue", accent.clone());
+        let says = section.heading();
+        line(frame, 3, section.top, &says, accent.clone());
+        if let Some((x, label)) = self.back_button(frame.width, 3 + width(&says)) {
+            frame.print_styled(x, section.top, label, accent.clone());
         }
         let thumbs = section.two.then(|| self.thumbs());
         for &(y, at) in &section.shown {
@@ -335,12 +343,15 @@ impl Spotify {
 
     /// Opens the queue for a click on the heading, and plays a song that is clicked. `false` if it
     /// was elsewhere.
-    pub(super) fn click_up_next(&mut self, y: u16) -> bool {
+    pub(super) fn click_up_next(&mut self, x: u16, y: u16) -> bool {
         let Some(section) = self.section(self.size) else {
             return false;
         };
         if y == section.top {
-            self.player_key("q");
+            let taken = 3 + width(&section.heading());
+            let button = self.back_button(self.size.0, taken);
+            let back = button.is_some_and(|(from, _)| x >= from);
+            self.player_key(if back { "u" } else { "q" });
             return true;
         }
         let hit = |&&(row, at): &&(u16, usize)| (row..row + section.height(at)).contains(&y);
@@ -376,7 +387,7 @@ mod tests {
         state::{Listing, Report},
         testing,
     };
-    use rexkit_block::{widgets::width, MouseKind, RexBlock};
+    use rexkit_block::{MouseKind, RexBlock};
 
     fn song(uri: &str) -> Playback {
         Playback {

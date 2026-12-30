@@ -184,6 +184,9 @@ pub(crate) struct Listing {
     /// Every page is wanted, to sort or filter them.
     #[serde(default)]
     pub(crate) all: bool,
+    /// Rows are wanted up to this one.
+    #[serde(default)]
+    pub(crate) until: usize,
     /// Counts the lists put on screen, so that rows asked for by an earlier one are dropped.
     #[serde(default)]
     pub(crate) generation: u64,

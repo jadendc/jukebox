@@ -72,6 +72,7 @@ Tabs on top lead to what is playing (Now), search, your library and the queue. C
 | `z` | Sleep timer: off, 15, 30, 45, 60 minutes |
 | `l` | Lyrics |
 | `h` | History |
+| `u` | Back to the playlist, album or Liked Songs that plays, where you left it (also `‹ Back to …` above the queue) |
 | `,` | Settings |
 | `g`, `w` | About the song, about the artist |
 | `r` | Refresh |

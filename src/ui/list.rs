@@ -141,6 +141,11 @@ impl Spotify {
 
     /// Loads the list that is last on the trail.
     pub(super) fn load_top(&mut self) {
+        self.load_until(0);
+    }
+
+    /// Loads it, with the pages up to row `until`.
+    pub(super) fn load_until(&mut self, until: usize) {
         let Some(source) = self.screen.trail.last().cloned() else {
             return;
         };
@@ -158,6 +163,7 @@ impl Spotify {
         self.new_listing(Listing {
             source: Some(source.clone()),
             loading: true,
+            until,
             ..Listing::default()
         });
         self.ask_for_rows(&source, 0);
