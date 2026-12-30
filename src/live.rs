@@ -6,7 +6,7 @@
 #![allow(clippy::redundant_pub_crate)]
 
 use crate::{
-    api::Playback,
+    api::{clean, Playback},
     background, soloist,
     state::Report,
     store::{self, now_ms},
@@ -53,7 +53,7 @@ pub(crate) fn active() -> bool {
 }
 
 fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().to_owned()
+    clean(value.as_str().unwrap_or_default())
 }
 
 fn name_of(entity: &Value) -> String {
@@ -121,32 +121,38 @@ fn snapshot(state: &Value, device_id: &str, now: u64) -> Option<Playback> {
 /// Writes down what an event changed.
 fn apply(event: &Value, device_id: &str) {
     let now = now_ms();
-    let mut report = Report::load();
+    let changed = |change: &dyn Fn(&mut Report)| {
+        Report::update(|report| {
+            change(report);
+            report.problem = None;
+            report.failures = 0;
+            report.fetched_at_ms = now;
+        });
+    };
     match event["type"].as_str() {
         Some("playback_state") => {
             let Some(playback) = snapshot(event, device_id, now) else {
                 return;
             };
-            background::decorate(&mut report, &playback);
-            report.playback = Some(playback);
+            let saved = background::decorate(&playback);
+            changed(&|report| {
+                report.saved = saved.clone().or_else(|| report.saved.take());
+                report.playback = Some(playback.clone());
+            });
         }
-        Some("position_sync") => {
+        Some("position_sync") => changed(&|report| {
             if let Some(playback) = &mut report.playback {
                 playback.progress_ms = progress(&event["position"], now);
             }
-        }
+        }),
         // These don't say enough, so ask for the whole state. Others come with one.
         Some("volume_changed" | "options_changed" | "device_changed") => {
             if let Some(state) = soloist::state() {
                 apply(&state, device_id);
             }
-            return;
         }
-        _ => return,
+        _ => {}
     }
-    report.problem = None;
-    report.fetched_at_ms = now;
-    report.save();
 }
 
 /// Listens until Soloist ends. Stops the `child` that this process started once it sits idle.

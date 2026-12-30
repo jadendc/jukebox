@@ -1,6 +1,6 @@
 //! What is playing, and the commands that change it.
 
-use super::{send, Error, API};
+use super::{clean, send, Error, API};
 use crate::auth;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -38,7 +38,7 @@ fn parse(body: &Value) -> Option<Playback> {
     let item = body
         .get("item")
         .filter(|item| item["name"].as_str().is_some_and(|name| !name.is_empty()))?;
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let text = |value: &Value| clean(value.as_str().unwrap_or_default());
     // A song has artists, and a podcast episode has a show.
     let artists: Vec<&str> = item["artists"]
         .as_array()
@@ -52,7 +52,7 @@ fn parse(body: &Value) -> Option<Playback> {
     let artist = if artists.is_empty() {
         text(&item["show"]["name"])
     } else {
-        artists.join(", ")
+        clean(&artists.join(", "))
     };
     Some(Playback {
         title: text(&item["name"]),
@@ -108,7 +108,7 @@ pub(crate) fn devices() -> Result<Vec<Device>, Error> {
         .filter_map(|device| {
             Some(Device {
                 id: device["id"].as_str()?.to_owned(),
-                name: device["name"].as_str().unwrap_or_default().to_owned(),
+                name: clean(device["name"].as_str().unwrap_or_default()),
                 active: device["is_active"].as_bool().unwrap_or_default(),
             })
         })

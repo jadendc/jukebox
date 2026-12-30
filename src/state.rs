@@ -5,9 +5,10 @@
 
 use crate::{
     api::{Found, Page, Playback, Source},
-    store,
+    store::{self, Lock},
 };
 use serde::{Deserialize, Serialize};
+use std::{collections::VecDeque, fs};
 
 /// What is playing, as last heard from Spotify.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -20,6 +21,12 @@ pub(crate) struct Report {
     pub(crate) saved: Option<(String, bool)>,
     /// Spotify asked for no requests until then.
     pub(crate) wait_until_ms: u64,
+    /// Asks in a row that got no answer.
+    #[serde(default)]
+    pub(crate) failures: u8,
+    /// What played before nothing did, to start again with.
+    #[serde(default)]
+    pub(crate) last: Option<Playback>,
 }
 
 impl Report {
@@ -30,6 +37,15 @@ impl Report {
     pub(crate) fn save(&self) {
         // If this fails, the pane shows the last report, and asks again later.
         let _ = store::write(&store::path("report.json"), self);
+    }
+
+    /// Changes the saved report, while no other process does.
+    pub(crate) fn update(change: impl FnOnce(&mut Self)) -> Self {
+        let _lock = Lock::brief("report.lock");
+        let mut report = Self::load();
+        change(&mut report);
+        report.save();
+        report
     }
 
     /// How far into the song it is now. It moves on between reports while music plays.
@@ -72,6 +88,15 @@ impl Listing {
         let _ = store::write(&store::path("list.json"), self);
     }
 
+    /// Changes the saved list, while no other process does.
+    pub(crate) fn update(change: impl FnOnce(&mut Self)) -> Self {
+        let _lock = Lock::brief("list.lock");
+        let mut listing = Self::load();
+        change(&mut listing);
+        listing.save();
+        listing
+    }
+
     /// Adds what Spotify answered.
     pub(crate) fn add(&mut self, answer: Result<Page, String>) {
         self.loading = false;
@@ -86,15 +111,79 @@ impl Listing {
     }
 }
 
-/// Clears what was saved about the account that logged out.
+/// Commands that have to reach Spotify in the order in which they were given.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(crate) struct Queue(VecDeque<Vec<String>>);
+
+impl Queue {
+    fn load() -> Self {
+        store::read(&store::path("queue.json")).unwrap_or_default()
+    }
+
+    fn update<T>(change: impl FnOnce(&mut Self) -> T) -> T {
+        let _lock = Lock::brief("queue.lock");
+        let mut queue = Self::load();
+        let result = change(&mut queue);
+        let _ = store::write(&store::path("queue.json"), &queue);
+        result
+    }
+
+    fn add(&mut self, words: &[&str]) {
+        // Only the last of several seeks or volumes in a row matters.
+        if let Some(&("seek" | "volume")) = words.first() {
+            if self.0.back().is_some_and(|last| last[0] == words[0]) {
+                self.0.pop_back();
+            }
+        }
+        self.0
+            .push_back(words.iter().map(ToString::to_string).collect());
+    }
+
+    pub(crate) fn push(words: &[&str]) {
+        Self::update(|queue| queue.add(words));
+    }
+
+    pub(crate) fn pop() -> Option<Vec<String>> {
+        Self::update(|queue| queue.0.pop_front())
+    }
+
+    pub(crate) fn is_empty() -> bool {
+        Self::load().0.is_empty()
+    }
+
+    pub(crate) fn clear() {
+        Self::update(|queue| queue.0.clear());
+    }
+}
+
+/// Clears what was saved about the account that logged out. Settings stay.
 pub(crate) fn forget() {
     Report::default().save();
     Listing::default().save();
+    for name in [
+        "cover.json",
+        "lyrics.json",
+        "lyrics-asked.json",
+        "queue.json",
+    ] {
+        let _ = fs::remove_file(store::path(name));
+    }
+    store::remove_partial();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_last_of_several_seeks_waits() {
+        let mut queue = Queue::default();
+        for words in [["seek", "1"], ["seek", "2"], ["volume", "3"], ["seek", "4"]] {
+            queue.add(&words);
+        }
+        let kept: Vec<&str> = queue.0.iter().map(|words| words[1].as_str()).collect();
+        assert_eq!(kept, ["2", "3", "4"]);
+    }
 
     #[test]
     fn progress_moves_only_while_playing() {

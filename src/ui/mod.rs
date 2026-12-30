@@ -12,7 +12,7 @@ use crate::{
     api::{Playback, Source},
     auth, background,
     soloist::Player,
-    state::Report,
+    state::{Listing, Queue, Report},
     store::{self, now_ms},
 };
 use rexkit_block::{
@@ -30,6 +30,8 @@ const PAUSED_MS: u64 = 30_000;
 const IDLE_MS: u64 = 60_000;
 /// Never ask again sooner than this.
 const SOONEST_MS: u64 = 2000;
+/// Commands that must not overtake one another on the way to Spotify.
+const ORDERED: [&str; 5] = ["seek", "volume", "shuffle", "repeat", "move"];
 const ACCENT: &str = "#f5a623";
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +62,9 @@ struct Screen {
     /// From the options the pane was opened with.
     #[serde(default)]
     player: Option<Player>,
+    /// Playlists that the song was just added to, so that a second Enter doesn't add it again.
+    #[serde(default)]
+    added: Vec<String>,
 }
 
 /// Prints text, cut off where the pane ends.
@@ -68,9 +73,20 @@ fn line(frame: &mut Frame, x: u16, y: u16, text: &str, style: Style) {
     frame.print_styled(x, y, truncate(text, room), style);
 }
 
-/// When to ask what is playing again, after asking at `asked`. While music plays, the answer is
-/// only news at the end of the song, or when another device changes something.
+/// When to ask what is playing again, after asking at `asked`. Without an answer, the wait doubles
+/// each time, up to a minute.
 fn due_at(report: &Report, asked: u64) -> u64 {
+    let due = news_at(report, asked);
+    if report.failures == 0 {
+        return due;
+    }
+    let back_off = (SOONEST_MS << report.failures.min(5)).min(IDLE_MS);
+    due.max(asked + back_off)
+}
+
+/// While music plays, the answer is only news at the end of the song, or when another device changes
+/// something.
+fn news_at(report: &Report, asked: u64) -> u64 {
     let Some(now) = &report.playback else {
         return asked + IDLE_MS;
     };
@@ -114,21 +130,43 @@ impl Spotify {
         if !self.logged_in {
             return;
         }
-        if let Err(err) = run_in_background(words) {
-            self.report.problem = Some(err.to_string());
+        let ordered = words.first().is_some_and(|word| ORDERED.contains(word));
+        let started = if ordered {
+            Queue::push(words);
+            run_in_background(&["queued"])
+        } else {
+            run_in_background(words)
+        };
+        if let Err(err) = started {
+            self.start_failed(&err.to_string());
         }
+    }
+
+    /// Says that a background process didn't start, so that nothing waits for it.
+    fn start_failed(&mut self, error: &str) {
+        Queue::clear();
+        self.report = Report::update(|report| {
+            report.problem = Some(error.to_owned());
+            report.failures = report.failures.saturating_add(1);
+        });
+        Listing::update(|listing| {
+            if listing.loading {
+                listing.add(Err(error.to_owned()));
+            }
+        });
     }
 
     /// Shows the result of a command at once, and sends it to Spotify in the background.
     fn change(&mut self, words: &[&str], apply: impl FnOnce(&mut Playback)) {
         let now = now_ms();
-        let progress = self.report.progress_ms(now);
-        if let Some(playback) = &mut self.report.playback {
-            playback.progress_ms = progress;
-            self.report.fetched_at_ms = now;
-            apply(playback);
-            self.report.save();
-        }
+        self.report = Report::update(|report| {
+            let progress = report.progress_ms(now);
+            if let Some(playback) = &mut report.playback {
+                playback.progress_ms = progress;
+                report.fetched_at_ms = now;
+                apply(playback);
+            }
+        });
         self.start(words);
     }
 
@@ -290,6 +328,13 @@ impl RexBlock for Spotify {
         }
     }
 
+    fn on_call_failed(&mut self, method: &str, error: &str) {
+        // Rex starts the background processes for the block on Windows.
+        if method == "rexkit.start" {
+            self.start_failed(error);
+        }
+    }
+
     fn on_method(&mut self, name: &str, _args: Value) -> Result<Value, String> {
         if !self.logged_in {
             return Err("not logged in".to_owned());
@@ -306,6 +351,24 @@ impl RexBlock for Spotify {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waits_longer_after_each_ask_without_an_answer() {
+        let playback = Some(Playback {
+            playing: true,
+            ..Playback::default()
+        });
+        let after = |failures| {
+            let report = Report {
+                playback: playback.clone(),
+                failures,
+                ..Report::default()
+            };
+            due_at(&report, 100_000) - 100_000
+        };
+        assert_eq!((after(0), after(1), after(3)), (2000, 4000, 16_000));
+        assert_eq!(after(200), IDLE_MS);
+    }
 
     #[test]
     fn asks_less_when_nothing_changes_and_at_the_end_of_a_song() {

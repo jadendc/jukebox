@@ -4,14 +4,14 @@
 // Clippy wants `pub`, which `unreachable_pub` rejects.
 #![allow(clippy::redundant_pub_crate)]
 
-use crate::store::{self, now_ms};
+use crate::store::{self, now_ms, Lock};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     process::{Command, Stdio},
     thread,
@@ -26,6 +26,9 @@ const SCOPES: &str = "user-read-playback-state user-modify-playback-state \
     user-read-recently-played user-top-read user-read-playback-position";
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
+/// The most that is read of one request, and the longest that it may take.
+const REQUEST_BYTES: u64 = 8192;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 /// Refresh this long before the access token ends.
 const MARGIN_MS: u64 = 60_000;
 
@@ -41,8 +44,20 @@ pub(crate) fn logged_in() -> bool {
     store::path("tokens.json").is_file()
 }
 
-pub(crate) fn logout() {
+/// Only one process may refresh at a time, because a new refresh token ends the old one.
+fn refresh_lock() -> Option<Lock> {
+    let (stale, wait) = (Duration::from_secs(30), Duration::from_millis(100));
+    Lock::take("refresh.lock", stale, 100, wait)
+}
+
+fn remove_tokens() {
     let _ = fs::remove_file(store::path("tokens.json"));
+}
+
+pub(crate) fn logout() {
+    // A refresh that is under way would write them back.
+    let _lock = refresh_lock();
+    remove_tokens();
 }
 
 /// Opens a page in the default browser, without a shell that would read the `&` in it.
@@ -113,6 +128,24 @@ fn answer(mut stream: &TcpStream, text: &str) {
     );
 }
 
+/// The first line of a request. `None` if it isn't all there by `deadline`, even when it keeps
+/// coming a byte at a time.
+fn request_line(from: impl Read, deadline: Instant) -> Option<String> {
+    let mut from = BufReader::new(from.take(REQUEST_BYTES));
+    let mut line = Vec::new();
+    while Instant::now() < deadline {
+        let more = from.fill_buf().ok()?;
+        let end = more.iter().position(|&byte| byte == b'\n');
+        let used = end.map_or(more.len(), |at| at + 1);
+        line.extend_from_slice(&more[..used]);
+        from.consume(used);
+        if end.is_some() || used == 0 {
+            return String::from_utf8(line).ok();
+        }
+    }
+    None
+}
+
 fn wait_for_code(listener: &TcpListener, state: &str) -> io::Result<String> {
     listener.set_nonblocking(true)?;
     let deadline = Instant::now() + LOGIN_TIMEOUT;
@@ -126,12 +159,12 @@ fn wait_for_code(listener: &TcpListener, state: &str) -> io::Result<String> {
             Err(err) => return Err(err),
         };
         stream.set_nonblocking(false)?;
-        stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut line = String::new();
+        stream.set_read_timeout(Some(REQUEST_TIMEOUT))?;
+        let until = deadline.min(Instant::now() + REQUEST_TIMEOUT);
         // A browser may open a connection that it never writes to.
-        if BufReader::new(&stream).read_line(&mut line).is_err() {
+        let Some(line) = request_line(&stream, until) else {
             continue;
-        }
+        };
         match callback(&line, state) {
             Some(Ok(code)) => {
                 answer(&stream, "Logged in. You can close this tab.");
@@ -209,50 +242,19 @@ pub(crate) fn login(client_id: &str) -> Result<(), String> {
     .map_err(text)
 }
 
-/// Only one process may refresh at a time, because a new refresh token ends the old one.
-struct Lock;
-
-impl Lock {
-    fn take() -> Result<Self, String> {
-        let file = store::path("refresh.lock");
-        for _ in 0..100 {
-            if fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&file)
-                .is_ok()
-            {
-                return Ok(Self);
-            }
-            // Left behind by a process that was stopped.
-            let old = fs::metadata(&file)
-                .and_then(|data| data.modified())
-                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > Duration::from_secs(30)));
-            if old {
-                let _ = fs::remove_file(&file);
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
-        Err("busy logging in".to_owned())
-    }
-}
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(store::path("refresh.lock"));
-    }
-}
-
-/// An access token that is good for at least another minute.
-pub(crate) fn access_token() -> Result<String, String> {
+/// An access token that is good for at least another minute, and isn't the one that Spotify just
+/// `rejected`.
+pub(crate) fn access_token(rejected: Option<&str>) -> Result<String, String> {
     let file = store::path("tokens.json");
-    let fresh = |tokens: &Tokens| tokens.expires_at_ms > now_ms() + MARGIN_MS;
+    let fresh = |tokens: &Tokens| {
+        tokens.expires_at_ms > now_ms() + MARGIN_MS && rejected != Some(&*tokens.access_token)
+    };
     let load = || store::read::<Tokens>(&file).ok_or_else(|| "not logged in".to_owned());
     let current = load()?;
     if fresh(&current) {
         return Ok(current.access_token);
     }
-    let _lock = Lock::take()?;
+    let _lock = refresh_lock().ok_or("busy logging in")?;
     // Another process may have refreshed while this one waited.
     let current = load()?;
     if fresh(&current) {
@@ -271,7 +273,7 @@ pub(crate) fn access_token() -> Result<String, String> {
         }
         // Expired after six months, or taken back. Only logging in again helps.
         Err(error) if error == "invalid_grant" => {
-            logout();
+            remove_tokens();
             Err("log in again".to_owned())
         }
         Err(error) => Err(error),
@@ -302,6 +304,19 @@ mod tests {
             callback(denied, "xyz"),
             Some(Err("access_denied".to_owned()))
         );
+    }
+
+    #[test]
+    fn a_request_is_read_only_so_far_and_so_long() {
+        let later = Instant::now() + Duration::from_secs(60);
+        let read = |bytes: &[u8]| request_line(bytes, later);
+        assert_eq!(
+            read(b"GET / HTTP/1.1\r\nHost: x"),
+            Some("GET / HTTP/1.1\r\n".to_owned())
+        );
+        let endless = request_line(io::repeat(b'a'), later);
+        assert_eq!(endless.map(|line| line.len() as u64), Some(REQUEST_BYTES));
+        assert_eq!(request_line(io::repeat(b'a'), Instant::now()), None);
     }
 
     #[test]

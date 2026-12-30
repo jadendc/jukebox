@@ -1,6 +1,6 @@
 //! Lists of things to play (search results, the library, the queue).
 
-use super::{player, send, Error, API};
+use super::{clean, player, send, Error, API};
 use crate::auth;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -111,7 +111,7 @@ pub(crate) struct Page {
 }
 
 fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().to_owned()
+    clean(value.as_str().unwrap_or_default())
 }
 
 /// A song, album, artist or playlist. `None` where Spotify puts `null`, or hides one.
@@ -128,7 +128,7 @@ fn row(item: &Value) -> Option<Found> {
     let by = if artists.is_empty() {
         text(&item["owner"]["display_name"])
     } else {
-        artists.join(", ")
+        clean(&artists.join(", "))
     };
     let kind = match item["type"].as_str()? {
         "track" => "song",
@@ -137,7 +137,7 @@ fn row(item: &Value) -> Option<Found> {
         other => other,
     };
     Some(Found {
-        kind: kind.to_owned(),
+        kind: clean(kind),
         name: text(&item["name"]),
         by,
         uri: uri.to_owned(),
@@ -387,6 +387,14 @@ mod tests {
         let song = json!({ "track": { "type": "track", "uri": "spotify:track:1" } });
         let page = recent_page(&json!({ "next": "url", "items": [song, song] }));
         assert_eq!((page.rows.len(), page.next), (1, None));
+    }
+
+    #[test]
+    fn names_cannot_carry_escape_sequences() {
+        let found = row(&json!({ "type": "playlist", "name": "P\u{1b}[2J",
+            "uri": "spotify:playlist:1", "owner": { "display_name": "O\u{7}" } }));
+        let found = found.unwrap_or_default();
+        assert_eq!((found.name.as_str(), found.by.as_str()), ("P[2J", "O"));
     }
 
     #[test]

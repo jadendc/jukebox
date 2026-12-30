@@ -18,7 +18,7 @@ impl Spotify {
         let Some(song) = &self.report.playback else {
             return;
         };
-        if !lyrics::enabled() || Lyrics::load().uri == song.uri {
+        if !lyrics::enabled() || Lyrics::load().has(&song.uri) {
             return;
         }
         let stamp = store::path("lyrics-asked.json");

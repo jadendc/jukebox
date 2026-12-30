@@ -20,6 +20,11 @@ use std::{fmt, sync::Arc, time::Duration};
 
 const API: &str = "https://api.spotify.com/v1";
 
+/// Text from another service, without the control characters that a terminal would obey.
+pub(crate) fn clean(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Error {
     /// Too many requests. Wait this many seconds.
@@ -53,18 +58,34 @@ pub(crate) fn agent() -> Result<ureq::Agent, String> {
         .build())
 }
 
-/// Sends a request. The answer is `Null` when there's nothing in it, as with HTTP 204.
-fn send(method: &str, url: &str, body: Option<&Value>) -> Result<Value, Error> {
-    let token = auth::access_token()?;
-    let request = agent()?
+// Boxing ureq's error would only add an allocation.
+#[allow(clippy::result_large_err)]
+fn request(
+    agent: &ureq::Agent,
+    (method, url, body): (&str, &str, Option<&Value>),
+    token: &str,
+) -> Result<ureq::Response, ureq::Error> {
+    let request = agent
         .request(method, url)
         .set("Authorization", &format!("Bearer {token}"));
-    let response = match body {
+    match body {
         Some(body) => request.send_json(body),
         // Spotify refuses a `PUT` or `POST` that doesn't say how long it is.
         None if method != "GET" => request.set("Content-Length", "0").call(),
         None => request.call(),
-    };
+    }
+}
+
+/// Sends a request. The answer is `Null` when there's nothing in it, as with HTTP 204.
+fn send(method: &str, url: &str, body: Option<&Value>) -> Result<Value, Error> {
+    let token = auth::access_token(None)?;
+    let agent = agent()?;
+    let what = (method, url, body);
+    let mut response = request(&agent, what, &token);
+    // The token was taken back early. A new one may do.
+    if matches!(response, Err(ureq::Error::Status(401, _))) {
+        response = request(&agent, what, &auth::access_token(Some(&token))?);
+    }
     match response {
         Ok(response) => {
             let text = response
@@ -98,7 +119,7 @@ fn error(status: u16, retry_after: Option<u64>, body: &Value) -> Error {
         _ => Error::Other(
             body["error"]["message"]
                 .as_str()
-                .map_or_else(|| format!("Spotify: HTTP {status}"), str::to_owned),
+                .map_or_else(|| format!("Spotify: HTTP {status}"), clean),
         ),
     }
 }
@@ -107,6 +128,11 @@ fn error(status: u16, retry_after: Option<u64>, body: &Value) -> Error {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn drops_control_characters() {
+        assert_eq!(clean("a\u{1b}]52;c;eA==\u{7}b\r\n\u{9b}é"), "a]52;c;eA==bé");
+    }
 
     #[test]
     fn understands_errors() {

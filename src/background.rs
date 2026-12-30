@@ -6,13 +6,16 @@
 use crate::{
     api::{self, Error, Playback, Source},
     cover, live, lyrics, soloist,
-    state::{Listing, Report},
-    store::now_ms,
+    state::{Listing, Queue, Report},
+    store::{now_ms, Lock},
 };
 use std::{thread, time::Duration};
 
 /// Spotify takes a moment to do what it was told.
 const SETTLE: Duration = Duration::from_millis(500);
+/// Times to ask a Soloist that just started to go on, and the time between.
+const RESUMES: u32 = 3;
+const RESUME_WAIT: Duration = Duration::from_secs(1);
 
 /// Added to a command that plays music, to play it with Soloist.
 pub(crate) const HERE: &str = "--soloist";
@@ -36,6 +39,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
             }
         }
         ["poll"] => refresh(None),
+        ["queued"] => drain(),
         [ref command @ .., HERE] => return play_here(command),
         ["save", uri] => save(uri),
         ["add", playlist, uri] => edited(api::add(playlist, uri), "Added.", false),
@@ -47,6 +51,10 @@ pub(crate) fn run(words: &[&str]) -> bool {
                 let done = api::reorder(playlist, from, before);
                 // The pane moved the row already, so only a failure needs a new look.
                 let failed = done.is_err();
+                if failed {
+                    // The moves after this one count from where it should have gone.
+                    Queue::clear();
+                }
                 edited(done, "Moved.", failed);
             }
         }
@@ -54,20 +62,48 @@ pub(crate) fn run(words: &[&str]) -> bool {
             let Some(done) = change(words, None) else {
                 return false;
             };
-            thread::sleep(SETTLE);
-            refresh(done.err());
+            // The last of several in a row looks for them all.
+            if done.is_err() || Queue::is_empty() {
+                thread::sleep(SETTLE);
+                refresh(done.err());
+            }
         }
     }
     true
 }
 
+/// Does the queued commands, one at a time, so that they arrive in order.
+fn drain() {
+    loop {
+        let (stale, wait) = (Duration::from_secs(30), Duration::from_millis(100));
+        // Taken anew for each command, so that it never looks left behind. A process that gives up
+        // can, because the one that holds it does the rest.
+        let Some(_turn) = Lock::take("order.lock", stale, 100, wait) else {
+            return;
+        };
+        let Some(words) = Queue::pop() else {
+            return;
+        };
+        run(&words.iter().map(String::as_str).collect::<Vec<_>>());
+    }
+}
+
 /// Plays on this computer, and then listens to the Soloist that does it.
 fn play_here(words: &[&str]) -> bool {
+    // Read now: a poll may find nothing playing while Soloist starts.
+    let report = Report::load();
+    let last = report.playback.or(report.last);
     let (done, started) = match soloist::device() {
-        Ok((id, child)) => match change(words, Some(&id)) {
-            Some(done) => (done, Some((id, child))),
-            None => return false,
-        },
+        Ok((id, child)) => {
+            let done = if words == ["play"] {
+                resume(&id, last.as_ref())
+            } else if let Some(done) = change(words, Some(&id)) {
+                done
+            } else {
+                return false;
+            };
+            (done, Some((id, child)))
+        }
         Err(err) => (Err(err), None),
     };
     thread::sleep(SETTLE);
@@ -78,6 +114,35 @@ fn play_here(words: &[&str]) -> bool {
         }
     }
     true
+}
+
+/// How Spotify says that there is nothing to go on with.
+fn nothing_to_resume(err: &Error) -> bool {
+    match err {
+        Error::NoDevice => true,
+        Error::Other(message) => message.starts_with("Server error"),
+        Error::Wait(_) => false,
+    }
+}
+
+/// Goes on with the music on `device`. A Soloist that just started may have nothing to go on with,
+/// so this asks a few times, and then starts the `last` song where it was.
+fn resume(device: &str, last: Option<&Playback>) -> Result<(), Error> {
+    let mut done = api::play(Some(device));
+    for _ in 0..RESUMES {
+        if !done.as_ref().is_err_and(nothing_to_resume) {
+            return done;
+        }
+        thread::sleep(RESUME_WAIT);
+        done = api::play(Some(device));
+    }
+    match (done, last) {
+        (Err(err), Some(song)) if nothing_to_resume(&err) => {
+            let album = Some(song.album_uri.as_str()).filter(|uri| !uri.is_empty());
+            api::start(&song.uri, album, song.progress_ms, Some(device))
+        }
+        (done, _) => done,
+    }
 }
 
 /// Tells Spotify to change something. `None` if `words` aren't a command.
@@ -112,88 +177,140 @@ fn refresh(failed: Option<Error>) {
         Some(Error::Wait(seconds)) => Err(Error::Wait(seconds)),
         _ => api::playback(),
     };
-    let mut report = Report::load();
-    report.problem = failed.map(|err| err.to_string());
-    match read {
-        Ok(playback) => {
-            if let Some(song) = &playback {
-                decorate(&mut report, song);
+    // Asks Spotify before the report is locked.
+    let saved = match &read {
+        Ok(Some(song)) => decorate(song),
+        _ => None,
+    };
+    Report::update(|report| {
+        report.problem = failed.map(|err| err.to_string());
+        match read {
+            Ok(playback) => {
+                if playback.is_none() {
+                    report.last = report.playback.take().or_else(|| report.last.take());
+                }
+                report.saved = saved.or_else(|| report.saved.take());
+                report.playback = playback;
+                report.fetched_at_ms = now_ms();
+                report.failures = 0;
             }
-            report.playback = playback;
-            report.fetched_at_ms = now_ms();
-        }
-        Err(err) => {
-            if let Error::Wait(seconds) = err {
-                report.wait_until_ms = now_ms() + seconds * 1000;
+            Err(err) => {
+                if let Error::Wait(seconds) = err {
+                    report.wait_until_ms = now_ms() + seconds * 1000;
+                }
+                report.problem = Some(err.to_string());
+                report.failures = report.failures.saturating_add(1);
             }
-            report.problem = Some(err.to_string());
         }
-    }
-    report.save();
+    });
 }
 
-/// Gets what a new song needs: its cover, and once, whether it is in the library. Without
-/// permission, no heart shows.
-pub(crate) fn decorate(report: &mut Report, song: &Playback) {
+/// Gets what a new song needs: its cover, and once, whether it is in the library. `None` when that
+/// is known already. Without permission, no heart shows.
+pub(crate) fn decorate(song: &Playback) -> Option<(String, bool)> {
     cover::fetch(&song.image);
-    if report
+    if Report::load()
         .saved
-        .as_ref()
-        .is_some_and(|(known, _)| *known == song.uri)
+        .is_some_and(|(known, _)| known == song.uri)
     {
-        return;
+        return None;
     }
-    if let Ok(saved) = api::is_saved(&song.uri) {
-        report.saved = Some((song.uri.clone(), saved));
-    }
+    let saved = api::is_saved(&song.uri).ok()?;
+    Some((song.uri.clone(), saved))
 }
 
 fn save(uri: &str) {
     let done = api::toggle_saved(uri);
-    let mut report = Report::load();
-    let mut listing = Listing::load();
-    match done {
+    let listing = Listing::load();
+    let row = listing.rows.iter().find(|row| row.uri == uri);
+    // Artists and playlists are followed, not saved.
+    let followed = row.filter(|row| matches!(row.kind.as_str(), "artist" | "playlist"));
+    let note = match &done {
+        Ok(saved) => match (followed, saved) {
+            (Some(row), true) => format!("Following {}.", row.name),
+            (Some(row), false) => format!("Unfollowed {}.", row.name),
+            (None, true) => "Saved to your library.".to_owned(),
+            (None, false) => "Removed from your library.".to_owned(),
+        },
+        Err(err) => err.to_string(),
+    };
+    Report::update(|report| match &done {
         Ok(saved) => {
-            report.saved = report
-                .saved
-                .map(|old| if old.0 == uri { (old.0, saved) } else { old });
-            let word = if saved { "Saved to" } else { "Removed from" };
-            listing.note = Some(format!("{word} your library."));
+            if let Some((known, is_saved)) = &mut report.saved {
+                if known == uri {
+                    *is_saved = *saved;
+                }
+            }
         }
-        Err(err) => {
-            report.problem = Some(err.to_string());
-            listing.note = Some(err.to_string());
-        }
+        Err(err) => report.problem = Some(err.to_string()),
+    });
+    let gone = done == Ok(false) && row.is_some();
+    let listing = Listing::update(|listing| listing.note = Some(note));
+    if gone && listing.source.as_ref().is_some_and(in_library) {
+        reload(&listing);
     }
-    report.save();
-    listing.save();
 }
 
-/// Says how a change to a playlist went, and `reload`s the list that it changed.
-fn edited(done: Result<(), Error>, says: &str, reload: bool) {
-    let mut listing = Listing::load();
-    listing.note = Some(done.map_or_else(|err| err.to_string(), |()| says.to_owned()));
-    listing.save();
-    let Some(source) = listing.source.filter(|_| reload) else {
+/// Whether a list loses what is taken out of the library.
+const fn in_library(source: &Source) -> bool {
+    matches!(
+        source,
+        Source::Library
+            | Source::SavedAlbums
+            | Source::FollowedArtists
+            | Source::Liked
+            | Source::Episodes
+            | Source::Podcasts
+            | Source::Audiobooks
+    )
+}
+
+/// Says how a change to a playlist went, and `reload_it` if it changed the list.
+fn edited(done: Result<(), Error>, says: &str, reload_it: bool) {
+    let note = done.map_or_else(|err| err.to_string(), |()| says.to_owned());
+    let listing = Listing::update(|listing| listing.note = Some(note));
+    if reload_it {
+        reload(&listing);
+    }
+}
+
+/// Loads the list anew, as far as it had been loaded.
+fn reload(before: &Listing) {
+    let Some(source) = &before.source else {
         return;
     };
     // Spotify takes a moment to show what it was told.
     thread::sleep(SETTLE);
-    let answer = api::list(&source, 0).map_err(|err| err.to_string());
-    let mut listing = Listing::load();
-    if listing.source.as_ref() == Some(&source) {
-        listing.rows.clear();
-        listing.add(answer);
-        listing.save();
+    let mut answer = api::list(source, 0);
+    while let Ok(page) = &mut answer {
+        let loaded = |next| before.next.is_none_or(|end| next < end);
+        let Some(next) = page.next.filter(|&next| loaded(next)) else {
+            break;
+        };
+        match api::list(source, next) {
+            Ok(more) => {
+                page.rows.extend(more.rows);
+                page.next = more.next;
+            }
+            Err(err) => answer = Err(err),
+        }
     }
+    Listing::update(|listing| {
+        if listing.source.as_ref() == Some(source) {
+            if answer.is_ok() {
+                listing.rows.clear();
+            }
+            listing.add(answer.map_err(|err| err.to_string()));
+        }
+    });
 }
 
 fn list(source: &Source, offset: u32) {
     let answer = api::list(source, offset).map_err(|err| err.to_string());
-    let mut listing = Listing::load();
-    // Another list may have been opened meanwhile.
-    if listing.source.as_ref() == Some(source) {
-        listing.add(answer);
-        listing.save();
-    }
+    Listing::update(|listing| {
+        // Another list may have been opened meanwhile.
+        if listing.source.as_ref() == Some(source) {
+            listing.add(answer);
+        }
+    });
 }

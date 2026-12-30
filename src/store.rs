@@ -9,9 +9,12 @@ use std::{
     env, fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    process,
-    time::{SystemTime, UNIX_EPOCH},
+    process, thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+/// Times to try to put a written file in its place.
+const RENAMES: u32 = 5;
 
 /// Milliseconds since 1970.
 pub(crate) fn now_ms() -> u64 {
@@ -58,13 +61,95 @@ pub(crate) fn write<T: Serialize>(file: &Path, value: &T) -> io::Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
+    let bytes = serde_json::to_vec(value)?;
     let partial = file.with_extension(format!("{}.new", process::id()));
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options
-        .open(&partial)?
-        .write_all(&serde_json::to_vec(value)?)?;
-    fs::rename(partial, file)
+    let written = options
+        .open(&partial)
+        .and_then(|mut out| out.write_all(&bytes))
+        .and_then(|()| rename(&partial, file));
+    // What is left may hold tokens.
+    if written.is_err() {
+        let _ = fs::remove_file(partial);
+    }
+    written
+}
+
+/// Windows refuses to replace a file while another process reads it, so tries a few times.
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    for _ in 1..RENAMES {
+        if fs::rename(from, to).is_ok() {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    fs::rename(from, to)
+}
+
+/// Removes what processes that were stopped in the middle of a write left behind.
+pub(crate) fn remove_partial() {
+    let files = fs::read_dir(path("")).into_iter().flatten().flatten();
+    for file in files.map(|entry| entry.path()) {
+        if file.extension().is_some_and(|end| end == "new") {
+            let _ = fs::remove_file(file);
+        }
+    }
+}
+
+/// A file that only one process at a time can make, held until dropped.
+pub(crate) struct Lock(PathBuf);
+
+impl Lock {
+    /// Tries `tries` times, `wait` apart. A lock older than `stale` was left behind by a process
+    /// that was stopped.
+    pub(crate) fn take(name: &str, stale: Duration, tries: u32, wait: Duration) -> Option<Self> {
+        let file = path(name);
+        if let Some(dir) = file.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        for _ in 0..tries {
+            let mut options = fs::OpenOptions::new();
+            if options.write(true).create_new(true).open(&file).is_ok() {
+                return Some(Self(file));
+            }
+            let old = fs::metadata(&file)
+                .and_then(|data| data.modified())
+                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > stale));
+            if old {
+                let _ = fs::remove_file(&file);
+            }
+            thread::sleep(wait);
+        }
+        None
+    }
+
+    /// For the moment it takes to change one of the shared files.
+    pub(crate) fn brief(name: &str) -> Option<Self> {
+        Self::take(name, Duration::from_secs(2), 300, Duration::from_millis(10))
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_write_that_fails_leaves_nothing_behind() {
+        let dir = env::temp_dir().join(format!("rexkit-jukebox-write-{}", process::id()));
+        // A folder can't be replaced by a file.
+        let taken = dir.join("taken.json");
+        assert!(fs::create_dir_all(&taken).is_ok());
+        assert!(write(&taken, &1).is_err());
+        assert_eq!(fs::read_dir(&dir).map(Iterator::count).ok(), Some(1));
+        let _ = fs::remove_dir_all(dir);
+    }
 }

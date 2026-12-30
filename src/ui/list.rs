@@ -41,6 +41,7 @@ impl Spotify {
             return;
         };
         self.screen.list = List::default();
+        self.screen.added.clear();
         if let Source::Search(query) = &source {
             self.screen.input.set(query.clone());
         }
@@ -63,10 +64,8 @@ impl Spotify {
     }
 
     fn load_rows(&mut self, source: &Source, offset: u32) {
-        let mut listing = Listing::load();
-        listing.loading = true;
         // Saved first, so that a second key doesn't ask again.
-        listing.save();
+        Listing::update(|listing| listing.loading = true);
         if let Ok(source) = serde_json::to_string(source) {
             self.start(&["list", &source, &offset.to_string()]);
         }
@@ -124,6 +123,12 @@ impl Spotify {
         line(frame, 3, 3, status, dim);
 
         let shown = self.screen.list.visible(listing.rows.len(), self.page());
+        // The list may have become shorter.
+        let selected = self
+            .screen
+            .list
+            .selected
+            .min(listing.rows.len().saturating_sub(1));
         for (row, index) in (ROWS_FROM..).zip(shown) {
             let Found { kind, name, by, .. } = &listing.rows[index];
             let text = if kind.is_empty() {
@@ -133,7 +138,7 @@ impl Spotify {
             } else {
                 format!("{kind:<9}{name} · {by}")
             };
-            let style = if !self.screen.typing && index == self.screen.list.selected {
+            let style = if !self.screen.typing && index == selected {
                 Style::plain().fg("#101216").bg(ACCENT)
             } else {
                 Style::plain()
@@ -193,15 +198,27 @@ impl Spotify {
             return true;
         }
         self.screen.armed = Some(what.to_owned());
-        let mut listing = Listing::load();
-        listing.note = Some(says.to_owned());
-        listing.save();
+        Listing::update(|listing| listing.note = Some(says.to_owned()));
         false
+    }
+
+    /// Takes back what was armed, and its note. Also keeps the selection on a row, because the
+    /// list may have become shorter.
+    fn disarm(&mut self) -> Option<String> {
+        let armed = self.screen.armed.take();
+        if armed.is_some() {
+            Listing::update(|listing| listing.note = None);
+        }
+        let count = Listing::load().rows.len();
+        if count > 0 {
+            self.screen.list.settle(count, self.page());
+        }
+        armed
     }
 
     pub(super) fn list_key(&mut self, event: &KeyEvent) {
         // Any other key takes back what was armed.
-        let armed = self.screen.armed.take();
+        let armed = self.disarm();
         match event.key.as_str() {
             "Esc" if self.screen.naming.is_some() => {
                 self.screen.naming = None;
@@ -229,6 +246,7 @@ impl Spotify {
     }
 
     pub(super) fn list_mouse(&mut self, event: &MouseEvent) {
+        self.disarm();
         let listing = Listing::load();
         let (count, page) = (listing.rows.len(), self.page());
         if self.screen.list.on_mouse(event, ROWS_FROM, count, page) {

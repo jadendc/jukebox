@@ -9,6 +9,18 @@ use crate::{
 /// Songs sent at once from a list that isn't a playlist or album. They have to fit on a command line.
 const SENT_AT_ONCE: usize = 50;
 
+/// Swaps two neighboring rows. Says where the one at `from` was, and before which it goes now, as
+/// Spotify counts them. `None` when a row isn't there.
+fn shift(rows: &mut [Found], from: usize, to: usize) -> Option<(u32, u32)> {
+    if from.max(to) >= rows.len() {
+        return None;
+    }
+    let (at, other) = (rows[from].at, rows[to].at);
+    rows.swap(from, to);
+    (rows[from].at, rows[to].at) = (at, other);
+    Some((at, if to > from { other + 1 } else { other }))
+}
+
 impl Spotify {
     fn selected(&self) -> Option<Found> {
         Listing::load().rows.get(self.screen.list.selected).cloned()
@@ -24,7 +36,11 @@ impl Spotify {
         }
         if let Some(Source::AddTo { uri }) = self.screen.trail.last() {
             let uri = uri.clone();
-            return self.start(&["add", &found.uri, &uri]);
+            if !self.screen.added.contains(&found.uri) {
+                self.screen.added.push(found.uri.clone());
+                self.start(&["add", &found.uri, &uri]);
+            }
+            return;
         }
         // The artist at the top of their own page plays.
         let here = matches!(self.screen.trail.last(), Some(Source::Artist { uri, .. }) if *uri == found.uri);
@@ -163,23 +179,23 @@ impl Spotify {
         let Some(playlist) = self.playlist().map(str::to_owned) else {
             return;
         };
-        let mut listing = Listing::load();
         let from = self.screen.list.selected;
         let to = if down {
             Some(from + 1)
         } else {
             from.checked_sub(1)
         };
-        let Some(to) = to.filter(|&to| to < listing.rows.len()) else {
+        let Some(to) = to else {
             return;
         };
-        let (at, other) = (listing.rows[from].at, listing.rows[to].at);
-        let before = if down { other + 1 } else { other };
+        let mut moved = None;
         // Shows it moved at once.
-        listing.rows.swap(from, to);
-        listing.rows[from].at = at;
-        listing.rows[to].at = other;
-        listing.save();
+        let listing = Listing::update(|listing| {
+            moved = shift(&mut listing.rows, from, to);
+        });
+        let Some((at, before)) = moved else {
+            return;
+        };
         self.screen.list.selected = to;
         self.screen.list.settle(listing.rows.len(), self.page());
         self.start(&["move", &playlist, &at.to_string(), &before.to_string()]);
@@ -232,5 +248,23 @@ impl Spotify {
             _ => return false,
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_past_the_end_does_not_move() {
+        let row = |at| Found {
+            at,
+            ..Found::default()
+        };
+        let mut rows = [row(3), row(5)];
+        assert_eq!(shift(&mut rows, 2, 1), None);
+        assert_eq!(shift(&mut rows, 1, 2), None);
+        assert_eq!(shift(&mut rows, 1, 0), Some((5, 3)));
+        assert_eq!(shift(&mut rows, 0, 1), Some((3, 6)));
     }
 }

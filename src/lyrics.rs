@@ -29,6 +29,11 @@ impl Lyrics {
         store::read(&store::path("lyrics.json")).unwrap_or_default()
     }
 
+    /// Whether this song was looked up and answered. A failure is tried again.
+    pub(crate) fn has(&self, uri: &str) -> bool {
+        self.uri == uri && self.problem.is_none()
+    }
+
     /// The line being sung. `None` before the first one, and when the lines have no times.
     pub(crate) fn current(&self, progress_ms: u64) -> Option<usize> {
         self.lines
@@ -61,7 +66,7 @@ fn timed(line: &str) -> Option<(Option<u64>, String)> {
     // `5` is half a second, `50` too.
     let millis: u64 = format!("{part:0<3}").get(..3)?.parse().ok()?;
     let at = minutes.parse::<u64>().ok()? * 60_000 + seconds.parse::<u64>().ok()? * 1000 + millis;
-    Some((Some(at), words.trim().to_owned()))
+    Some((Some(at), api::clean(words.trim())))
 }
 
 fn lines(record: &Value) -> Vec<(Option<u64>, String)> {
@@ -70,7 +75,7 @@ fn lines(record: &Value) -> Vec<(Option<u64>, String)> {
     }
     record["plainLyrics"]
         .as_str()
-        .map(|plain| plain.lines().map(|line| (None, line.to_owned())).collect())
+        .map(|plain| plain.lines().map(|line| (None, api::clean(line))).collect())
         .unwrap_or_default()
 }
 
@@ -128,6 +133,28 @@ mod tests {
         );
         assert_eq!(timed("[00:00.07]"), Some((Some(70), String::new())));
         assert_eq!(timed("[ar: someone]"), None);
+    }
+
+    #[test]
+    fn a_failed_look_up_is_not_kept() {
+        let mut lyrics = Lyrics {
+            uri: "song".to_owned(),
+            ..Lyrics::default()
+        };
+        assert!(lyrics.has("song"));
+        lyrics.problem = Some("LRCLIB: HTTP 500".to_owned());
+        assert!(!lyrics.has("song"));
+    }
+
+    #[test]
+    fn lyrics_cannot_carry_escape_sequences() {
+        let synced = serde_json::json!({ "syncedLyrics": "[00:01.00] a\u{1b}[2J" });
+        assert_eq!(lines(&synced), [(Some(1000), "a[2J".to_owned())]);
+        let plain = serde_json::json!({ "plainLyrics": "b\u{7}\nc" });
+        assert_eq!(
+            lines(&plain),
+            [(None, "b".to_owned()), (None, "c".to_owned())]
+        );
     }
 
     #[test]
