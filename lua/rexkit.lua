@@ -1202,6 +1202,11 @@ function kit.image(self, frame, path, at)
   if picture.error then return nil, picture.error end
   if not picture.lines then return nil, "loading" end
   for row, line in ipairs(picture.lines) do
+    -- `at.back(row of the block)` is the color behind the picture, where it doesn't fill its cells.
+    if at and at.back then
+      local look = rex.tui.style{ fg = string.format("#%06x", picture.id), bg = at.back(y + row - 1) }
+      line = look(cells_of[picture.columns .. " " .. row])
+    end
     if row <= height then frame:print(x, y + row - 1, line) end
   end
   return picture.columns, math.min(picture.rows, height)

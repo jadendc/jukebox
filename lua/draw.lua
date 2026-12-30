@@ -117,19 +117,31 @@ end
 local function draw_ops(frame, ops, block)
   local skip = 0
   local over = background(block, frame, ops or {})
-  local edge = {} -- what each row has in its first column
+  local edge, held = {}, {} -- what each row has in its first two columns, or a picture there
+  local back = over and function(y) return over(nil, y).bg end
+  local function hold(op, rows)
+    if op.x > 2 then return end
+    for y = op.y, op.y + rows - 1 do held[y] = true end
+  end
   for _, op in ipairs(ops or {}) do
     local spans = moved(block, op.spans or {})
     local first = spans[1] and spans[1].text or ""
     if first:sub(1, 1) == "\1" then
       local tall, wide, file = first:match("^\1thumb (%d+) (%d+) (.+)$")
       if file then
-        local place = { x = op.x, y = op.y, width = tonumber(wide), height = tonumber(tall) }
-        if show_thumb(block, frame, file, place) then skip = tonumber(tall) end
+        local place = { x = op.x, y = op.y, width = tonumber(wide), height = tonumber(tall), back = back }
+        if show_thumb(block, frame, file, place) then
+          skip = tonumber(tall)
+          hold(op, skip)
+        end
       end
       local rows, width, height, key, path = first:match("^\1cover (%d+) (%d+) (%d+) (%S+) (.+)$")
       local at = path and { x = op.x, y = op.y, width = tonumber(width), height = tonumber(height) }
-      if at and show_cover(block, frame, path, key, at) then skip = tonumber(rows) end
+      if at then at.back = back end
+      if at and show_cover(block, frame, path, key, at) then
+        skip = tonumber(rows)
+        hold(op, skip)
+      end
     elseif skip > 0 then
       skip = skip - 1
     else
@@ -139,16 +151,27 @@ local function draw_ops(frame, ops, block)
         rendered[#rendered + 1] = st and st(span.text) or span.text
       end
       frame:print(op.x, op.y, unpack(rendered))
-      if op.x == 1 and spans[1] then
-        edge[op.y] = { spans[1].text:match("^[^\128-\191][\128-\191]*") or " ", spans[1].style }
+      local x = op.x
+      for _, span in ipairs(spans) do
+        for char in span.text:gmatch("[^\128-\191][\128-\191]*") do
+          if x > 2 then break end
+          edge[op.y] = edge[op.y] or {}
+          edge[op.y][x], x = { char, span.style }, x + 1
+        end
       end
     end
   end
-  -- Rex colors its padding after a row's first cell only when that cell is printed by itself, last.
+  -- Rex's padding takes the row's color only if the first two columns are printed together, last.
   if over then
     for y = 1, frame.height do
-      local cell = edge[y] or { " " }
-      frame:print(1, y, build_style(over(cell[2], y))(cell[1]))
+      if not held[y] then
+        local cells = {}
+        for x = 1, 2 do
+          local cell = edge[y] and edge[y][x] or { " " }
+          cells[x] = build_style(over(cell[2], y))(cell[1])
+        end
+        frame:print(1, y, unpack(cells))
+      end
     end
   end
 end
