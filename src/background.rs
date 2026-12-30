@@ -5,7 +5,7 @@
 
 use crate::{
     api::{self, Error, Playback, Source},
-    cover, live, lyrics, soloist,
+    cover, desktop, live, lyrics, sleep, soloist,
     state::{Listing, Queue, Report},
     store::{now_ms, Lock},
     sys,
@@ -42,6 +42,14 @@ pub(crate) fn run(words: &[&str]) -> bool {
         ["poll"] => refresh(None),
         ["queued"] => drain(),
         [ref command @ .., HERE] => return play_here(command),
+        ["sleep"] => sleep::run(),
+        ["detect-app"] => desktop::detect(),
+        ["copy", url] => desktop::copy(url),
+        ["details", playlist, details] => {
+            if let Ok(details) = serde_json::from_str::<api::Details>(details) {
+                edited(api::save_details(playlist, &details), "Saved.", true);
+            }
+        }
         ["save", uri] => save(uri),
         ["add", playlist, uri] => edited(api::add(playlist, uri), "Added.", false),
         ["remove", playlist, uri] => edited(api::remove(playlist, uri), "Removed.", true),
@@ -363,6 +371,19 @@ mod tests {
         let report = Report::load();
         assert!(report.playback.is_none());
         assert_eq!(report.last.map(|song| song.title), Some("S".to_owned()));
+    }
+
+    #[test]
+    fn knows_the_commands_of_new_work() {
+        for words in [&["sleep"][..], &["detect-app"], &["copy", "url"]] {
+            assert!(run(words));
+        }
+        opened(Source::Liked, &[]);
+        testing::login();
+        testing::reply(200, r#"{"items":[]}"#);
+        let details = r#"{"name":"N","description":"","public":false,"cover":null}"#;
+        assert!(run(&["details", "spotify:playlist:p", details]));
+        assert!(Listing::load().note.is_some());
     }
 
     #[test]

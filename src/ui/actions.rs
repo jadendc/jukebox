@@ -1,6 +1,6 @@
 //! What keys do to the rows of a list.
 
-use super::{Spotify, View};
+use super::{view::visible, Spotify, View};
 use crate::{
     api::{Found, Source},
     state::Listing,
@@ -23,7 +23,9 @@ fn shift(rows: &mut [Found], from: usize, to: usize) -> Option<(u32, u32)> {
 
 impl Spotify {
     fn selected(&self) -> Option<Found> {
-        Listing::load().rows.get(self.screen.list.selected).cloned()
+        let listing = Listing::load();
+        let at = *visible(&listing, &self.screen).get(self.screen.list.selected)?;
+        listing.rows.get(at).cloned()
     }
 
     /// Opens what holds songs, and plays a song.
@@ -79,7 +81,9 @@ impl Spotify {
         if matches!(listing.source, Some(Source::AddTo { .. })) {
             return self.choose();
         }
-        let Some(found) = listing.rows.get(self.screen.list.selected) else {
+        let shown = visible(&listing, &self.screen);
+        let from_here = shown.get(self.screen.list.selected..).unwrap_or_default();
+        let Some(found) = from_here.first().map(|&at| &listing.rows[at]) else {
             return;
         };
         if found.kind == "device" {
@@ -95,10 +99,10 @@ impl Spotify {
         );
         if loose {
             // These have no playlist to go on in, so send the ones after it too.
-            let uris: Vec<&str> = listing.rows[self.screen.list.selected..]
+            let uris: Vec<&str> = from_here
                 .iter()
                 .take(SENT_AT_ONCE)
-                .map(|row| row.uri.as_str())
+                .map(|&at| listing.rows[at].uri.as_str())
                 .collect();
             self.start_playing(&["songs", &uris.join(",")]);
         } else {
@@ -179,6 +183,10 @@ impl Spotify {
         let Some(playlist) = self.playlist().map(str::to_owned) else {
             return;
         };
+        // Rows out of their places can't be moved.
+        if self.screen.reordered() {
+            return;
+        }
         let from = self.screen.list.selected;
         let to = if down {
             Some(from + 1)
@@ -214,22 +222,7 @@ impl Spotify {
                 None => return,
             }
         };
-        self.screen.input.set(name);
-        self.screen.naming = Some(uri);
-        self.screen.typing = true;
-    }
-
-    pub(super) fn submit_name(&mut self) {
-        let name = self.screen.input.text().trim().to_owned();
-        if name.is_empty() {
-            return;
-        }
-        match self.screen.naming.take() {
-            Some(uri) if uri.is_empty() => self.start(&["create", &name]),
-            Some(uri) => self.start(&["rename", &uri, &name]),
-            None => {}
-        }
-        self.screen.typing = false;
+        self.edit_name(uri, name);
     }
 
     /// Does what a key does to the list. `false` if it isn't one of these.

@@ -53,6 +53,11 @@ impl Player {
     }
 }
 
+/// Remembers how even Soloist should make the volume: `off`, `quiet`, `normal`, `loud` or `auto`.
+pub(crate) fn set_normalization(level: &str) -> Result<(), String> {
+    store::write(&store::path("normalize.json"), &level).map_err(|err| err.to_string())
+}
+
 /// Remembers where the program is.
 pub(crate) fn set_program(path: &str) -> Result<(), String> {
     let path = std::fs::canonicalize(path).map_err(|err| format!("{path}: {err}"))?;

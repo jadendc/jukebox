@@ -6,7 +6,7 @@
 #![allow(clippy::redundant_pub_crate)]
 
 use crate::{
-    api::{clean, Playback},
+    api::{clean, Playback, Quality},
     background, soloist,
     state::Report,
     store::{self, now_ms},
@@ -115,6 +115,13 @@ fn snapshot(state: &Value, device_id: &str, now: u64) -> Option<Playback> {
             .and_then(|all| all.first())
             .map(|cover| text(&cover["url"]))
             .unwrap_or_default(),
+        disallows: Vec::new(),
+        quality: state["audio_quality"]["tier"].as_str().map(|tier| Quality {
+            tier: clean(tier),
+            bit_depth: state["audio_quality"]["source_bit_depth"]
+                .as_u64()
+                .and_then(|bits| u8::try_from(bits).ok()),
+        }),
     })
 }
 

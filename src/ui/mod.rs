@@ -1,16 +1,22 @@
-//! The pane. It has three views, each in its own file with how it is drawn and used.
+//! The pane. It has three views, each in its own file with how it is drawn and used, and a help
+//! screen above them. Keys, clicks and pastes are handed out from here.
 
 // Clippy wants `pub`, which `unreachable_pub` rejects.
 #![allow(clippy::redundant_pub_crate)]
 
 mod actions;
+mod columns;
+mod edit;
+mod help;
 mod list;
 mod lyrics;
 mod player;
+mod tabs;
+mod view;
 
 use crate::{
     api::{Playback, Source},
-    auth, background,
+    auth, background, sleep,
     soloist::Player,
     state::{Listing, Queue, Report},
     store::{self, now_ms},
@@ -23,6 +29,7 @@ use rexkit_block::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use view::Sort;
 
 /// Times between requests for what is playing. Spotify doesn't say what its limits are.
 const PLAYING_MS: u64 = 10_000;
@@ -42,20 +49,41 @@ enum View {
     Lyrics,
 }
 
+/// What the keys do in a list.
+#[derive(Debug, Default, Serialize, Deserialize)]
+enum Mode {
+    /// Move through the rows.
+    #[default]
+    Browse,
+    /// Type a search.
+    Search,
+    /// Type the filter.
+    Filter,
+    /// Fill in the form of a playlist.
+    Edit(edit::Form),
+}
+
 /// What this pane is doing. Rex keeps it, because the program ends after each event.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Screen {
     view: View,
     input: TextInput,
-    /// Whether keys type a search, and not move through its results.
-    typing: bool,
+    #[serde(default)]
+    mode: Mode,
+    #[serde(default)]
+    sort: Sort,
+    #[serde(default)]
+    reverse: bool,
+    /// Only rows with this text show.
+    #[serde(default)]
+    filter: TextInput,
+    /// Whether the help screen is over the view.
+    #[serde(default)]
+    help: bool,
     list: List,
     /// The lists opened on the way to this one, which is last.
     #[serde(default)]
     trail: Vec<Source>,
-    /// Set while typing the name of a playlist: its URI, or nothing for a new one.
-    #[serde(default)]
-    naming: Option<String>,
     /// What a second press of the same key will do.
     #[serde(default)]
     armed: Option<String>,
@@ -117,8 +145,7 @@ impl Spotify {
 
     fn show(&mut self, view: View) {
         self.screen.view = view;
-        self.screen.typing = false;
-        self.screen.naming = None;
+        self.screen.mode = Mode::Browse;
         self.screen.list = List::default();
         if view == View::Lyrics {
             self.want_lyrics();
@@ -202,6 +229,43 @@ impl Spotify {
         self.command(if self.playing() { "pause" } else { "play" });
     }
 
+    /// Takes the keys that work in more than one view. `false` if it isn't one.
+    fn common_key(&mut self, event: &KeyEvent) -> bool {
+        let typing = self.screen.view == View::List && !matches!(self.screen.mode, Mode::Browse);
+        if typing || event.ctrl || event.alt {
+            return false;
+        }
+        let sleeps = self.screen.view != View::Lyrics;
+        match event.key.as_str() {
+            "?" => self.screen.help = true,
+            "z" if sleeps => {
+                if sleep::cycle().is_some() {
+                    self.start(&["sleep"]);
+                }
+            }
+            _ => return false,
+        }
+        // Like any other key, takes back what was armed.
+        if self.screen.view == View::List {
+            self.disarm();
+        }
+        true
+    }
+
+    fn key_in_list(&mut self, event: &KeyEvent) {
+        match self.screen.mode {
+            Mode::Edit(_) => self.edit_key(event),
+            Mode::Filter => self.filter_key(event),
+            Mode::Browse | Mode::Search => {
+                let taken = self.tab_key(event)
+                    || matches!(self.screen.mode, Mode::Browse) && self.view_key(event);
+                if !taken {
+                    self.list_key(event);
+                }
+            }
+        }
+    }
+
     /// Asks what is playing, if it's time to.
     fn poll(&mut self) {
         // All panes share one stamp, so more panes don't mean more requests.
@@ -281,8 +345,12 @@ impl RexBlock for Spotify {
             );
             return;
         }
+        if self.screen.help {
+            return self.draw_help(frame);
+        }
         match self.screen.view {
             View::Player => self.draw_player(frame),
+            View::List if matches!(self.screen.mode, Mode::Edit(_)) => self.draw_edit(frame),
             View::List => self.draw_list(frame),
             View::Lyrics => self.draw_lyrics(frame),
         }
@@ -302,9 +370,15 @@ impl RexBlock for Spotify {
         if !self.logged_in {
             return;
         }
+        if self.screen.help {
+            return self.help_key(&event);
+        }
+        if self.common_key(&event) {
+            return;
+        }
         match self.screen.view {
             // The search box takes Ctrl and Alt, to edit text.
-            View::List => self.list_key(&event),
+            View::List => self.key_in_list(&event),
             _ if event.ctrl || event.alt => {}
             View::Player => self.player_key(&event.key),
             View::Lyrics => self.lyrics_key(&event.key),
@@ -312,17 +386,25 @@ impl RexBlock for Spotify {
     }
 
     fn on_paste(&mut self, text: &str) {
-        if self.screen.view == View::List && self.screen.typing {
-            self.screen.input.insert(&text.replace(['\r', '\n'], " "));
+        if self.screen.view != View::List || self.screen.help {
+            return;
+        }
+        let line = text.replace(['\r', '\n'], " ");
+        match self.screen.mode {
+            Mode::Browse => {}
+            Mode::Search => self.screen.input.insert(&line),
+            Mode::Filter => self.screen.filter.insert(&line),
+            Mode::Edit(_) => self.edit_paste(text),
         }
     }
 
     fn on_mouse(&mut self, event: MouseEvent) {
-        if !self.logged_in {
+        if !self.logged_in || self.screen.help {
             return;
         }
         match self.screen.view {
             View::Player => self.player_mouse(&event),
+            View::List if matches!(self.screen.mode, Mode::Edit(_)) => self.edit_mouse(&event),
             View::List => self.list_mouse(&event),
             View::Lyrics => {}
         }
@@ -369,6 +451,34 @@ mod tests {
         pane.on_key(testing::key("q"));
         assert!(!Listing::load().loading);
         assert!(testing::screen(&pane).contains("can't start"));
+    }
+
+    #[test]
+    fn help_covers_the_view_until_closed() {
+        let mut pane = testing::pane();
+        pane.on_key(testing::key("?"));
+        assert!(testing::screen(&pane).contains("Help"));
+        pane.on_key(testing::key("b"));
+        assert_eq!(testing::started().len(), 0);
+        pane.on_key(testing::key("Esc"));
+        pane.on_key(testing::key("z"));
+        assert!(testing::screen(&pane).contains("Nothing is playing."));
+        pane.on_key(testing::key("/"));
+        pane.on_key(testing::key("?"));
+        pane.on_key(testing::key("z"));
+        assert_eq!(pane.screen.input.text(), "?z");
+    }
+
+    #[test]
+    fn a_new_playlist_is_named_and_made() {
+        let mut pane = testing::pane();
+        pane.on_key(testing::key("b"));
+        pane.on_key(testing::key("c"));
+        pane.on_paste("Mix");
+        assert!(testing::screen(&pane).contains("Playlist name: "));
+        pane.on_key(testing::key("Enter"));
+        assert_eq!(testing::started()[1], ["create", "Mix"]);
+        assert!(matches!(pane.screen.mode, Mode::Browse));
     }
 
     #[test]

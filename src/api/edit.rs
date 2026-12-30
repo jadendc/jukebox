@@ -2,7 +2,23 @@
 
 use super::{catalog::id, send, Error, API};
 use crate::auth;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+/// What the edit form of a playlist saves.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(crate) struct Details {
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) public: bool,
+    /// The path of a new cover.
+    pub(crate) cover: Option<String>,
+}
+
+/// Not done yet: the editing work fills this in.
+pub(crate) fn save_details(_playlist: &str, _details: &Details) -> Result<(), Error> {
+    Err(Error::Other("Editing isn't ready yet.".to_owned()))
+}
 
 /// Whether a song or album is in the library.
 pub(crate) fn is_saved(uri: &str) -> Result<bool, Error> {

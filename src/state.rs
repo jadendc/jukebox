@@ -4,7 +4,7 @@
 #![allow(clippy::redundant_pub_crate)]
 
 use crate::{
-    api::{Found, Page, Playback, Source},
+    api::{About, Found, Page, Playback, Source},
     store::{self, Lock},
 };
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,9 @@ pub(crate) struct Report {
     /// What played before nothing did, to start again with.
     #[serde(default)]
     pub(crate) last: Option<Playback>,
+    /// What a key on the player just did, such as copying a link.
+    #[serde(default)]
+    pub(crate) note: Option<String>,
 }
 
 impl Report {
@@ -77,6 +80,9 @@ pub(crate) struct Listing {
     /// Where the rows after these start, if there are more.
     pub(crate) next: Option<u32>,
     pub(crate) problem: Option<String>,
+    /// About the album or playlist that the rows are of.
+    #[serde(default)]
+    pub(crate) about: Option<About>,
 }
 
 impl Listing {
@@ -104,6 +110,8 @@ impl Listing {
             Ok(page) => {
                 self.rows.extend(page.rows);
                 self.next = page.next;
+                // Only the first page brings it.
+                self.about = page.about.or_else(|| self.about.take());
                 self.problem = None;
             }
             Err(problem) => self.problem = Some(problem),
@@ -165,6 +173,7 @@ pub(crate) fn forget() {
         "lyrics.json",
         "lyrics-asked.json",
         "queue.json",
+        "sleep.json",
     ] {
         let _ = fs::remove_file(store::path(name));
     }

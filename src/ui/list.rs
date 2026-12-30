@@ -1,8 +1,8 @@
 //! Lists of things to play, and the search box above search results.
 
-use super::{line, Spotify, View, ACCENT};
+use super::{columns, line, view::visible, Mode, Spotify, View, ACCENT};
 use crate::{
-    api::{Found, Source},
+    api::{Source, Tab},
     state::Listing,
 };
 use rexkit_block::{
@@ -22,8 +22,7 @@ impl Spotify {
     /// Shows an empty search box.
     pub(super) fn search(&mut self) {
         self.show(View::List);
-        self.screen.typing = true;
-        self.screen.naming = None;
+        self.screen.mode = Mode::Search;
         self.screen.trail.clear();
         Listing::default().save();
     }
@@ -42,7 +41,7 @@ impl Spotify {
         };
         self.screen.list = List::default();
         self.screen.added.clear();
-        if let Source::Search(query) = &source {
+        if let Source::Search { query, .. } = &source {
             self.screen.input.set(query.clone());
         }
         Listing {
@@ -55,7 +54,7 @@ impl Spotify {
 
     fn back(&mut self) {
         self.screen.trail.pop();
-        if self.screen.trail.is_empty() || self.screen.typing {
+        if self.screen.trail.is_empty() || matches!(self.screen.mode, Mode::Search) {
             self.screen.trail.clear();
             self.show(View::Player);
         } else {
@@ -73,7 +72,7 @@ impl Spotify {
 
     /// Asks for more rows once the last one is selected.
     fn load_more(&mut self, listing: &Listing) {
-        let at_end = self.screen.list.selected + 1 >= listing.rows.len();
+        let at_end = self.screen.list.selected + 1 >= visible(listing, &self.screen).len();
         if let (true, false, Some(source), Some(next)) =
             (at_end, listing.loading, &listing.source, listing.next)
         {
@@ -82,14 +81,17 @@ impl Spotify {
     }
 
     pub(super) fn draw_list(&self, frame: &mut Frame) {
+        self.draw_list_under(frame, None);
+    }
+
+    /// Draws the list. A `heading` takes the place of its title and key hints.
+    pub(super) fn draw_list_under(&self, frame: &mut Frame, heading: Option<(Vec<Span>, &str)>) {
         let dim = Style::plain().dim();
         let cells = usize::from(frame.width.saturating_sub(4));
         let listing = Listing::load();
 
-        frame.print(3, 1, self.title(&listing, cells));
-        let help = if self.screen.naming.is_some() {
-            "enter to save the name · esc to cancel"
-        } else if self.screen.typing {
+        let typing = !matches!(self.screen.mode, Mode::Browse);
+        let help = if matches!(self.screen.mode, Mode::Search) {
             "enter to search · esc to go back"
         } else if listing.source == Some(Source::Devices) {
             "enter plays there · esc back"
@@ -105,6 +107,8 @@ impl Spotify {
                 _ => "enter opens · p plays · e queues · f saves · i add to · esc back",
             }
         };
+        let (title, help) = heading.unwrap_or_else(|| (self.title(&listing, cells), help));
+        frame.print(3, 1, title);
         line(frame, 3, 2, help, dim.clone());
 
         let status = match &listing {
@@ -122,27 +126,17 @@ impl Spotify {
         };
         line(frame, 3, 3, status, dim);
 
-        let shown = self.screen.list.visible(listing.rows.len(), self.page());
+        let rows = visible(&listing, &self.screen);
+        let shown = self.screen.list.visible(rows.len(), self.page());
         // The list may have become shorter.
-        let selected = self
-            .screen
-            .list
-            .selected
-            .min(listing.rows.len().saturating_sub(1));
-        for (row, index) in (ROWS_FROM..).zip(shown) {
-            let Found { kind, name, by, .. } = &listing.rows[index];
-            let text = if kind.is_empty() {
-                format!("▸ {name}")
-            } else if by.is_empty() {
-                format!("{kind:<9}{name}")
-            } else {
-                format!("{kind:<9}{name} · {by}")
-            };
-            let style = if !self.screen.typing && index == selected {
+        let selected = self.screen.list.selected.min(rows.len().saturating_sub(1));
+        for (row, at) in (ROWS_FROM..).zip(shown) {
+            let style = if !typing && at == selected {
                 Style::plain().fg("#101216").bg(ACCENT)
             } else {
                 Style::plain()
             };
+            let text = columns::row(&listing.rows[rows[at]]);
             frame.print_styled(3, row, truncate(&text, cells), style);
         }
     }
@@ -150,12 +144,6 @@ impl Spotify {
     /// The first line: the search box, or what the list is of.
     fn title(&self, listing: &Listing, cells: usize) -> Vec<Span> {
         let green = Style::plain().fg(ACCENT);
-        if self.screen.naming.is_some() {
-            let mut title = vec![Span::styled("Playlist name: ", green)];
-            let (rows, at) = self.screen.input.rows(cells.saturating_sub(15).max(1));
-            title.extend(rows.into_iter().nth(at).unwrap_or_default());
-            return title;
-        }
         let name = match &listing.source {
             Some(Source::Library) => "Your library",
             Some(Source::Liked) => "Liked Songs",
@@ -177,9 +165,9 @@ impl Spotify {
                 | Source::Podcast { name, .. }
                 | Source::Audiobook { name, .. },
             ) => name,
-            Some(Source::Search(_)) | None => {
+            Some(Source::Search { .. }) | None => {
                 let mut title = vec![Span::styled("Search: ", green)];
-                if self.screen.typing {
+                if matches!(self.screen.mode, Mode::Search) {
                     // Shows the row with the cursor, so a long search scrolls.
                     let (rows, at) = self.screen.input.rows(cells.saturating_sub(8).max(1));
                     title.extend(rows.into_iter().nth(at).unwrap_or_default());
@@ -204,12 +192,12 @@ impl Spotify {
 
     /// Takes back what was armed, and its note. Also keeps the selection on a row, because the
     /// list may have become shorter.
-    fn disarm(&mut self) -> Option<String> {
+    pub(super) fn disarm(&mut self) -> Option<String> {
         let armed = self.screen.armed.take();
         if armed.is_some() {
             Listing::update(|listing| listing.note = None);
         }
-        let count = Listing::load().rows.len();
+        let count = visible(&Listing::load(), &self.screen).len();
         if count > 0 {
             self.screen.list.settle(count, self.page());
         }
@@ -219,25 +207,19 @@ impl Spotify {
     pub(super) fn list_key(&mut self, event: &KeyEvent) {
         // Any other key takes back what was armed.
         let armed = self.disarm();
+        let searching = matches!(self.screen.mode, Mode::Search);
         match event.key.as_str() {
-            "Esc" if self.screen.naming.is_some() => {
-                self.screen.naming = None;
-                self.screen.typing = false;
-            }
             "Esc" => self.back(),
-            "Enter" if self.screen.naming.is_some() => self.submit_name(),
-            "Enter" if self.screen.typing => self.submit_search(),
-            "Down" if self.screen.typing && self.screen.naming.is_none() => {
-                self.screen.typing = false;
-            }
-            _ if self.screen.typing => {
+            "Enter" if searching => self.submit_search(),
+            "Down" if searching => self.screen.mode = Mode::Browse,
+            _ if searching => {
                 self.screen.input.on_key(event);
             }
             "/" => self.search(),
             key if self.row_key(key, armed.as_deref()) => {}
             _ => {
                 let listing = Listing::load();
-                let (count, page) = (listing.rows.len(), self.page());
+                let (count, page) = (visible(&listing, &self.screen).len(), self.page());
                 self.screen.list.on_key(event, count, page);
                 self.screen.list.settle(count, page);
                 self.load_more(&listing);
@@ -248,7 +230,7 @@ impl Spotify {
     pub(super) fn list_mouse(&mut self, event: &MouseEvent) {
         self.disarm();
         let listing = Listing::load();
-        let (count, page) = (listing.rows.len(), self.page());
+        let (count, page) = (visible(&listing, &self.screen).len(), self.page());
         if self.screen.list.on_mouse(event, ROWS_FROM, count, page) {
             self.choose();
             return;
@@ -262,9 +244,12 @@ impl Spotify {
         if query.is_empty() {
             return;
         }
-        self.screen.typing = false;
+        self.screen.mode = Mode::Browse;
         self.screen.list = List::default();
-        let source = Source::Search(query);
+        let source = Source::Search {
+            query,
+            tab: Tab::default(),
+        };
         Listing {
             source: Some(source.clone()),
             ..Listing::default()
@@ -277,7 +262,7 @@ impl Spotify {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing;
+    use crate::{api::Found, testing};
     use rexkit_block::RexBlock;
 
     fn open_with(pane: &mut Spotify, source: Source, names: &[&str]) {
@@ -338,7 +323,7 @@ mod tests {
     fn typing_a_search_keeps_its_letters_and_survives_a_restart() {
         let mut block = testing::pane();
         block.screen.view = View::List;
-        block.screen.typing = true;
+        block.screen.mode = Mode::Search;
         for key in ["n", "p", "Space", "d"] {
             block.on_key(KeyEvent {
                 key: key.to_owned(),
@@ -350,6 +335,6 @@ mod tests {
         let mut again = Spotify::load();
         again.on_init(block.save_state());
         assert_eq!(again.screen.input.text(), "np d");
-        assert!(again.screen.typing);
+        assert!(matches!(again.screen.mode, Mode::Search));
     }
 }

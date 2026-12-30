@@ -15,8 +15,10 @@ mod api;
 mod auth;
 mod background;
 mod cover;
+mod desktop;
 mod live;
 mod lyrics;
+mod sleep;
 mod soloist;
 mod state;
 mod store;
@@ -59,6 +61,10 @@ fn command(words: &[&str]) -> Option<Result<String, String>> {
             .map(|()| format!("Music plays with: {name}.")),
         ["soloist", path] => {
             soloist::set_program(path).map(|()| "Saved where Soloist is.".to_owned())
+        }
+        ["normalize", level @ ("off" | "quiet" | "normal" | "loud" | "auto")] => {
+            soloist::set_normalization(level)
+                .map(|()| format!("Volume normalization: {level}, from the next Soloist start."))
         }
         // Work that the pane starts in the background. Anything else is Rex's.
         _ if background::run(words) => Ok(String::new()),
@@ -104,6 +110,8 @@ mod tests {
         assert_eq!(soloist::Player::saved(), soloist::Player::Soloist);
         assert!(says(&["player", "radio"]).is_some_and(|done| done.is_err()));
         assert!(says(&["soloist", "no such file"]).is_some_and(|done| done.is_err()));
+        assert!(says(&["normalize", "loud"]).is_some_and(|done| done.is_ok()));
+        assert_eq!(says(&["normalize", "max"]), None);
         assert_eq!(says(&["spec"]), None);
     }
 

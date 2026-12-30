@@ -30,6 +30,19 @@ pub(crate) struct Playback {
     /// The cover, at Spotify's smallest size.
     #[serde(default)]
     pub(crate) image: String,
+    /// What Spotify won't do now, such as `seeking`. See `actions.disallows`.
+    #[serde(default)]
+    pub(crate) disallows: Vec<String>,
+    /// Only Soloist says it.
+    #[serde(default)]
+    pub(crate) quality: Option<Quality>,
+}
+
+/// How good the sound is.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Quality {
+    pub(crate) tier: String,
+    pub(crate) bit_depth: Option<u8>,
 }
 
 /// `None` when nothing is playing anywhere.
@@ -79,6 +92,14 @@ fn parse(body: &Value) -> Option<Playback> {
             .and_then(|images| images.last())
             .map(|image| text(&image["url"]))
             .unwrap_or_default(),
+        disallows: body["actions"]["disallows"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, no)| no.as_bool() == Some(true))
+            .map(|(what, _)| clean(what))
+            .collect(),
+        quality: None,
     })
 }
 
@@ -247,6 +268,9 @@ mod tests {
         let episode = json!({ "item": { "name": "Ep", "show": { "name": "Show" } } });
         assert_eq!(parse(&episode).unwrap_or_default().artist, "Show");
         assert_eq!(parse(&Value::Null), None);
+        let limited = json!({ "item": { "name": "S" },
+            "actions": { "disallows": { "seeking": true, "pausing": false } } });
+        assert_eq!(parse(&limited).unwrap_or_default().disallows, ["seeking"]);
     }
 
     #[test]

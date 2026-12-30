@@ -14,7 +14,11 @@ const ARTIST_PAGE: u32 = 10;
 /// Where a list comes from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Source {
-    Search(String),
+    Search {
+        query: String,
+        #[serde(default)]
+        tab: Tab,
+    },
     /// The parts of the library, then the playlists.
     Library,
     SavedAlbums,
@@ -58,6 +62,44 @@ pub(crate) enum Source {
     },
 }
 
+/// Which type of search result to ask for.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Tab {
+    #[default]
+    All,
+    Songs,
+    Albums,
+    Artists,
+    Playlists,
+    Podcasts,
+    Episodes,
+    Audiobooks,
+}
+
+impl Tab {
+    /// The `type=` of a search.
+    const fn types(self) -> &'static str {
+        match self {
+            Self::All => "track,album,artist,playlist,show,episode,audiobook",
+            Self::Songs => "track",
+            Self::Albums => "album",
+            Self::Artists => "artist",
+            Self::Playlists => "playlist",
+            Self::Podcasts => "show",
+            Self::Episodes => "episode",
+            Self::Audiobooks => "audiobook",
+        }
+    }
+}
+
+/// What a list says about the album or playlist that it is of.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct About {
+    pub(crate) year: Option<u16>,
+    pub(crate) description: String,
+    pub(crate) public: Option<bool>,
+}
+
 /// A row of a list.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Found {
@@ -79,6 +121,19 @@ pub(crate) struct Found {
     /// Where it is in its list, counting the rows that aren't shown.
     #[serde(default)]
     pub(crate) at: u32,
+    #[serde(default)]
+    pub(crate) duration_ms: u64,
+    /// When it came out.
+    #[serde(default)]
+    pub(crate) year: Option<u16>,
+    /// The album of a song, or the show of an episode.
+    #[serde(default)]
+    pub(crate) album: String,
+    #[serde(default)]
+    pub(crate) album_uri: String,
+    /// The first artist.
+    #[serde(default)]
+    pub(crate) artist_uri: String,
 }
 
 /// The rows above the playlists.
@@ -108,10 +163,17 @@ fn library_parts() -> Vec<Found> {
 pub(crate) struct Page {
     pub(crate) rows: Vec<Found>,
     pub(crate) next: Option<u32>,
+    /// Only with the first page of an album or playlist.
+    pub(crate) about: Option<About>,
 }
 
 fn text(value: &Value) -> String {
     clean(value.as_str().unwrap_or_default())
+}
+
+/// The year of a `release_date` such as `1997-05-21`.
+fn year(item: &Value) -> Option<u16> {
+    item["release_date"].as_str()?.get(..4)?.parse().ok()
 }
 
 /// A song, album, artist or playlist. `None` where Spotify puts `null`, or hides one.
@@ -136,6 +198,12 @@ fn row(item: &Value) -> Option<Found> {
         "audiobook" => "book",
         other => other,
     };
+    // An episode has a show where a song has an album.
+    let album = if item["album"].is_object() {
+        &item["album"]
+    } else {
+        &item["show"]
+    };
     Some(Found {
         kind: clean(kind),
         name: text(&item["name"]),
@@ -149,6 +217,11 @@ fn row(item: &Value) -> Option<Found> {
             .filter(|_| item["resume_point"]["fully_played"].as_bool() != Some(true))
             .unwrap_or_default(),
         at: 0,
+        duration_ms: item["duration_ms"].as_u64().unwrap_or_default(),
+        year: year(&item["album"]).or_else(|| year(item)),
+        album: text(&album["name"]),
+        album_uri: text(&album["uri"]),
+        artist_uri: text(&item["artists"][0]["uri"]),
     })
 }
 
@@ -171,6 +244,7 @@ fn search_page(body: &Value, offset: u32) -> Page {
     Page {
         rows,
         next: more.then_some(offset + SEARCH_PAGE),
+        about: None,
     }
 }
 
@@ -189,6 +263,7 @@ fn library_page(body: &Value, field: Option<&str>, offset: u32, size: u32) -> Pa
     Page {
         rows,
         next: body["next"].is_string().then_some(offset + size),
+        about: None,
     }
 }
 
@@ -204,7 +279,10 @@ fn queue_page(body: &Value) -> Page {
         .flatten()
         .filter_map(row)
         .collect();
-    Page { rows, next: None }
+    Page {
+        rows,
+        ..Page::default()
+    }
 }
 
 /// Each device as a row, with its ID where a song has its URI.
@@ -216,13 +294,13 @@ fn device_page() -> Result<Page, Error> {
             name: device.name,
             by: if device.active { "playing here" } else { "" }.to_owned(),
             uri: device.id,
-            context: None,
-            opens: None,
-            resume_ms: 0,
-            at: 0,
+            ..Found::default()
         })
         .collect();
-    Ok(Page { rows, next: None })
+    Ok(Page {
+        rows,
+        ..Page::default()
+    })
 }
 
 /// Spotify gives followed artists after the last one seen, not from a number, so get them all.
@@ -246,7 +324,10 @@ fn followed_artists() -> Result<Page, Error> {
         };
         after = format!("&after={}", auth::encode(last));
     }
-    Ok(Page { rows, next: None })
+    Ok(Page {
+        rows,
+        ..Page::default()
+    })
 }
 
 /// What was played last, each song once.
@@ -258,13 +339,31 @@ fn recent_page(body: &Value) -> Page {
     page
 }
 
+/// Asks about an album or playlist. A list still shows without the answer.
+fn about(source: &Source) -> Option<About> {
+    let path = match source {
+        Source::Album { uri, .. } => format!("albums/{}", id(uri)),
+        Source::Playlist { uri, .. } => {
+            format!("playlists/{}?fields=description,public", id(uri))
+        }
+        _ => return None,
+    };
+    let body = send("GET", &format!("{API}/{path}"), None).ok()?;
+    Some(About {
+        year: year(&body),
+        description: text(&body["description"]),
+        public: body["public"].as_bool(),
+    })
+}
+
 /// The rows of `source` from `offset` on.
 pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
     let get = |path: String| send("GET", &format!("{API}/{path}"), None);
     match source {
-        Source::Search(query) => {
+        Source::Search { query, tab } => {
             let body = get(format!(
-                "search?type=track,album,artist,playlist,show,episode,audiobook&limit={SEARCH_PAGE}&offset={offset}&q={}",
+                "search?type={}&limit={SEARCH_PAGE}&offset={offset}&q={}",
+                tab.types(),
                 auth::encode(query)
             ))?;
             Ok(search_page(&body, offset))
@@ -307,10 +406,16 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             let body = get(format!("me/shows?limit={LIBRARY_PAGE}&offset={offset}"))?;
             Ok(library_page(&body, Some("show"), offset, LIBRARY_PAGE))
         }
-        Source::Podcast { uri, .. } => {
+        Source::Podcast { uri, name } => {
             let path = format!("shows/{}/episodes", id(uri));
             let body = get(format!("{path}?limit={LIBRARY_PAGE}&offset={offset}"))?;
-            Ok(library_page(&body, None, offset, LIBRARY_PAGE))
+            let mut page = library_page(&body, None, offset, LIBRARY_PAGE);
+            // Spotify leaves the show out of its own episodes.
+            for row in &mut page.rows {
+                row.album.clone_from(name);
+                row.album_uri.clone_from(uri);
+            }
+            Ok(page)
         }
         Source::Audiobooks => {
             let body = get(format!(
@@ -343,16 +448,20 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             for row in &mut page.rows {
                 row.context = Some(uri.clone());
             }
+            page.about = (offset == 0).then(|| about(source)).flatten();
             Ok(page)
         }
-        Source::Album { uri, .. } => {
+        Source::Album { uri, name } => {
             let path = format!("albums/{}/tracks", id(uri));
             let body = get(format!("{path}?limit={LIBRARY_PAGE}&offset={offset}"))?;
             let mut page = library_page(&body, None, offset, LIBRARY_PAGE);
             // Spotify leaves the album out of its own songs.
             for row in &mut page.rows {
                 row.context = Some(uri.clone());
+                row.album.clone_from(name);
+                row.album_uri.clone_from(uri);
             }
+            page.about = (offset == 0).then(|| about(source)).flatten();
             Ok(page)
         }
         Source::Artist { uri, .. } => {
@@ -380,7 +489,28 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing;
     use serde_json::json;
+
+    #[test]
+    fn an_album_tells_its_year_and_names_its_songs() {
+        testing::login();
+        testing::reply(
+            200,
+            r#"{"items":[{"type":"track","uri":"spotify:track:1","duration_ms":5,
+                "artists":[{"name":"A","uri":"spotify:artist:2"}]}]}"#,
+        );
+        testing::reply(200, r#"{"release_date":"1997-05-21"}"#);
+        let source = Source::Album {
+            uri: "spotify:album:3".to_owned(),
+            name: "N".to_owned(),
+        };
+        let page = list(&source, 0).unwrap_or_default();
+        assert_eq!(page.about.and_then(|about| about.year), Some(1997));
+        let row = &page.rows[0];
+        assert_eq!((row.album.as_str(), row.duration_ms), ("N", 5));
+        assert_eq!(row.artist_uri, "spotify:artist:2");
+    }
 
     #[test]
     fn shows_a_song_played_twice_once() {

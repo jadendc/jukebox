@@ -8,10 +8,13 @@ mod catalog;
 mod edit;
 mod player;
 
-pub(crate) use catalog::{list, Found, Page, Source};
-pub(crate) use edit::{add, create, is_saved, remove, rename, reorder, toggle_saved};
+pub(crate) use catalog::{list, About, Found, Page, Source, Tab};
+pub(crate) use edit::{
+    add, create, is_saved, remove, rename, reorder, save_details, toggle_saved, Details,
+};
 pub(crate) use player::{
     control, device_named, next_device, play, play_songs, playback, start, transfer, Playback,
+    Quality,
 };
 
 use crate::auth;
