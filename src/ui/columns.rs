@@ -78,9 +78,6 @@ pub(super) fn two_lines(found: &Found, cells: usize) -> (String, String) {
         album,
         ..
     } = found;
-    if kind.is_empty() {
-        return (pad(&format!("▸ {name}"), cells), pad("", cells));
-    }
     let time = format!("{:>TIME$}", time(found.duration_ms));
     let title = format!("{} {time}", pad(name, cells.saturating_sub(TIME + 1)));
     let year = found.year.map_or_else(String::new, |year| year.to_string());
@@ -157,12 +154,6 @@ mod tests {
             ..Found::default()
         };
         assert_eq!(two_lines(&show, 20).1.trim_end(), "episode · Show");
-        let part = Found {
-            name: "Liked".to_owned(),
-            ..Found::default()
-        };
-        let (title, under) = two_lines(&part, 20);
-        assert_eq!((title.trim_end(), under.trim_end()), ("▸ Liked", ""));
     }
 
     #[test]

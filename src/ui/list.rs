@@ -104,14 +104,10 @@ impl Spotify {
         let (title, under) = columns::two_lines(found, cells);
         let dim = Style::plain().dim();
         frame.print_styled(TEXT_X, y, title, title_style.unwrap_or_default());
-        // An entry of the library's menu has one line only.
-        if !found.kind.is_empty() {
-            let under_style = under_style.unwrap_or_else(|| dim.clone());
-            frame.print_styled(TEXT_X, y + 1, under, under_style);
-        }
-        // The parts of the library and devices have no picture to wait for.
-        let has_none = found.kind.is_empty() || found.kind == "device";
-        if !has_none && !thumbs.draw(frame, 3, y, &found.image, pictures) {
+        let under_style = under_style.unwrap_or_else(|| dim.clone());
+        frame.print_styled(TEXT_X, y + 1, under, under_style);
+        // Devices have no picture to wait for.
+        if found.kind != "device" && !thumbs.draw(frame, 3, y, &found.image, pictures) {
             for y in y..y + thumbs::ROWS {
                 frame.print_styled(3, y, "░░░░", dim.clone());
             }
@@ -254,7 +250,9 @@ impl Spotify {
             } else {
                 plays.then(|| Style::plain().fg(ACCENT))
             };
-            if let Some((thumbs, pictures)) = &covers {
+            // The library's menu has no covers, and starts where they do.
+            let cover = covers.as_ref().filter(|_| !found.kind.is_empty());
+            if let Some((thumbs, pictures)) = cover {
                 // Only the selection colors the second line.
                 let under = style.clone().filter(|_| selects);
                 Self::draw_song(frame, row, found, (thumbs, *pictures), style, under);
@@ -770,6 +768,10 @@ mod tests {
             op.y >= ROWS_FROM && style.and_then(|style| style.bg.as_deref()) == Some(ACCENT)
         });
         assert_eq!(filled.map(|op| op.y).collect::<Vec<_>>(), [ROWS_FROM]);
+        // The entries start where the covers do, and their highlight ends where a song's does.
+        let at = |y| frame.ops.iter().find(|op| op.y == y && op.x == 3);
+        assert!(at(ROWS_FROM).is_some_and(|op| width(&op.spans[0].text) == 96));
+        assert!(at(15).is_some_and(|op| op.spans[0].text.starts_with('░')));
     }
 
     #[test]
