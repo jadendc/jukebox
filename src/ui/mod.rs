@@ -33,6 +33,9 @@ mod lyrics;
 mod menu;
 mod mini;
 mod nav;
+mod now;
+#[cfg(test)]
+mod now_tests;
 mod overlay;
 mod panel;
 mod pins;
@@ -941,8 +944,12 @@ impl RexBlock for Spotify {
             }
             View::Player | View::Settings | View::Home => {}
         }
-        if self.screen.lyrics_open {
+        if self.screen.lyrics_open || self.words_beside() {
             self.want_lyrics();
+        }
+        if self.panel_width() > 0 {
+            self.want_up_next();
+            self.want_panel();
         }
         self.poll();
     }

@@ -25,6 +25,7 @@ use super::{
     },
     line,
     menu::after,
+    now::{modern, Spread},
     seek::Bar,
     volume::{self, Slider},
     wrap, Spotify,
@@ -45,12 +46,12 @@ use std::{io, ops::Range};
 /// Where the parts of the player are. The artist and album are under the title, and the sleep timer
 /// under the device.
 #[derive(Clone, Copy)]
-struct Rows {
-    title: u16,
+pub(super) struct Rows {
+    pub(super) title: u16,
     bar: u16,
     buttons: u16,
     modes: u16,
-    device: u16,
+    pub(super) device: u16,
     note: u16,
 }
 
@@ -58,12 +59,22 @@ struct Rows {
 const TALL: u16 = 20;
 
 /// The row of the song's title.
-pub(super) const fn title_row(height: u16) -> u16 {
+pub(super) fn title_row(height: u16) -> u16 {
     rows(height).title
 }
 
-const fn rows(height: u16) -> Rows {
-    if height >= TALL {
+pub(super) fn rows(height: u16) -> Rows {
+    if height >= TALL && modern() {
+        // Fewer empty rows than the classic one, so that the list starts higher.
+        Rows {
+            title: 3,
+            bar: 7,
+            buttons: 8,
+            modes: 10,
+            device: 11,
+            note: 13,
+        }
+    } else if height >= TALL {
         Rows {
             title: 3,
             bar: 7,
@@ -96,7 +107,7 @@ const SPEECH_SEEK_MS: u64 = 15_000;
 /// Time before looking for the app again, if the last search said nothing.
 const DETECT_MS: u64 = 30_000;
 /// How wide the cover of a pane this size is: none where it is under `SMALLEST_COVER`.
-fn art((width, height): (u16, u16)) -> u16 {
+pub(super) fn art((width, height): (u16, u16)) -> u16 {
     // Two columns to a row, and the last row is the links'. The bar is below this.
     let tall = height
         .saturating_sub(rows(height).title + 1)
@@ -124,7 +135,7 @@ pub(super) fn inset(size: (u16, u16)) -> u16 {
 }
 
 /// How far right the cover pushes everything else.
-fn indent(size: (u16, u16)) -> u16 {
+pub(super) fn indent(size: (u16, u16)) -> u16 {
     match art(size) {
         0 => 0,
         columns => columns + 2,
@@ -240,7 +251,7 @@ fn modes(playback: &Playback) -> Vec<(u16, &'static str, (&'static str, bool))> 
 }
 
 /// The device, and how good the sound is.
-fn device_text(playback: &Playback) -> String {
+pub(super) fn device_text(playback: &Playback) -> String {
     let device = format!("on {}", playback.device);
     match quality(playback) {
         Some(quality) => format!("{device} · {quality}"),
@@ -249,11 +260,11 @@ fn device_text(playback: &Playback) -> String {
 }
 
 /// What a key just did, or else what went wrong, and where it goes.
-struct Message {
-    x: u16,
-    y: u16,
-    first: String,
-    rest: String,
+pub(super) struct Message {
+    pub(super) x: u16,
+    pub(super) y: u16,
+    pub(super) first: String,
+    pub(super) rest: String,
 }
 
 impl Message {
@@ -266,14 +277,21 @@ impl Message {
     }
 
     /// The rows that it is on.
-    const fn rows(&self) -> Range<u16> {
+    pub(super) const fn rows(&self) -> Range<u16> {
         self.y..self.y + self.height()
     }
 }
 
 impl Spotify {
-    fn message(&self, (pane, height): (u16, u16)) -> Option<Message> {
+    pub(super) fn message(&self, (pane, height): (u16, u16)) -> Option<Message> {
         let text = &self.said()?;
+        // Above the queue, where there is no player.
+        if self.queue_only() {
+            let (first, rest) = wrap(text, usize::from(pane.saturating_sub(4)));
+            let (first, rest) = (first.to_owned(), rest.to_owned());
+            let (x, y) = (3, 2);
+            return Some(Message { x, y, first, rest });
+        }
         let indent = indent((pane, height));
         // Below the cover with a row empty, and never among the controls beside a small one.
         let under = (rows(height).title + art((pane, height)) / 2 + 1).max(rows(height).note);
@@ -295,7 +313,7 @@ impl Spotify {
     /// The first row under the player, its cover and what it says.
     pub(super) fn player_end(&self, size: (u16, u16)) -> u16 {
         let rows = rows(size.1);
-        let status = rows.device + 2;
+        let status = self.sleep_row(size) + 1;
         let own = if art(size) > 0 {
             // Also where no cover is drawn yet, or a picture takes its place.
             status.max(rows.title + art(size) / 2)
@@ -307,7 +325,7 @@ impl Spotify {
     }
 
     /// The first row that the player may not use: the links', or a message's in a short pane.
-    fn controls_end(&self, size: (u16, u16)) -> u16 {
+    pub(super) fn controls_end(&self, size: (u16, u16)) -> u16 {
         let links = size.1.saturating_sub(1);
         let beside = indent(size) + 3;
         match self.message(size) {
@@ -319,12 +337,13 @@ impl Spotify {
     /// The row for the next song, in a pane too short to show what plays next under the player.
     pub(super) fn next_row(&self, size: (u16, u16)) -> Option<u16> {
         self.report.playback.as_ref()?;
-        if self.is_mini(size) || self.up_next_room(size).is_some() {
+        let beside = self.spread(self.body()) != Spread::Stacked;
+        if self.is_mini(size) || beside || self.up_next_room(size).is_some() {
             return None;
         }
         // Where the sleep timer goes, while there is none.
         let y = if sleep::minutes_left(now_ms()).is_none() {
-            rows(size.1).device + 1
+            self.sleep_row(size)
         } else {
             self.player_end(size)
         };
@@ -339,6 +358,23 @@ impl Spotify {
     }
 
     pub(super) fn draw_player(&self, frame: &mut Frame) {
+        let size = (frame.width, frame.height);
+        let credit = !credits_on_tabs(frame.width);
+        self.draw_tabs(frame);
+        match self.spread(size) {
+            Spread::Stacked => self.draw_playing(frame, credit),
+            Spread::Split(width) => {
+                let mut part = Frame::new(width, frame.height);
+                self.draw_playing(&mut part, credit);
+                frame.ops.append(&mut part.ops);
+            }
+            Spread::Queue => self.draw_queue(frame, credit),
+        }
+        self.draw_up_next(frame);
+    }
+
+    /// The cover of what plays, and its controls.
+    fn draw_playing(&self, frame: &mut Frame, credit: bool) {
         let dim = Style::plain().dim();
         let size = (frame.width, frame.height);
         let indent = indent(size);
@@ -346,14 +382,8 @@ impl Spotify {
         let rows = rows(frame.height);
         let end = self.controls_end(size);
 
-        self.draw_tabs(frame);
-        if let Some(message) = self.message(size) {
-            line(frame, message.x, message.y, &message.first, dim.clone());
-            if !message.rest.is_empty() {
-                line(frame, message.x, message.y + 1, &message.rest, dim.clone());
-            }
-        }
-        if !self.links_covered(size) && !credits_on_tabs(frame.width) {
+        self.draw_message(frame);
+        if !self.links_covered(size) && credit {
             let y = frame.height.saturating_sub(1);
             line(frame, left, y, "Content from Spotify", dim.clone());
         }
@@ -365,7 +395,7 @@ impl Spotify {
         let minutes = sleep::minutes_left(now_ms()).map(|minutes| format!("sleep {minutes}m"));
         let ending = || sleep::ending(now_ms()).map(|end| format!("sleep: end of {end}"));
         if let Some(sleeps) = minutes.or_else(ending) {
-            text(frame, rows.device + 1, &sleeps, dim.clone());
+            text(frame, self.sleep_row(size), &sleeps, dim.clone());
         }
 
         let title = rows.title;
@@ -420,7 +450,9 @@ impl Spotify {
             let says = format!("Next: {} · {}", next.name, next.by);
             line(frame, left, y, &says, dim.clone());
         }
-        text(frame, rows.device, &device_text(playback), dim);
+        if !self.bar_says_device() {
+            text(frame, rows.device, &device_text(playback), dim);
+        }
         if rows.bar < end {
             self.draw_progress(frame, left, rows.bar, playback);
         }
@@ -437,14 +469,24 @@ impl Spotify {
         if let Some(slider) = self.player_slider(size) {
             slider.draw(frame);
         }
-        self.draw_up_next(frame);
+        self.draw_beside(frame);
+    }
+
+    pub(super) fn draw_message(&self, frame: &mut Frame) {
+        if let Some(message) = self.message((frame.width, frame.height)) {
+            let dim = Style::plain().dim();
+            line(frame, message.x, message.y, &message.first, dim.clone());
+            if !message.rest.is_empty() {
+                line(frame, message.x, message.y + 1, &message.rest, dim);
+            }
+        }
     }
 
     /// A click on what went wrong while asking what plays asks again.
     fn click_problem(&mut self, y: u16) -> bool {
         let failed = self.report.note.is_none() && self.report.failures > 0;
         let on = self
-            .message(self.body())
+            .message(self.player_size())
             .is_some_and(|message| message.rows().contains(&y));
         if failed && on {
             self.retry_playing();
@@ -574,7 +616,7 @@ impl Spotify {
 
     pub(super) fn player_mouse(&mut self, event: &MouseEvent) {
         if matches!(event.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
-            if self.over_up_next(event.y) {
+            if self.over_up_next(event.x, event.y) {
                 self.scroll_up_next(event.kind == MouseKind::ScrollDown);
             }
             return;
@@ -582,20 +624,25 @@ impl Spotify {
         if self.up_next_bar(event) || event.kind != MouseKind::Down {
             return;
         }
-        let rows = rows(self.body().1);
-        if self.click_problem(event.y) || self.click_up_next(event.x, event.y) {
+        let size = self.player_size();
+        let rows = rows(size.1);
+        if self.click_problem(event.y)
+            || self.click_up_next(event.x, event.y)
+            || self.queue_only()
+            || self.click_beside(event.x, event.y)
+        {
             return;
         }
         // Clicks left of the player are on the cover.
-        let Some(column) = event.x.checked_sub(indent(self.body())) else {
-            let cover = rows.title..rows.title + art(self.body()) / 2;
+        let Some(column) = event.x.checked_sub(indent(size)) else {
+            let cover = rows.title..rows.title + art(size) / 2;
             if event.x >= 3 && cover.contains(&event.y) {
                 self.playing_menu(true);
             }
             return;
         };
-        let named = column.saturating_sub(inset(self.body()));
-        if event.y >= self.controls_end(self.body())
+        let named = column.saturating_sub(inset(size));
+        if event.y >= self.controls_end(size)
             || self.click_marks(event)
             || self.click_album(named, event.y)
             || self.click_names(named, event.y.checked_sub(rows.title))
@@ -607,7 +654,7 @@ impl Spotify {
             return;
         };
         if event.y == rows.buttons {
-            match clicked(&buttons(self.body(), playback.playing), column) {
+            match clicked(&buttons(size, playback.playing), column) {
                 Some("l") => self.player_key("l"),
                 Some(command) => self.command(command),
                 None => {}
@@ -616,7 +663,7 @@ impl Spotify {
             if let Some((key, _)) = clicked(&modes(playback), column) {
                 self.player_key(key);
             }
-        } else if event.y == rows.device {
+        } else if event.y == rows.device && !self.bar_says_device() {
             let name = 3..3 + width(&device_text(playback));
             if name.contains(&usize::from(column)) {
                 self.player_key("d");
@@ -632,6 +679,9 @@ impl Spotify {
 
     /// The volume, after shuffle and repeat.
     pub(super) fn player_slider(&self, size: (u16, u16)) -> Option<Slider> {
+        if self.queue_only() {
+            return None;
+        }
         let playback = self.report.playback.as_ref()?;
         let y = rows(size.1).modes;
         let after = modes(playback)
@@ -650,6 +700,9 @@ impl Spotify {
     }
 
     pub(super) fn player_bar(&self, size: (u16, u16)) -> Option<Bar> {
+        if self.queue_only() {
+            return None;
+        }
         let playback = self.report.playback.as_ref()?;
         let (start, cells) = bar_place(playback.duration_ms, size);
         let y = rows(size.1).bar;
@@ -692,7 +745,7 @@ impl Spotify {
         }
     }
 
-    fn open_album(&mut self) {
+    pub(super) fn open_album(&mut self) {
         let Some(now) = self
             .report
             .playback
@@ -735,11 +788,11 @@ impl Spotify {
         let Some(now) = &self.report.playback else {
             return false;
         };
-        let pane = self.body().0;
-        let size = (pane, self.body().1);
+        let size = self.player_size();
+        let pane = size.0;
         let left = indent(size) + 3 + inset(size);
         let marks = after(left, &now.title, pane, self.liked());
-        let under = event.y == rows(self.body().1).title;
+        let under = event.y == rows(size.1).title;
         let Some(key) = clicked(&marks, event.x).filter(|_| under) else {
             return false;
         };
@@ -753,7 +806,7 @@ impl Spotify {
             let here = (3..3 + width(&now.album)).contains(&usize::from(column));
             here && !now.album_uri.is_empty()
         });
-        if y != rows(self.body().1).title + 2 || !over {
+        if y != rows(self.player_size().1).title + 2 || !over {
             return false;
         }
         self.open_album();

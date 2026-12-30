@@ -73,6 +73,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
         ["up-next", after] => up_next(after),
         ["more", context, ..] => more(context),
         ["info", uri] => info::fetch(uri),
+        ["info", uri, "card"] => info::fetch_card(uri),
         ["hearts", ref uris @ ..] => hearts::fetch(uris),
         ["queue-many", uris] => queue_many(uris),
         ["thumbs", ref urls @ ..] => thumbs::fetch(urls),

@@ -1,7 +1,9 @@
 -- Shows the cover as a picture, whole and as it is. Returns false while it can't.
 local function show_cover(block, frame, path, key, at)
-  if block.cache.cover ~= key then
-    block.cache.cover = key
+  -- By file, as the song's cover and an artist's photo may both show.
+  block.cache.covers = block.cache.covers or {}
+  if block.cache.covers[path] ~= key then
+    block.cache.covers[path] = key
     -- Each cover is written to the same file, so forget the last one's and look again now.
     local kept = block.cache.rexkit_images and block.cache.rexkit_images[path]
     if kept then kept.lines, kept.width, kept.key, kept.error = nil, nil, nil, nil end
