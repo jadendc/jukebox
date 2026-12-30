@@ -19,12 +19,12 @@
 
 use super::{
     accent,
-    chrome::{credits_on_tabs, print_to},
-    menu::after,
-};
-use super::{
-    chrome::{accent_fill, clicked, draw_transport, progress_spans, quiet_fill, transport},
+    chrome::{
+        accent_fill, clicked, credits_on_tabs, draw_transport, print_to, progress_spans,
+        quiet_fill, transport,
+    },
     line,
+    menu::after,
     seek::Bar,
     volume::{self, Slider},
     wrap, Spotify,
@@ -40,7 +40,7 @@ use rexkit_block::{
     widgets::{truncate, width},
     Frame, MouseEvent, MouseKind, Style,
 };
-use std::io;
+use std::{io, ops::Range};
 
 /// Where the parts of the player are. The artist and album are under the title, and the sleep timer
 /// under the device.
@@ -227,6 +227,21 @@ struct Message {
     rest: String,
 }
 
+impl Message {
+    const fn height(&self) -> u16 {
+        if self.rest.is_empty() {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// The rows that it is on.
+    const fn rows(&self) -> Range<u16> {
+        self.y..self.y + self.height()
+    }
+}
+
 impl Spotify {
     fn message(&self, (pane, height): (u16, u16)) -> Option<Message> {
         let text = &self.said()?;
@@ -239,11 +254,11 @@ impl Spotify {
             (indent + 3, rows(height).note)
         };
         let (first, rest) = wrap(text, usize::from(pane.saturating_sub(x + 1)));
-        // In a short pane it moves up, over the links if it has to.
-        let taken = if rest.is_empty() { 1 } else { 2 };
-        let y = y.min(height.saturating_sub(taken)).max(1);
         let (first, rest) = (first.to_owned(), rest.to_owned());
-        Some(Message { x, y, first, rest })
+        let mut message = Message { x, y, first, rest };
+        // In a short pane it moves up, over the links if it has to.
+        message.y = y.min(height.saturating_sub(message.height())).max(1);
+        Some(message)
     }
 
     /// The first row under the player, its cover and what it says.
@@ -256,10 +271,8 @@ impl Spotify {
         } else {
             status
         };
-        self.message(size).map_or(own, |message| {
-            let lines = if message.rest.is_empty() { 1 } else { 2 };
-            own.max(message.y + lines)
-        })
+        self.message(size)
+            .map_or(own, |message| own.max(message.rows().end))
     }
 
     /// The first row that the player may not use: the links', or a message's in a short pane.
@@ -289,10 +302,9 @@ impl Spotify {
 
     /// Whether a message is where the links are.
     fn links_covered(&self, size: (u16, u16)) -> bool {
-        self.message(size).is_some_and(|message| {
-            let after = message.y + if message.rest.is_empty() { 1 } else { 2 };
-            (message.y..after).contains(&size.1.saturating_sub(1))
-        })
+        let links = size.1.saturating_sub(1);
+        self.message(size)
+            .is_some_and(|message| message.rows().contains(&links))
     }
 
     pub(super) fn draw_player(&self, frame: &mut Frame) {
@@ -383,10 +395,9 @@ impl Spotify {
     /// A click on what went wrong while asking what plays asks again.
     fn click_problem(&mut self, y: u16) -> bool {
         let failed = self.report.note.is_none() && self.report.failures > 0;
-        let on = self.message(self.body()).is_some_and(|message| {
-            let lines = 1 + u16::from(!message.rest.is_empty());
-            (message.y..message.y + lines).contains(&y)
-        });
+        let on = self
+            .message(self.body())
+            .is_some_and(|message| message.rows().contains(&y));
         if failed && on {
             self.retry_playing();
         }
@@ -446,6 +457,12 @@ impl Spotify {
         );
     }
 
+    /// Opens `source` with no lists on the way to it.
+    fn open_anew(&mut self, source: Source) {
+        self.screen.trail.clear();
+        self.open(source);
+    }
+
     pub(super) fn player_key(&mut self, key: &str) {
         self.forget_note();
         if self.start_key(key) {
@@ -463,10 +480,7 @@ impl Spotify {
             "Down" | "-" => self.change_volume(-volume::step()),
             "s" => self.toggle_shuffle(),
             "x" => self.change_repeat(),
-            "d" if !self.disallowed("transferring_playback") => {
-                self.screen.trail.clear();
-                self.open(Source::Devices);
-            }
+            "d" if !self.disallowed("transferring_playback") => self.open_anew(Source::Devices),
             "r" => {
                 self.retry_playing();
                 // It may have been installed since the last look.
@@ -488,10 +502,7 @@ impl Spotify {
                 }
             }
             "/" => self.search(),
-            "b" => {
-                self.screen.trail.clear();
-                self.open(Source::Library);
-            }
+            "b" => self.open_anew(Source::Library),
             "f" => self.save_current(),
             "." => self.playing_menu(false),
             "i" => {
@@ -499,14 +510,8 @@ impl Spotify {
                 self.screen.trail.clear();
                 self.add_to_playlist(uri.unwrap_or_default());
             }
-            "q" => {
-                self.screen.trail.clear();
-                self.open(Source::Queue);
-            }
-            "h" => {
-                self.screen.trail.clear();
-                self.open(Source::Recent);
-            }
+            "q" => self.open_anew(Source::Queue),
+            "h" => self.open_anew(Source::Recent),
             "a" => self.open_album(),
             "t" => self.open_artist(),
             "l" => self.toggle_overlay(),
@@ -529,10 +534,7 @@ impl Spotify {
             return;
         }
         let rows = rows(self.body().1);
-        if self.click_problem(event.y) {
-            return;
-        }
-        if self.click_up_next(event.x, event.y) {
+        if self.click_problem(event.y) || self.click_up_next(event.x, event.y) {
             return;
         }
         // Clicks left of the player are on the cover.
@@ -543,25 +545,18 @@ impl Spotify {
             }
             return;
         };
-        if event.y < self.controls_end(self.body()) && self.click_marks(event) {
-            return;
-        }
-        if event.y < self.controls_end(self.body()) && self.click_album(column, event.y) {
-            return;
-        }
-        if event.y < self.controls_end(self.body())
-            && self.click_names(column, event.y.checked_sub(rows.title))
+        if event.y >= self.controls_end(self.body())
+            || self.click_marks(event)
+            || self.click_album(column, event.y)
+            || self.click_names(column, event.y.checked_sub(rows.title))
         {
             return;
         }
         let Some(playback) = &self.report.playback else {
-            if event.y < self.controls_end(self.body()) {
-                self.click_start(column, event.y, rows.title);
-            }
+            self.click_start(column, event.y, rows.title);
             return;
         };
-        if event.y >= self.controls_end(self.body()) {
-        } else if event.y == rows.buttons {
+        if event.y == rows.buttons {
             match clicked(&buttons(self.body().0, playback.playing), column) {
                 Some("l") => self.player_key("l"),
                 Some(command) => self.command(command),
@@ -676,8 +671,7 @@ impl Spotify {
             uri: now.artist_uri.clone(),
             name: now.artist_name.clone(),
         };
-        self.screen.trail.clear();
-        self.open(source);
+        self.open_anew(source);
     }
 
     fn save_current(&mut self) {
@@ -704,11 +698,11 @@ impl Spotify {
 
     /// The album under the artist opens it.
     fn click_album(&mut self, column: u16, y: u16) -> bool {
-        let album = self.report.playback.as_ref().map(|now| {
+        let over = self.report.playback.as_ref().is_some_and(|now| {
             let here = (3..3 + width(&now.album)).contains(&usize::from(column));
             here && !now.album_uri.is_empty()
         });
-        if y != rows(self.body().1).title + 2 || album != Some(true) {
+        if y != rows(self.body().1).title + 2 || !over {
             return false;
         }
         self.open_album();

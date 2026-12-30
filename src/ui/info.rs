@@ -179,6 +179,7 @@ fn layout(uri: &str, kept: Option<Page>, (columns, height): (u16, u16)) -> Layou
     let beside = artist && columns >= TWO_COLUMNS;
     let all = usize::from(columns.saturating_sub(4));
     let top = layout.lines.len();
+    let (plain, dim, bold) = (Style::plain(), Style::plain().dim(), Style::plain().bold());
     let mut facts = Column {
         page: &mut layout,
         x: 3,
@@ -190,11 +191,11 @@ fn layout(uri: &str, kept: Option<Page>, (columns, height): (u16, u16)) -> Layou
     }
     let looking = !asked || !page.whole && page.problem.is_empty();
     if looking {
-        facts.text(0, &waiting("looking"), &Style::plain().dim(), None);
+        facts.text(0, &waiting("looking"), &dim, None);
     }
     if !page.problem.is_empty() {
         facts.at += 1;
-        facts.text(0, &page.problem, &Style::plain().bold(), None);
+        facts.text(0, &page.problem, &bold, None);
         facts.link(0, "try again (r)", "retry:", "");
     }
     if !artist {
@@ -212,15 +213,14 @@ fn layout(uri: &str, kept: Option<Page>, (columns, height): (u16, u16)) -> Layou
         at: if beside { top } else { after },
         page: &mut layout,
     };
-    bio.text(0, "Biography", &Style::plain().bold(), None);
+    bio.text(0, "Biography", &bold, None);
     if !info::may_ask().1 {
         let how = "Off: press , and turn on MusicBrainz and Wikipedia.";
-        bio.text(0, how, &Style::plain().dim(), None);
+        bio.text(0, how, &dim, None);
     } else if !page.bio.is_empty() {
-        bio.text(0, &page.bio, &Style::plain(), None);
+        bio.text(0, &page.bio, &plain, None);
         bio.at += 1;
-        let says = "Source: Wikipedia (CC BY-SA)";
-        bio.text(0, says, &Style::plain().dim(), None);
+        bio.text(0, "Source: Wikipedia (CC BY-SA)", &dim, None);
         bio.link(0, &page.source, &page.source, "");
         // Addresses in the text open too.
         let words = page.bio.split_whitespace();
@@ -230,7 +230,7 @@ fn layout(uri: &str, kept: Option<Page>, (columns, height): (u16, u16)) -> Layou
             }
         }
     } else if !looking {
-        bio.text(0, "No biography found.", &Style::plain().dim(), None);
+        bio.text(0, "No biography found.", &dim, None);
     }
     bio.spotify("Full bio on Spotify:", uri);
     layout
@@ -364,11 +364,10 @@ impl Spotify {
             self.want_info();
         } else if let Some(uri) = uri.strip_prefix("open:") {
             if let Some(url) = desktop::link(uri) {
-                self.browse(&url);
+                self.start(&["open-url", &url]);
             }
         } else if uri.starts_with("https://") {
-            let url = uri.clone();
-            self.browse(&url);
+            self.start(&["open-url", uri]);
         } else if uri.starts_with("spotify:album:") {
             self.open_from(Source::Album {
                 uri: uri.clone(),
@@ -384,15 +383,14 @@ impl Spotify {
         }
     }
 
-    /// Has a link opened in the browser, or says why it can't be.
-    fn browse(&mut self, url: &str) {
-        self.start(&["open-url", url]);
+    /// How many lines of a page show at once.
+    fn page_room(&self) -> usize {
+        usize::from(self.body().1.saturating_sub(TOP + 1))
     }
 
     /// Scrolls by `by` lines, and over the photo at once.
     fn scroll_page(&mut self, page: &Layout, by: isize) {
-        let room = usize::from(self.body().1.saturating_sub(TOP + 1));
-        let most = page.lines.len().saturating_sub(room);
+        let most = page.lines.len().saturating_sub(self.page_room());
         let top = usize::from(self.screen.page_top);
         let mut to = top.saturating_add_signed(by);
         if page.photo.is_some() && to < PHOTO {
@@ -414,7 +412,7 @@ impl Spotify {
         let Some(at) = page.lines.iter().position(of) else {
             return;
         };
-        let room = usize::from(self.body().1.saturating_sub(TOP + 1)).max(1);
+        let room = self.page_room().max(1);
         let top = usize::from(self.screen.page_top);
         if at < top || at >= top + room {
             let to = at.saturating_sub(room / 2);

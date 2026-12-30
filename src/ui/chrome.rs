@@ -28,7 +28,6 @@ use rexkit_block::{
 pub(super) const TAB_ROW: u16 = 1;
 /// Below this width, tabs have shorter names and the bar under a list is one row.
 pub(super) const NARROW: u16 = 60;
-/// A shorter pane has no bar under its lists.
 /// From this height, a wide pane's bar has all its lines.
 const BAR_FROM_HEIGHT: u16 = 14;
 /// With fewer lines than this, there is no bar at all.
@@ -214,14 +213,14 @@ pub(super) fn corner(pane: u16) -> Vec<(u16, &'static str, &'static str)> {
 
 /// The first column after the tabs and a gap.
 fn after_tabs(pane: u16) -> u16 {
-    let end = |(x, label, _): (u16, &str, &str)| x + super::cells(label);
+    let end = |(x, label, _): (u16, &str, &str)| x + cells(label);
     tabs(pane).last().map_or(1, end) + 1
 }
 
 /// Where the row of the tabs says where all this comes from, if it has room: before the buttons.
 fn credit_column(pane: u16) -> Option<u16> {
     let right = corner(pane).first().map_or(pane, |button| button.0);
-    let x = right.checked_sub(super::cells(CREDIT) + 1)?;
+    let x = right.checked_sub(cells(CREDIT) + 1)?;
     (x >= after_tabs(pane)).then_some(x)
 }
 
@@ -239,7 +238,7 @@ fn tabs(pane: u16) -> impl Iterator<Item = (u16, &'static str, &'static str)> {
         let label = if pane < 41 { label.trim() } else { label };
         let at = x;
         // No label is near the limits of `u16`.
-        x += super::cells(label) + 1;
+        x += cells(label) + 1;
         (x <= pane).then_some((at, label, key))
     })
 }
@@ -384,7 +383,7 @@ impl Spotify {
             (_, false) => " ↻ ",
         };
         let middle = self.bar_buttons(pane)[0].0;
-        let before = super::cells(shuffle) + 1;
+        let before = cells(shuffle) + 1;
         let Some(left) = middle.checked_sub(before) else {
             return Vec::new();
         };
@@ -410,7 +409,7 @@ impl Spotify {
         if rows == 0 || slim((pane, height)) {
             return None;
         }
-        let time = super::cells(&clock(playback.duration_ms));
+        let time = cells(&clock(playback.duration_ms));
         let around = 2 * (BAR_TEXT + BAR_NAMES + 1) + 2 * time + 2;
         let cells = (pane / 4).min(30).min(pane.saturating_sub(around)).max(5);
         Some(Bar {
@@ -429,23 +428,20 @@ impl Spotify {
             return (Vec::new(), None);
         };
         let playback = self.report.playback.as_ref();
-        let time = playback.map_or(0, |now| width(&clock(now.duration_ms)));
-        let from = bar.x + bar.cells + 1 + u16::try_from(time).unwrap_or(0) + 2;
+        let time = playback.map_or(0, |now| cells(&clock(now.duration_ms)));
+        let from = bar.x + bar.cells + 1 + time + 2;
         let edge = size.0.saturating_sub(1);
         let volume = playback.and_then(|now| now.volume);
-        for (words, cells) in RIGHT {
+        for (words, length) in RIGHT {
             let mut slider = volume.map(|volume| Slider {
                 x: 0,
                 y: bar.y,
-                cells,
+                cells: length,
                 volume,
                 buttons: true,
             });
             let named = words.iter().map(|&at| EXTRAS[at]);
-            let mut all: u16 = named
-                .clone()
-                .map(|(name, _)| u16::try_from(name.len()).unwrap_or(0) + 2)
-                .sum();
+            let mut all: u16 = named.clone().map(|(name, _)| cells(name) + 2).sum();
             all += slider.map_or(0, |slider| slider.width() + 2);
             // No gap after the last.
             let Some(mut x) = edge
@@ -457,7 +453,7 @@ impl Spotify {
             let words = named
                 .map(|(name, key)| {
                     let at = x;
-                    x += u16::try_from(name.len()).unwrap_or(0) + 2;
+                    x += cells(name) + 2;
                     (at, name, key)
                 })
                 .collect();
@@ -485,8 +481,7 @@ impl Spotify {
         } else {
             let bar = self.now_bar_progress(size);
             let playback = self.report.playback.as_ref();
-            let time = playback.map_or(0, |now| width(&clock(now.duration_ms)));
-            let time = u16::try_from(time).unwrap_or(0);
+            let time = playback.map_or(0, |now| cells(&clock(now.duration_ms)));
             bar.map_or(pane, |bar| bar.x.saturating_sub(time + 3))
         }
     }
@@ -505,18 +500,18 @@ impl Spotify {
         let text = format!("{} · {}", playback.title, playback.artist);
         // Before the time so far, where there is room for one.
         let time = if pane >= super::columns::NARROW {
-            width(&clock(playback.duration_ms)) + 1
+            cells(&clock(playback.duration_ms)) + 1
         } else {
             0
         };
-        let time = u16::try_from(time).unwrap_or(0);
         let end = self.bar_buttons(pane)[0].0.saturating_sub(time + 1);
         after(3, &text, end, self.liked())
     }
 
     /// Draws what is playing, above the last line of a list.
     pub(super) fn draw_now_bar(&self, frame: &mut Frame) {
-        let rows = self.bar_rows((frame.width, frame.height));
+        let size = (frame.width, frame.height);
+        let rows = self.bar_rows(size);
         let Some(playback) = self.report.playback.as_ref().filter(|_| rows > 0) else {
             return;
         };
@@ -528,17 +523,16 @@ impl Spotify {
         draw_transport(frame, 0, y, buttons, playback);
         let progress = self.shown_progress();
         let accented = Style::plain().fg(accent());
-        let size = (frame.width, frame.height);
         let marks = self.bar_marks(size);
         for &(x, label, _) in &marks {
             frame.print_styled(x, y, label, accented.clone());
         }
         let before = marks.first().map(|mark| mark.0 - 1);
-        if slim((frame.width, frame.height)) {
+        if slim(size) {
             let mut end = start - 1;
             if frame.width >= super::columns::NARROW {
                 let time = clock(progress);
-                end = end.saturating_sub(super::cells(&time));
+                end = end.saturating_sub(cells(&time));
                 print_to(frame, (end, y), start, &time, dim);
                 end -= 1;
             }
@@ -554,15 +548,16 @@ impl Spotify {
         }
         let end = self.bar_text_end(size, 1);
         print_to(frame, (BAR_TEXT, y + 1), end, &playback.artist, dim.clone());
-        if let Some(bar) = self.now_bar_progress((frame.width, frame.height)) {
+        if let Some(bar) = self.now_bar_progress(size) {
             // The time so far goes before the bar.
-            let time = width(&clock(playback.duration_ms));
-            let from = bar.x.saturating_sub(u16::try_from(time).unwrap_or(0) + 1);
+            let from = bar
+                .x
+                .saturating_sub(cells(&clock(playback.duration_ms)) + 1);
             let left = self.screen.remaining;
             let spans = progress_spans(progress, playback.duration_ms, bar.cells, left);
             frame.print(from, bar.y, spans);
         }
-        let (words, slider) = self.bar_right((frame.width, frame.height));
+        let (words, slider) = self.bar_right(size);
         for (x, name, _) in words {
             frame.print_styled(x, y + 1, name, dim.clone());
         }

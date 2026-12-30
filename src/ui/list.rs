@@ -629,12 +629,33 @@ impl Spotify {
         }
     }
 
-    /// The menu's button of the selected row, and the album under a title.
+    /// The row whose own lines have `y`: its place among those that show, its place among `rows`,
+    /// and its first line.
+    fn row_at(
+        &self,
+        listing: &Listing,
+        rows: &[usize],
+        page: usize,
+        y: u16,
+    ) -> Option<(usize, usize, u16)> {
+        let mut top = self.rows_from();
+        let shown = self.screen.list.visible(rows.len(), page);
+        shown.enumerate().find_map(|(place, n)| {
+            let (own, after) = self.row_lines(listing, rows, n);
+            let hit = (top..top + own).contains(&y).then_some((place, n, top));
+            top += own + after;
+            hit
+        })
+    }
+
+    /// The menu's button of the selected row, and the album under a title. `top` is the first line
+    /// of the row.
     fn click_in_row(
         &mut self,
         listing: &Listing,
         rows: &[usize],
         n: usize,
+        top: u16,
         event: &MouseEvent,
     ) -> bool {
         if n == self.screen.list.selected && self.over_row_menu(event.x) {
@@ -646,21 +667,7 @@ impl Spotify {
             return false;
         }
         // Only the second line of a row has it.
-        let second = (0..n)
-            .skip(
-                self.screen
-                    .list
-                    .visible(rows.len(), self.page_of(listing, rows))
-                    .start,
-            )
-            .map(|before| {
-                let (own, after) = self.row_lines(listing, rows, before);
-                own + after
-            })
-            .sum::<u16>()
-            + self.rows_from()
-            + u16::from(self.is_top(listing, rows, n))
-            + 1;
+        let second = top + u16::from(self.is_top(listing, rows, n)) + 1;
         let cells = usize::from(self.body().0.saturating_sub(TEXT_X + 1));
         let under = columns::two_lines(found, cells).1;
         let Some(at) = under.find(&found.album).filter(|_| !found.album.is_empty()) else {
@@ -697,20 +704,11 @@ impl Spotify {
                 let listing = self.listing();
                 let rows = visible(&listing, &self.screen);
                 let page = self.page_of(&listing, &rows);
-                let mut top = self.rows_from();
-                let hit = self.screen.list.visible(rows.len(), page).find(|&n| {
-                    let (own, after) = self.row_lines(&listing, &rows, n);
-                    let hit = (top..top + own).contains(&left.y);
-                    top += own + after;
-                    hit
-                });
-                match hit {
-                    Some(n) => {
-                        self.screen.list.selected = n;
-                        self.row_menu();
-                    }
-                    None => return false,
-                }
+                let Some((_, n, _)) = self.row_at(&listing, &rows, page, left.y) else {
+                    return false;
+                };
+                self.screen.list.selected = n;
+                self.row_menu();
             }
             View::Info | View::Settings => return false,
         }
@@ -736,25 +734,18 @@ impl Spotify {
         // `List` counts a line for each row, so says which row the line is of.
         let mut at = event.clone();
         if at.y >= rows_from {
-            let mut top = rows_from;
-            let row = self.screen.list.visible(count, page).position(|n| {
-                let (own, after) = self.row_lines(&listing, &rows, n);
-                let hit = (top..top + own).contains(&event.y);
-                top += own + after;
-                hit
-            });
-            if let Some(row) = row.filter(|_| event.kind == MouseKind::Down) {
-                let shown = self.screen.list.visible(count, page).nth(row);
+            let hit = self.row_at(&listing, &rows, page, event.y);
+            if let Some((_, n, top)) = hit.filter(|_| event.kind == MouseKind::Down) {
                 // The margin picks the row.
-                if event.x < 3 && shown.is_some_and(|n| self.toggle_mark(&listing.rows[rows[n]])) {
-                    return;
-                }
-                if shown.is_some_and(|n| self.click_in_row(&listing, &rows, n, event)) {
+                if event.x < 3 && self.toggle_mark(&listing.rows[rows[n]])
+                    || self.click_in_row(&listing, &rows, n, top, event)
+                {
                     return;
                 }
             }
             // Past the page is no row.
-            at.y = rows_from + u16::try_from(row.unwrap_or(page)).unwrap_or(0);
+            let place = hit.map_or(page, |(place, ..)| place);
+            at.y = rows_from + u16::try_from(place).unwrap_or(0);
         } else if at.y >= ROWS_FROM {
             // A click on the header is on no row.
             at.y = 0;

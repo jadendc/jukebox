@@ -414,16 +414,15 @@ fn song(info: &mut Info, id: &str) -> Result<(), String> {
         Some(disc @ 2..) => format!("{number}, disc {disc}"),
         _ => number.to_string(),
     });
-    info.told("Track", &track.into_iter().collect::<Vec<_>>());
+    info.told("Track", track.as_slice());
     let length = song["duration_ms"].as_u64().unwrap_or_default();
     let seconds = length / 1000;
     let clock = format!("{}:{:02}", seconds / 60, seconds % 60);
     info.fact("Length", &clock, "");
     let explicit = song["explicit"]
         .as_bool()
-        .map(|yes| if yes { "yes" } else { "no" });
-    let explicit: Vec<String> = explicit.map(str::to_owned).into_iter().collect();
-    info.told("Explicit", &explicit);
+        .map(|yes| if yes { "yes" } else { "no" }.to_owned());
+    info.told("Explicit", explicit.as_slice());
     // What Spotify says shows while MusicBrainz is asked.
     show(info);
     if !info.asked.0 {

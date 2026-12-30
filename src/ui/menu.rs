@@ -266,7 +266,6 @@ impl Spotify {
             return;
         }
         let link = desktop::link(&item.uri).unwrap_or_default();
-        let podcast = item.album_uri.starts_with("spotify:show:");
         match act {
             // The song that plays starts over where it is, and the selected row plays as a click
             // on it does: both stay in their list, not the song's album.
@@ -286,14 +285,14 @@ impl Spotify {
                 self.start(&["queue", &item.uri]);
             }
             Act::Add => self.open_from(Source::AddTo { uri: item.uri }),
-            Act::Album if podcast => self.open_from(Source::Podcast {
-                uri: item.album_uri,
-                name: item.album,
-            }),
-            Act::Album => self.open_from(Source::Album {
-                uri: item.album_uri,
-                name: item.album,
-            }),
+            Act::Album => {
+                let (uri, name) = (item.album_uri, item.album);
+                self.open_from(if uri.starts_with("spotify:show:") {
+                    Source::Podcast { uri, name }
+                } else {
+                    Source::Album { uri, name }
+                });
+            }
             Act::Artist => self.open_from(Source::Artist {
                 uri: item.artist_uri,
                 name: item.artist_name,
@@ -401,13 +400,8 @@ impl Spotify {
         }
         let says = self.report.note.as_deref();
         if let Some(says) = says.or(self.report.problem.as_deref()) {
-            line(
-                frame,
-                3,
-                frame.height.saturating_sub(1),
-                &truncate(says, room),
-                Style::plain().dim(),
-            );
+            let end = frame.height.saturating_sub(1);
+            line(frame, 3, end, says, Style::plain().dim());
         }
         if menu.cover && frame.width > cover::COLUMNS + 2 {
             let cover = Cover::load();

@@ -213,6 +213,13 @@ pub(crate) fn year(item: &Value) -> Option<u16> {
     item["release_date"].as_str()?.get(..4)?.parse().ok()
 }
 
+/// Has each of `rows` play within `context`.
+fn play_within(rows: &mut [Found], context: &str) {
+    for row in rows {
+        row.context = Some(context.to_owned());
+    }
+}
+
 /// A song, album, artist or playlist. `None` where Spotify puts `null`, or hides one.
 fn row(item: &Value) -> Option<Found> {
     if explicit::barred(item) {
@@ -220,9 +227,10 @@ fn row(item: &Value) -> Option<Found> {
     }
     let uri = item["uri"].as_str()?;
     // A song or album has artists, and an audiobook authors.
-    let artists: Vec<&str> = item["artists"]
+    let credited = item["artists"]
         .as_array()
-        .or_else(|| item["authors"].as_array())
+        .or_else(|| item["authors"].as_array());
+    let artists: Vec<&str> = credited
         .into_iter()
         .flatten()
         .filter_map(|artist| artist["name"].as_str())
@@ -284,27 +292,24 @@ fn search_page(body: &Value, offset: u32) -> Page {
     ];
     let rows = groups
         .iter()
-        .flat_map(|group| body[group]["items"].as_array().into_iter().flatten())
+        .flat_map(|group| each(&body[group]["items"]))
         .filter_map(row)
         .collect();
     let more = groups.iter().any(|group| body[group]["next"].is_string());
     Page {
         rows,
         next: more.then_some(offset + SEARCH_PAGE),
-        about: None,
         hidden: groups
             .iter()
             .map(|group| left_out(each(&body[group]["items"]), None))
             .sum(),
+        ..Page::default()
     }
 }
 
 /// A page of the library. Songs are under `field`, inside each item.
 pub(super) fn library_page(body: &Value, field: Option<&str>, offset: u32, size: u32) -> Page {
-    let rows = body["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let rows = each(&body["items"])
         .zip(offset..)
         .filter_map(|(item, at)| {
             let found = row(field.map_or(item, |field| &item[field]))?;
@@ -316,8 +321,8 @@ pub(super) fn library_page(body: &Value, field: Option<&str>, offset: u32, size:
     Page {
         rows,
         next: body["next"].is_string().then_some(offset + size),
-        about: None,
         hidden: left_out(each(&body["items"]), field),
+        ..Page::default()
     }
 }
 
@@ -327,14 +332,8 @@ pub(super) fn id(uri: &str) -> String {
 }
 
 fn queue_page(body: &Value) -> Page {
-    let rows = body["queue"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(row)
-        .collect();
     Page {
-        rows,
+        rows: each(&body["queue"]).filter_map(row).collect(),
         hidden: left_out(each(&body["queue"]), None),
         ..Page::default()
     }
@@ -342,14 +341,18 @@ fn queue_page(body: &Value) -> Page {
 
 /// Each device as a row, with its ID where a song has its URI.
 fn device_page() -> Result<Page, Error> {
+    let device = |name: String, by: &str, uri: String| Found {
+        kind: "device".to_owned(),
+        name,
+        by: by.to_owned(),
+        uri,
+        ..Found::default()
+    };
     let mut rows: Vec<Found> = player::devices()?
         .into_iter()
-        .map(|device| Found {
-            kind: "device".to_owned(),
-            name: device.name,
-            by: if device.active { "playing here" } else { "" }.to_owned(),
-            uri: device.id,
-            ..Found::default()
+        .map(|one| {
+            let by = if one.active { "playing here" } else { "" };
+            device(one.name, by, one.id)
         })
         .collect();
     // Soloist isn't a device until it runs, so it has a row of its own.
@@ -360,12 +363,9 @@ fn device_page() -> Result<Page, Error> {
                 (Player::Soloist, "Play with Soloist on this computer"),
                 (Player::App, "Play with the Spotify app"),
             ]
-            .map(|(player, name)| Found {
-                kind: "device".to_owned(),
-                name: name.to_owned(),
-                by: if player == now { "chosen" } else { "" }.to_owned(),
-                uri: format!("player:{}", player.name()),
-                ..Found::default()
+            .map(|(player, name)| {
+                let by = if player == now { "chosen" } else { "" };
+                device(name.to_owned(), by, format!("player:{}", player.name()))
             }),
         );
     }
@@ -384,13 +384,7 @@ pub(super) fn followed_artists() -> Result<Page, Error> {
         let url = format!("{API}/me/following?type=artist&limit={LIBRARY_PAGE}{after}");
         let body = send("GET", &url, None)?;
         let artists = &body["artists"];
-        rows.extend(
-            artists["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(row),
-        );
+        rows.extend(each(&artists["items"]).filter_map(row));
         let Some(last) = artists["cursors"]["after"].as_str() else {
             break;
         };
@@ -501,8 +495,7 @@ fn songs_at(path: &str, offset: u32) -> Result<(u32, Vec<Found>), Error> {
     let total = body["total"]
         .as_u64()
         .and_then(|total| total.try_into().ok());
-    let items = body["items"].as_array().into_iter().flatten();
-    let rows = items
+    let rows = each(&body["items"])
         .zip(offset..)
         .map(|(one, at)| {
             let song = ["item", "track"].iter().find_map(|field| one.get(field));
@@ -618,9 +611,7 @@ pub(crate) fn continued(context: &str, from: u32) -> Result<Page, Error> {
     };
     let (total, mut rows) = songs_at(&path, from)?;
     rows.retain(|row| !row.uri.is_empty());
-    for row in &mut rows {
-        row.context = Some(context.to_owned());
-    }
+    play_within(&mut rows, context);
     let next = from.saturating_add(LIBRARY_PAGE);
     Ok(Page {
         rows,
@@ -665,9 +656,7 @@ pub(crate) fn after_queue(page: &mut Page, now: &Playback) -> Result<(), Error> 
     let Some(end) = rest.last().map(|row| row.at + 1) else {
         return Ok(());
     };
-    for row in &mut rest {
-        row.context = Some(now.context.clone());
-    }
+    play_within(&mut rest, &now.context);
     page.rows
         .push(says(format!("Next in {}, not queued", window.name)));
     page.rows.append(&mut rest);
@@ -706,7 +695,7 @@ pub(crate) fn holds(context: &str, uri: &str) -> Result<Option<bool>, Error> {
             Err(Error::Other(_)) => return Ok(None),
             Err(err) => return Err(err),
         };
-        let mut items = body["items"].as_array().into_iter().flatten();
+        let mut items = each(&body["items"]);
         // A playlist has each song under `item`, and an album has it as it is.
         if items.any(|one| one["item"]["uri"] == uri || one["uri"] == uri) {
             return Ok(Some(true));
@@ -721,6 +710,11 @@ pub(crate) fn holds(context: &str, uri: &str) -> Result<Option<bool>, Error> {
 /// The rows of `source` from `offset` on.
 pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
     let get = |path: String| send("GET", &format!("{API}/{path}"), None);
+    // A page of what is at `path`. Songs are under `field`, inside each item.
+    let paged = |path: &str, field: Option<&str>| {
+        let body = get(format!("{path}?limit={LIBRARY_PAGE}&offset={offset}"))?;
+        Ok::<_, Error>(library_page(&body, field, offset, LIBRARY_PAGE))
+    };
     match source {
         Source::Search { query, tab } => {
             let body = get(format!(
@@ -735,8 +729,7 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             Ok(page)
         }
         Source::Library => {
-            let body = get(format!("me/playlists?limit={LIBRARY_PAGE}&offset={offset}"))?;
-            let mut page = library_page(&body, None, offset, LIBRARY_PAGE);
+            let mut page = paged("me/playlists", None)?;
             if offset == 0 {
                 page.rows.splice(0..0, library_parts());
             }
@@ -761,10 +754,7 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             })
         }
         Source::Queue => Ok(queue_page(&get("me/player/queue".to_owned())?)),
-        Source::SavedAlbums => {
-            let body = get(format!("me/albums?limit={LIBRARY_PAGE}&offset={offset}"))?;
-            Ok(library_page(&body, Some("album"), offset, LIBRARY_PAGE))
-        }
+        Source::SavedAlbums => paged("me/albums", Some("album")),
         Source::FollowedArtists => followed_artists(),
         Source::Recent => {
             let before = if offset > 0 {
@@ -775,12 +765,7 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             let path = format!("me/player/recently-played?limit={LIBRARY_PAGE}{before}");
             Ok(recent_page(&get(path)?))
         }
-        Source::TopSongs => {
-            let body = get(format!(
-                "me/top/tracks?limit={LIBRARY_PAGE}&offset={offset}"
-            ))?;
-            Ok(library_page(&body, None, offset, LIBRARY_PAGE))
-        }
+        Source::TopSongs => paged("me/top/tracks", None),
         Source::TopArtists | Source::TopMonth | Source::TopYear => {
             // Spotify's usual span is six months.
             let range = match source {
@@ -794,18 +779,10 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             Ok(library_page(&body, None, offset, LIBRARY_PAGE))
         }
         Source::Releases => super::releases::page(),
-        Source::Episodes => {
-            let body = get(format!("me/episodes?limit={LIBRARY_PAGE}&offset={offset}"))?;
-            Ok(library_page(&body, Some("episode"), offset, LIBRARY_PAGE))
-        }
-        Source::Podcasts => {
-            let body = get(format!("me/shows?limit={LIBRARY_PAGE}&offset={offset}"))?;
-            Ok(library_page(&body, Some("show"), offset, LIBRARY_PAGE))
-        }
+        Source::Episodes => paged("me/episodes", Some("episode")),
+        Source::Podcasts => paged("me/shows", Some("show")),
         Source::Podcast { uri, name } => {
-            let path = format!("shows/{}/episodes", id(uri));
-            let body = get(format!("{path}?limit={LIBRARY_PAGE}&offset={offset}"))?;
-            let mut page = library_page(&body, None, offset, LIBRARY_PAGE);
+            let mut page = paged(&format!("shows/{}/episodes", id(uri)), None)?;
             // Spotify leaves the show out of its own episodes.
             for row in &mut page.rows {
                 row.album.clone_from(name);
@@ -813,69 +790,46 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             }
             Ok(page)
         }
-        Source::Audiobooks => {
-            let body = get(format!(
-                "me/audiobooks?limit={LIBRARY_PAGE}&offset={offset}"
-            ))?;
-            Ok(library_page(&body, None, offset, LIBRARY_PAGE))
-        }
+        Source::Audiobooks => paged("me/audiobooks", None),
         Source::Audiobook { uri, .. } => {
-            let path = format!("audiobooks/{}/chapters", id(uri));
-            let body = get(format!("{path}?limit={LIBRARY_PAGE}&offset={offset}"))?;
-            let mut page = library_page(&body, None, offset, LIBRARY_PAGE);
-            for row in &mut page.rows {
-                row.context = Some(uri.clone());
-            }
+            let mut page = paged(&format!("audiobooks/{}/chapters", id(uri)), None)?;
+            play_within(&mut page.rows, uri);
             Ok(page)
         }
-        Source::AddTo { .. } => {
-            let body = get(format!("me/playlists?limit={LIBRARY_PAGE}&offset={offset}"))?;
-            Ok(library_page(&body, None, offset, LIBRARY_PAGE))
-        }
-        Source::Liked => {
-            let body = get(format!("me/tracks?limit={LIBRARY_PAGE}&offset={offset}"))?;
-            Ok(library_page(&body, Some("track"), offset, LIBRARY_PAGE))
-        }
+        Source::AddTo { .. } => paged("me/playlists", None),
+        Source::Liked => paged("me/tracks", Some("track")),
         Source::Playlist { uri, .. } => {
-            let path = format!("playlists/{}/items", id(uri));
-            let body = get(format!("{path}?limit={LIBRARY_PAGE}&offset={offset}"))?;
-            let mut page = library_page(&body, Some("item"), offset, LIBRARY_PAGE);
+            let mut page = paged(&format!("playlists/{}/items", id(uri)), Some("item"))?;
             // A song plays within the playlist, not within its album.
-            for row in &mut page.rows {
-                row.context = Some(uri.clone());
-            }
+            play_within(&mut page.rows, uri);
             page.about = (offset == 0).then(|| about(source)).flatten();
             Ok(page)
         }
         Source::Album { uri, name } => {
-            let path = format!("albums/{}/tracks", id(uri));
-            let body = get(format!("{path}?limit={LIBRARY_PAGE}&offset={offset}"))?;
-            let mut page = library_page(&body, None, offset, LIBRARY_PAGE);
+            let mut page = paged(&format!("albums/{}/tracks", id(uri)), None)?;
+            play_within(&mut page.rows, uri);
             // Spotify leaves the album out of its own songs.
             for row in &mut page.rows {
-                row.context = Some(uri.clone());
                 row.album.clone_from(name);
                 row.album_uri.clone_from(uri);
             }
             page.about = (offset == 0).then(|| about(source)).flatten();
             Ok(page)
         }
-        Source::Artist { uri, .. } => {
+        Source::Artist { uri, name } => {
             let path = format!("artists/{}/albums", id(uri));
             let query = format!("include_groups=album,single&limit={ARTIST_PAGE}&offset={offset}");
             let body = get(format!("{path}?{query}"))?;
             let mut page = library_page(&body, None, offset, ARTIST_PAGE);
             // The artist leads, to play or follow them from here.
-            if let Source::Artist { uri, name } = source {
-                if offset == 0 {
-                    let artist = Found {
-                        kind: "artist".to_owned(),
-                        name: name.clone(),
-                        uri: uri.clone(),
-                        ..Found::default()
-                    };
-                    page.rows.insert(0, artist);
-                }
+            if offset == 0 {
+                let artist = Found {
+                    kind: "artist".to_owned(),
+                    name: name.clone(),
+                    uri: uri.clone(),
+                    ..Found::default()
+                };
+                page.rows.insert(0, artist);
             }
             Ok(page)
         }

@@ -156,9 +156,8 @@ fn items(next: &UpNext, playing: &Playback, width: u16) -> Vec<Item> {
     let mut items = Vec::new();
     let rows = window.map_or(&[][..], |window| &window.rows);
     let at = window.map_or(0, |window| window.at);
-    for row in rows.iter().filter(|row| row.at < at) {
-        items.push(song(Place::Before, row, true));
-    }
+    let before = rows.iter().filter(|row| row.at < at);
+    items.extend(before.map(|row| song(Place::Before, row, true)));
     match rows.iter().find(|row| row.at == at) {
         Some(row) => items.push(song(Place::Now, row, !shuffled)),
         None => items.push(Item::Song(Place::Now, Box::new(background::found(playing)))),
@@ -391,9 +390,7 @@ impl Spotify {
         };
         let accent = Style::plain().fg(accent());
         let dim = Style::plain().dim();
-        // Says whose the songs at the top are, where they aren't what comes next.
-        let says = section.heading();
-        line(frame, 3, section.top, &says, accent.clone());
+        line(frame, 3, section.top, &section.heading(), accent.clone());
         if let Some((x, label, ())) = section.jump(frame.width) {
             frame.print_styled(x, section.top, label, quiet_fill());
         }
@@ -402,20 +399,16 @@ impl Spotify {
         }
         let thumbs = section.two.then(|| self.thumbs());
         for &(y, at) in &section.shown {
-            let (place, found) = match &section.items[at] {
-                Item::Song(place, found) => (*place, found),
-                Item::End(more) => {
-                    let says = format!("── End of {}{more} ──", section.name);
+            let marker = match &section.items[at] {
+                Item::Song(place, found) => Ok((*place, found)),
+                Item::End(more) => Err(format!("── End of {}{more} ──", section.name)),
+                Item::Shuffled => Err("Up next · shuffled".to_owned()),
+                Item::Stops => Err("── Stops here · click a song below to go on ──".to_owned()),
+            };
+            let (place, found) = match marker {
+                Ok(song) => song,
+                Err(says) => {
                     line(frame, 3, y, &says, accent.clone());
-                    continue;
-                }
-                Item::Shuffled => {
-                    line(frame, 3, y, "Up next · shuffled", accent.clone());
-                    continue;
-                }
-                Item::Stops => {
-                    let says = "── Stops here · click a song below to go on ──";
-                    line(frame, 3, y, says, accent.clone());
                     continue;
                 }
             };
@@ -482,6 +475,9 @@ impl Spotify {
         let Item::Song(place, ref clicked) = section.items[at] else {
             return true;
         };
+        if place == Place::Now {
+            return true;
+        }
         let uris: Vec<&str> = section.items[at..]
             .iter()
             .filter_map(|item| match item {
@@ -490,31 +486,27 @@ impl Spotify {
             })
             .take(SENT)
             .collect();
-        if let Some(&first) = uris.first().filter(|_| !matches!(place, Place::Now)) {
+        if let Some(&first) = uris.first() {
             self.pick_from_window(first);
         }
-        if !matches!(place, Place::Now) {
-            // Without the number in front of its name.
-            let next = self.up_next();
-            let rows = next.window.rows.iter().chain(&next.rows);
-            let row = rows.into_iter().find(|row| row.uri == clicked.uri);
-            let row = row.unwrap_or(clicked);
-            if matches!(place, Place::Beyond) {
-                self.show_picked(row);
-            } else {
-                self.show_within(row);
-            }
+        // Without the number in front of its name.
+        let next = self.up_next();
+        let mut rows = next.window.rows.iter().chain(&next.rows);
+        let row = rows.find(|row| row.uri == clicked.uri);
+        let row = row.unwrap_or(clicked);
+        if place == Place::Beyond {
+            self.show_picked(row);
+        } else {
+            self.show_within(row);
         }
-        if !matches!(place, Place::Now) && self.send_held(clicked) {
+        if self.send_held(clicked) {
             return true;
         }
-        match place {
-            Place::Now => {}
-            // Not in what plays, so there is no place in it to go to.
-            Place::Beyond => {
-                self.start(&["songs", &uris.join(",")]);
-            }
-            Place::Before | Place::Next => self.jump_to(&uris),
+        // What is beyond is not in what plays, so there is no place in it to go to.
+        if place == Place::Beyond {
+            self.start(&["songs", &uris.join(",")]);
+        } else {
+            self.jump_to(&uris);
         }
         true
     }

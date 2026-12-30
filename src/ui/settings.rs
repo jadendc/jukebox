@@ -11,17 +11,13 @@ use super::{
     recent, Spotify, View,
 };
 use crate::{
-    cover,
+    cover, kept_lists,
     settings::{self, Settings},
     sleep,
     soloist::Player,
-    store::now_ms,
-    theme::THEMES,
-};
-use crate::{
-    kept_lists,
     state::{Listing, UpNext},
-    store,
+    store::{self, now_ms},
+    theme::THEMES,
 };
 use rexkit_block::{widgets::truncate, Frame, KeyEvent, MouseEvent, MouseKind, Style};
 use serde::{Deserialize, Serialize};
@@ -162,6 +158,14 @@ pub(super) const fn heading(label: &'static str) -> Row {
     }
 }
 
+/// What can't be set on this page, and where it is set instead.
+fn not_set_here(notes: Vec<String>) -> Row {
+    Row {
+        notes,
+        ..heading("Not set here")
+    }
+}
+
 pub(super) const fn switch(on: bool) -> &'static str {
     if on {
         "on"
@@ -218,6 +222,11 @@ fn change(settings: &mut Settings, key: Key, by: isize) {
         // Not kept in the settings.
         Key::Custom | Key::Sleep | Key::Defaults | Key::Forget => {}
     }
+}
+
+/// How many of the rows can be chosen: all but the headings.
+fn choosable(rows: &[Row]) -> usize {
+    rows.iter().filter(|row| row.key.is_some()).count()
 }
 
 /// Has every list read anew, as what they hold has changed.
@@ -278,12 +287,11 @@ impl Spotify {
             &now.normalize
         };
         let playing = self.report.playback.as_ref();
-        let mut about = heading("Not set here");
-        about.notes = vec![
+        let mut about = vec![
             "Audio quality: Soloist has no setting for it. Choose it in a Spotify app, under the device's quality settings.".to_owned(),
         ];
         if let Some(quality) = playing.and_then(super::player::quality) {
-            about.notes.push(format!("Playing now: {quality}."));
+            about.push(format!("Playing now: {quality}."));
         }
         vec![
             row(Key::Step, "Volume step", format!("{}%", now.volume_step()), &[]),
@@ -307,7 +315,7 @@ impl Spotify {
                 switch(now.fade_on_sleep),
                 &["The volume goes down first, and comes back once paused."],
             ),
-            about,
+            not_set_here(about),
         ]
     }
 
@@ -343,10 +351,6 @@ impl Spotify {
         } else {
             ""
         };
-        let mut about = heading("Not set here");
-        about.notes = vec![
-            "Font size and screen readers are your terminal's: a pane can't set them.".to_owned(),
-        ];
         vec![
             row(
                 Key::Recent,
@@ -380,7 +384,9 @@ impl Spotify {
                 restore,
                 &["You stay logged in."],
             ),
-            about,
+            not_set_here(vec![
+                "Font size and screen readers are your terminal's: a pane can't set them.".to_owned(),
+            ]),
         ]
     }
 
@@ -403,6 +409,7 @@ impl Spotify {
         let dim = Style::plain().dim();
         let room = usize::from(columns.saturating_sub(6)).max(1);
         let big = settings::get().big_targets;
+        let accented = Style::plain().fg(settings::get().accent());
         // What an outside service gets is said before it is chosen.
         let all_notes = self.screen.section == Section::Online;
         let mut lines = Vec::new();
@@ -442,18 +449,13 @@ impl Spotify {
                     };
                     lines.push(vec![
                         (5, one.label.to_owned(), label, at),
-                        (x, value, Style::plain().fg(settings::get().accent()), at),
+                        (x, value, accented.clone(), at),
                     ]);
                     if key == Key::Custom {
                         // What the color looks like, with text on it and as text.
                         lines.push(vec![
                             (7, " Play ".to_owned(), accent_fill(), at),
-                            (
-                                14,
-                                "━━━●───".to_owned(),
-                                Style::plain().fg(settings::get().accent()),
-                                at,
-                            ),
+                            (14, "━━━●───".to_owned(), accented.clone(), at),
                         ]);
                     }
                 }
@@ -503,11 +505,7 @@ impl Spotify {
     }
 
     fn move_setting(&mut self, by: isize) {
-        let count = self
-            .setting_rows()
-            .iter()
-            .filter(|row| row.key.is_some())
-            .count();
+        let count = choosable(&self.setting_rows());
         let to = self.screen.setting.saturating_add_signed(by);
         self.screen.setting = to.min(count.saturating_sub(1));
         self.screen.hex.clear();
@@ -606,8 +604,7 @@ impl Spotify {
         let key = event.key.as_str();
         match key {
             "Esc" | "," => self.go_back(),
-            "Tab" if event.shift => self.turn_section(-1),
-            "Tab" => self.turn_section(1),
+            "Tab" => self.turn_section(if event.shift { -1 } else { 1 }),
             "BackTab" => self.turn_section(-1),
             "Up" | "k" => self.move_setting(-1),
             "Down" | "j" => self.move_setting(1),
@@ -654,12 +651,8 @@ impl Spotify {
                 if rows[clicked].key.is_none() {
                     return;
                 }
-                let keys = rows[..clicked]
-                    .iter()
-                    .filter(|row| row.key.is_some())
-                    .count();
                 self.move_setting(0);
-                self.screen.setting = keys;
+                self.screen.setting = choosable(&rows[..clicked]);
                 let right = event.button.as_deref() == Some("right");
                 self.choose_setting(if right { -1 } else { 1 });
             }

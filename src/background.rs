@@ -114,9 +114,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
             drop(turn);
             if done.is_ok() {
                 if words.first() == Some(&"queue") {
-                    let note = || Some("Added to the queue.".to_owned());
-                    Report::update(|report| report.note = note());
-                    Listing::update(|listing| listing.note = note());
+                    tell("Added to the queue.");
                 }
                 requeued(words);
             } else if let Some(failed) = setting(words) {
@@ -130,6 +128,12 @@ pub(crate) fn run(words: &[&str]) -> bool {
         }
     }
     true
+}
+
+/// Says `note` both on the player and under the list.
+fn tell(note: &str) {
+    Report::update(|report| report.note = Some(note.to_owned()));
+    Listing::update(|listing| listing.note = Some(note.to_owned()));
 }
 
 /// Adds each of `uris` to the queue, in turn, and says how many went in.
@@ -150,8 +154,7 @@ fn queue_many(uris: &str) {
         count += 1;
     }
     let note = failed.unwrap_or_else(|| format!("Added {count} to the queue."));
-    Report::update(|report| report.note = Some(note.clone()));
-    Listing::update(|listing| listing.note = Some(note));
+    tell(&note);
     requeued(&["queue"]);
 }
 
@@ -289,8 +292,8 @@ fn page_of(source: &Source, offset: u32, last: Option<&Found>) -> Result<api::Pa
     let mut page = api::list(source, 0)?;
     if let Some(now) = Report::load().playback {
         // The queue still shows where the rest can't be read.
-        if let Err(Error::Wait(seconds)) = api::after_queue(&mut page, &now) {
-            return Err(Error::Wait(seconds));
+        if let Err(err @ Error::Wait(_)) = api::after_queue(&mut page, &now) {
+            return Err(err);
         }
     }
     Ok(page)
@@ -555,10 +558,8 @@ fn save(uri: &str) {
     };
     Report::update(|report| match &done {
         Ok(saved) => {
-            if let Some((known, is_saved)) = &mut report.saved {
-                if known == uri {
-                    *is_saved = *saved;
-                }
+            if let Some((_, known)) = report.saved.as_mut().filter(|(known, _)| known == uri) {
+                *known = *saved;
             }
         }
         Err(err) => {
@@ -673,9 +674,7 @@ fn list(source: &Source, offset: u32, generation: u64) {
         Listing::update(|listing| {
             if asked_for(listing, source, generation) {
                 listing.add(answer);
-                let wanted = none
-                    || listing.all && listing.rows.len() < listing.most()
-                    || listing.rows.len() < listing.until;
+                let wanted = none || listing.wants(listing.rows.len());
                 if wanted && listing.problem.is_none() {
                     let queue = *source == Source::Queue && listing.rows.len() >= MOST;
                     from = listing.next.filter(|_| !queue);
@@ -712,8 +711,7 @@ fn replace(source: &Source, generation: u64) -> Option<u32> {
         if !asked_for(&shown, source, generation) {
             return None;
         }
-        let wanted =
-            none || shown.all && fresh.rows.len() < fresh.most() || fresh.rows.len() < shown.until;
+        let wanted = none || shown.wants(fresh.rows.len());
         from = fresh.next.filter(|_| wanted && fresh.problem.is_none());
     }
     Listing::update(|listing| {

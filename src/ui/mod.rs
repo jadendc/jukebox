@@ -275,12 +275,12 @@ impl<T> Kept<T> {
     }
 }
 
-/// Prints text, cut off where the pane ends.
 /// The columns that `text` takes.
 fn cells(text: &str) -> u16 {
     u16::try_from(width(text)).unwrap_or(u16::MAX)
 }
 
+/// Prints text, cut off where the pane ends.
 fn line(frame: &mut Frame, x: u16, y: u16, text: &str, style: Style) {
     let room = usize::from(frame.width.saturating_sub(x + 1));
     frame.print_styled(x, y, truncate(text, room), style);
@@ -684,12 +684,13 @@ impl Spotify {
             Mode::Edit(_) => self.edit_key(event),
             Mode::Filter => self.filter_key(event),
             Mode::Browse | Mode::Search => {
+                let browse = matches!(self.screen.mode, Mode::Browse);
                 let taken = self.retry_key(event)
                     || self.recent_key(event)
-                    || matches!(self.screen.mode, Mode::Browse) && self.shelf_key(event)
+                    || browse && self.shelf_key(event)
                     || self.tab_key(event)
                     || self.range_key(event)
-                    || matches!(self.screen.mode, Mode::Browse)
+                    || browse
                         && (self.jump_prefix(event)
                             || self.select_key(event)
                             || self.pin_key(event)
@@ -722,21 +723,17 @@ impl Spotify {
             return self.draw_mini(frame);
         }
         if !self.logged_in {
-            line(
-                frame,
-                3,
-                2,
-                "Not logged in to Spotify.",
-                Style::plain().bold(),
-            );
-            line(frame, 3, 4, "In a terminal, run:", Style::plain().dim());
-            line(
-                frame,
-                3,
-                5,
-                "rexkit-jukebox login CLIENT_ID",
-                Style::plain().fg(accent()),
-            );
+            for (y, text, style) in [
+                (2, "Not logged in to Spotify.", Style::plain().bold()),
+                (4, "In a terminal, run:", Style::plain().dim()),
+                (
+                    5,
+                    "rexkit-jukebox login CLIENT_ID",
+                    Style::plain().fg(accent()),
+                ),
+            ] {
+                line(frame, 3, y, text, style);
+            }
             return;
         }
         if self.screen.tour.is_some() {
@@ -1043,13 +1040,8 @@ impl Spotify {
             return;
         }
         let right = event.kind == MouseKind::Down && event.button.as_deref() == Some("right");
-        if right && self.right_click(event) {
-            return;
-        }
-        if self.click_now_bar(event) {
-            return;
-        }
-        if self.click_corner(event) {
+        if right && self.right_click(event) || self.click_now_bar(event) || self.click_corner(event)
+        {
             return;
         }
         if self.screen.help {

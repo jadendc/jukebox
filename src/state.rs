@@ -302,6 +302,11 @@ impl Listing {
         }
     }
 
+    /// Whether more than `loaded` rows are wanted.
+    pub(crate) fn wants(&self, loaded: usize) -> bool {
+        self.all && loaded < self.most() || loaded < self.until
+    }
+
     /// Adds what Spotify answered.
     pub(crate) fn add(&mut self, answer: Result<Page, String>) {
         self.loading = false;
