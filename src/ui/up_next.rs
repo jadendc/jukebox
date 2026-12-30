@@ -58,6 +58,9 @@ pub(super) enum Item {
 pub(super) struct Section {
     /// The row of the heading.
     pub(super) top: u16,
+    /// The columns left of it, and its own.
+    left: u16,
+    width: u16,
     /// Whether songs take two lines, with a small cover.
     two: bool,
     items: Vec<Item>,
@@ -210,7 +213,7 @@ impl Spotify {
     /// The heading's row and how many lines fit under it, above an empty row and the links.
     pub(super) fn up_next_room(&self, size: (u16, u16)) -> Option<(u16, u16)> {
         self.report.playback.as_ref()?;
-        let top = self.player_end(size) + 1;
+        let top = self.queue_place(size).2;
         let room = size.1.saturating_sub(2).saturating_sub(top + 1);
         (room >= FEWEST).then_some((top, room))
     }
@@ -223,16 +226,19 @@ impl Spotify {
         if next.after != playing.uri {
             return None;
         }
-        let items = items(&next, playing, size.0);
+        let (left, width, _) = self.queue_place(size);
+        let items = items(&next, playing, width);
         if items.len() < 2 {
             return None;
         }
         // As many songs with covers as the fewest without.
-        let roomy = size.0 >= COVERS_FROM_WIDTH && lines >= FEWEST * thumbs::ROWS;
+        let roomy = width >= COVERS_FROM_WIDTH && lines >= FEWEST * thumbs::ROWS;
         let now = crate::settings::get();
         let two = roomy && !now.compact && !now.low_power;
         let mut section = Section {
             top,
+            left,
+            width,
             two,
             items,
             name: next.window.name.clone(),
@@ -286,17 +292,38 @@ impl Spotify {
 
     /// What plays after this song, as far as that is known.
     pub(super) fn following(&self) -> Option<Found> {
-        let playing = self.report.playback.as_ref()?;
+        self.coming(1).pop()
+    }
+
+    /// The next `most` songs.
+    pub(super) fn coming(&self, most: usize) -> Vec<Found> {
+        let Some(playing) = &self.report.playback else {
+            return Vec::new();
+        };
         let next = self.up_next();
         if next.after != playing.uri || playing.repeat == "track" {
-            return None;
+            return Vec::new();
         }
         // Without a width, so that no number goes in front of its name.
-        let mut items = items(&next, playing, 0).into_iter();
-        items.find_map(|item| match item {
+        let items = items(&next, playing, 0).into_iter();
+        let later = items.filter_map(|item| match item {
             Item::Song(Place::Next | Place::Beyond, found) => Some(*found),
             _ => None,
-        })
+        });
+        later.take(most).collect()
+    }
+
+    /// Plays the song of `coming` at `nth`, counted from 0.
+    pub(super) fn play_coming(&mut self, nth: usize) {
+        let Some(playing) = &self.report.playback else {
+            return;
+        };
+        let items = items(&self.up_next(), playing, 0);
+        let later = |item: &Item| matches!(item, Item::Song(Place::Next | Place::Beyond, _));
+        let at = (0..items.len()).filter(|&at| later(&items[at])).nth(nth);
+        if let Some(at) = at {
+            self.play_item(&items, at);
+        }
     }
 
     /// Shows the song that plays where it was before scrolling.
@@ -343,10 +370,10 @@ impl Spotify {
         self.start(&["more", &next.window.context, &from.to_string()]);
     }
 
-    /// Whether row `y` is of the timeline.
-    pub(super) fn over_up_next(&self, y: u16) -> bool {
+    /// Whether column `x` of row `y` is of the timeline.
+    pub(super) fn over_up_next(&self, x: u16, y: u16) -> bool {
         self.section(self.body())
-            .is_some_and(|section| (section.top..section.end()).contains(&y))
+            .is_some_and(|section| x > section.left && (section.top..section.end()).contains(&y))
     }
 
     /// Asks for the queue if the one kept is not of this song.
@@ -355,12 +382,14 @@ impl Spotify {
         let waits = self.report.failures > 0 || now_ms() < self.report.wait_until_ms;
         // Not before Spotify plays what was picked, or it tells of the queue before.
         let switching = self.report.picked.is_some();
-        if self.screen.view != View::Player || self.screen.help || waits || switching {
+        // The panel names the next songs beside every view.
+        let panel = self.panel_width() > 0;
+        if self.screen.view != View::Player && !panel || self.screen.help || waits || switching {
             return;
         }
         let size = self.body();
         let named = self.next_row(size).is_some() || self.mini_has_next();
-        if self.up_next_room(size).is_none() && !named {
+        if !panel && self.up_next_room(size).is_none() && !named {
             return;
         }
         let uri = self.uri().to_owned();
@@ -388,6 +417,15 @@ impl Spotify {
         let Some(section) = self.section((frame.width, frame.height)) else {
             return;
         };
+        let mut part = Frame::new(section.width, frame.height);
+        self.draw_section(&mut part, &section);
+        frame.ops.extend(part.ops.into_iter().map(|mut op| {
+            op.x += section.left;
+            op
+        }));
+    }
+
+    fn draw_section(&self, frame: &mut Frame, section: &Section) {
         let accent = Style::plain().fg(accent());
         let dim = Style::plain().dim();
         line(frame, 3, section.top, &section.heading(), accent.clone());
@@ -453,8 +491,11 @@ impl Spotify {
         let Some(section) = self.section(self.body()) else {
             return false;
         };
+        let Some(x) = x.checked_sub(section.left).filter(|&x| x > 0) else {
+            return false;
+        };
         if y == section.top {
-            let columns = self.body().0;
+            let columns = section.width;
             if section
                 .jump(columns)
                 .and_then(|one| clicked(&[one], x))
@@ -472,13 +513,19 @@ impl Spotify {
         let Some(&(_, at)) = section.shown.iter().find(hit) else {
             return false;
         };
-        let Item::Song(place, ref clicked) = section.items[at] else {
-            return true;
+        self.play_item(&section.items, at);
+        true
+    }
+
+    /// Plays the item at `at`, and those after it.
+    fn play_item(&mut self, items: &[Item], at: usize) {
+        let Item::Song(place, ref clicked) = items[at] else {
+            return;
         };
         if place == Place::Now {
-            return true;
+            return;
         }
-        let uris: Vec<&str> = section.items[at..]
+        let uris: Vec<&str> = items[at..]
             .iter()
             .filter_map(|item| match item {
                 Item::Song(_, found) => Some(found.uri.as_str()),
@@ -500,7 +547,7 @@ impl Spotify {
             self.show_within(row);
         }
         if self.send_held(clicked) {
-            return true;
+            return;
         }
         // What is beyond is not in what plays, so there is no place in it to go to.
         if place == Place::Beyond {
@@ -508,7 +555,6 @@ impl Spotify {
         } else {
             self.jump_to(&uris);
         }
-        true
     }
 }
 

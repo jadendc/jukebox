@@ -9,6 +9,7 @@
 
 use super::cells;
 use super::menu::after;
+use super::now::{modern, Word};
 use super::{
     accent,
     player::{allowed, clock, disallows, quality, repeats},
@@ -343,7 +344,8 @@ impl Spotify {
         } else if slim(size) {
             2
         } else {
-            3 + u16::from(quality(playback).is_some())
+            // The other layouts say the quality beside the device.
+            3 + u16::from(!modern() && quality(playback).is_some())
         }
     }
 
@@ -352,7 +354,7 @@ impl Spotify {
         let wide = !slim(self.size) && self.bar_rows(self.size) > 0;
         // The smallest layout has one too.
         // And so does a player too narrow for the big cover.
-        let narrow = self.on_now() && super::player::inset(self.body()) > 0;
+        let narrow = self.on_now() && super::player::inset(self.player_size()) > 0;
         let shows = wide || narrow || self.is_mini(self.size);
         let playback = self.report.playback.as_ref().filter(|_| shows)?;
         Some(playback.thumb.as_str()).filter(|url| !url.is_empty())
@@ -423,11 +425,8 @@ impl Spotify {
         })
     }
 
-    /// The words and the volume at the right of the second row, as many as fit beside the bar.
-    fn bar_right(
-        &self,
-        size: (u16, u16),
-    ) -> (Vec<(u16, &'static str, &'static str)>, Option<Slider>) {
+    /// The words and the volume at the right, as many as fit beside the bar.
+    fn bar_right(&self, size: (u16, u16)) -> (Vec<Word>, Option<Slider>) {
         let Some(bar) = self.now_bar_progress(size) else {
             return (Vec::new(), None);
         };
@@ -436,6 +435,10 @@ impl Spotify {
         let from = bar.x + bar.cells + 1 + time + 2;
         let edge = size.0.saturating_sub(1);
         let volume = playback.and_then(|now| now.volume);
+        if modern() {
+            let after = self.bar_buttons(size.0)[0].0 + 15 + 4 + 2;
+            return self.spotify_right((after, from), edge, bar.y);
+        }
         for (words, length) in RIGHT {
             let mut slider = volume.map(|volume| Slider {
                 x: 0,
@@ -458,7 +461,12 @@ impl Spotify {
                 .map(|(name, key)| {
                     let at = x;
                     x += cells(name) + 2;
-                    (at, name, key)
+                    Word {
+                        x: at,
+                        line: 1,
+                        text: name.into(),
+                        key,
+                    }
                 })
                 .collect();
             if let Some(slider) = &mut slider {
@@ -562,13 +570,13 @@ impl Spotify {
             frame.print(from, bar.y, spans);
         }
         let (words, slider) = self.bar_right(size);
-        for (x, name, _) in words {
-            frame.print_styled(x, y + 1, name, dim.clone());
+        for word in words {
+            frame.print_styled(word.x, y + word.line, word.text, dim.clone());
         }
         if let Some(slider) = slider {
             slider.draw(frame);
         }
-        if let Some(quality) = quality(playback) {
+        if let Some(quality) = quality(playback).filter(|_| !modern()) {
             print_to(
                 frame,
                 (BAR_TEXT, y + 2),
@@ -639,12 +647,13 @@ impl Spotify {
                 return true;
             }
         }
-        if line == Some(1) {
-            let words = self.bar_right(self.size).0;
-            if let Some(&(.., key)) = words.iter().find(|word| at(word.0, word.1)) {
-                self.player_key(key);
-                return true;
-            }
+        let words = self.bar_right(self.size).0;
+        let word = words
+            .iter()
+            .find(|word| line == Some(word.line) && at(word.x, &word.text));
+        if let Some(word) = word {
+            self.player_key(word.key);
+            return true;
         }
         // Names are only where they show.
         if !narrow && line.is_some_and(|line| event.x >= self.bar_text_end(self.size, line)) {

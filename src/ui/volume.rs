@@ -133,7 +133,7 @@ impl Spotify {
         let covered = self.screen.help || self.screen.menu.is_some() || self.view_hidden();
         match self.screen.view {
             _ if foot => self.bar_slider(self.size),
-            View::Player if !covered => self.player_slider(self.body()),
+            View::Player if !covered => self.player_slider(self.player_size()),
             _ => None,
         }
     }

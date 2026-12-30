@@ -70,7 +70,7 @@ impl Spotify {
         let now = now_ms();
         let asked = store::load("polled.json").unwrap_or(0);
         let mut wait = due_at(&self.report, asked).saturating_sub(now);
-        if screen.lyrics_open && self.playing() {
+        if (screen.lyrics_open || self.words_beside()) && self.playing() {
             let progress = self.report.progress_ms(now);
             let lyrics = self.lyrics();
             let next = lyrics.lines.iter().filter_map(|(at, _)| *at);

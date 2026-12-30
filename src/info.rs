@@ -2,7 +2,7 @@
 //!
 //! Spotify tells little of either, so credits and an artist's life come from `MusicBrainz`, and the
 //! biography from `Wikipedia`, by way of the `Wikidata` entry that `MusicBrainz` links to. Both are only
-//! asked when a page is opened, and what they said is kept. Nothing is shown of a match that is not
+//! asked when a page is opened, or for the biography on the panel, and what they said is kept. Nothing is shown of a match that is not
 //! certain: a song must agree by ISRC or by name, artist and length, and an artist by the Spotify
 //! link that `MusicBrainz` has, never by name.
 
@@ -149,10 +149,21 @@ fn say_retrying() {
 
 /// Gets the page of a song or artist. Runs in the background.
 pub(crate) fn fetch(uri: &str) {
+    fetch_with(uri, may_ask());
+}
+
+/// The same for the artist card of the panel, which shows of other hosts only the biography: they
+/// are only asked for it, and a page opened later asks them then.
+pub(crate) fn fetch_card(uri: &str) {
+    let asked = may_ask();
+    fetch_with(uri, if asked.1 { asked } else { (false, false) });
+}
+
+fn fetch_with(uri: &str, asked: (bool, bool)) {
     FETCHING.set(uri.to_owned());
     let mut info = Info {
         uri: uri.to_owned(),
-        asked: may_ask(),
+        asked,
         ..Info::default()
     };
     let id = encode(uri.rsplit(':').next().unwrap_or_default());
