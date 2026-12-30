@@ -274,7 +274,9 @@ impl Spotify {
     pub(super) fn want_up_next(&mut self) {
         // While asks go unanswered, only the poll tries again.
         let waits = self.report.failures > 0 || now_ms() < self.report.wait_until_ms;
-        if self.screen.view != View::Player || self.screen.help || waits {
+        // Not before Spotify plays what was picked, or it tells of the queue before.
+        let switching = self.report.picked.is_some();
+        if self.screen.view != View::Player || self.screen.help || waits || switching {
             return;
         }
         if self.up_next_room(self.size).is_none() {
@@ -362,7 +364,7 @@ impl Spotify {
         let Some(&(_, at)) = section.shown.iter().find(hit) else {
             return false;
         };
-        let Item::Song(place, _) = section.items[at] else {
+        let Item::Song(place, ref clicked) = section.items[at] else {
             return true;
         };
         let uris: Vec<&str> = section.items[at..]
@@ -375,6 +377,13 @@ impl Spotify {
             .collect();
         if let Some(&first) = uris.first().filter(|_| !matches!(place, Place::Now)) {
             self.pick_from_window(first);
+        }
+        if !matches!(place, Place::Now) {
+            // Without the number in front of its name.
+            let next = self.up_next.get(self.one_shot, UpNext::load);
+            let rows = next.window.rows.iter().chain(&next.rows);
+            let row = rows.into_iter().find(|row| row.uri == clicked.uri);
+            self.show_picked(row.unwrap_or(clicked));
         }
         match place {
             Place::Now => {}
@@ -614,10 +623,14 @@ mod tests {
             let mut pane = playing(100, 30);
             queued("spotify:track:1", 3);
             Listing::default().save();
-            while crate::state::Queue::pop().is_some() {}
+            crate::once::forget();
+            let before = testing::started().len();
             // Also under the cover.
             pane.on_mouse(testing::mouse(MouseKind::Down, 4, y));
-            let skip = crate::state::Queue::pop()
+            let skip = testing::started()
+                .split_off(before)
+                .into_iter()
+                .find(|words| words[0] == "jump")
                 .map(|words| (words[0].clone(), words[1].split(',').count()));
             let left = song.map(|songs| ("jump".to_owned(), songs));
             assert_eq!(skip, left, "{y}");

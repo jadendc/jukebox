@@ -542,6 +542,12 @@ fn look(
     }))
 }
 
+/// Whether the song `uri` was met while looking through `context`. Asks nothing.
+pub(crate) fn looked_up(context: &str, uri: &str) -> bool {
+    let kept: Option<Places> = store::read(&store::path("places.json"));
+    kept.is_some_and(|kept| kept.context == context && kept.uris.iter().any(|one| one == uri))
+}
+
 /// The pages of a playlist or album that are looked through for a song.
 const PAGES_LOOKED_THROUGH: u32 = 4;
 

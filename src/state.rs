@@ -34,6 +34,18 @@ pub(crate) struct Report {
     /// What was just set on the pane.
     #[serde(default)]
     pub(crate) held: Vec<Held>,
+    /// The song that was just picked, shown until Spotify says that it plays.
+    #[serde(default)]
+    pub(crate) picked: Option<Picked>,
+}
+
+/// A song that shows before Spotify plays it.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Picked {
+    song: Playback,
+    /// What showed before, to go back to.
+    before: Option<Playback>,
+    at_ms: u64,
 }
 
 /// How long no reading may undo what was set. Spotify often answers with what was before.
@@ -89,6 +101,51 @@ impl Report {
         report
     }
 
+    /// Shows `song` as playing from now on.
+    pub(crate) fn pick(&mut self, song: Playback, now: u64) {
+        let before = self
+            .picked
+            .take()
+            .map_or_else(|| self.playback.clone(), |old| old.before);
+        self.picked = Some(Picked {
+            song,
+            before,
+            at_ms: now,
+        });
+        self.fetched_at_ms = now;
+        self.keep_held(now);
+    }
+
+    /// Goes back to what showed before the pick, as nothing was sent.
+    pub(crate) fn unpick(&mut self) {
+        if let Some(picked) = self.picked.take() {
+            self.playback = picked.before;
+        }
+    }
+
+    /// Keeps the picked song over a reading that is from before it.
+    fn keep_picked(&mut self, now: u64) {
+        let playing = self.playback.as_ref().map(|one| one.uri.as_str());
+        let Some(picked) = &self.picked else {
+            return;
+        };
+        if now >= picked.at_ms + HOLD_MS || playing == Some(picked.song.uri.as_str()) {
+            self.picked = None;
+            return;
+        }
+        // The device and what is set on it stay as they were read.
+        let read = self.playback.take().or_else(|| picked.before.clone());
+        let device = read.unwrap_or_default();
+        self.playback = Some(Playback {
+            device: device.device,
+            device_id: device.device_id,
+            volume: device.volume,
+            shuffle: device.shuffle,
+            repeat: device.repeat,
+            ..picked.song.clone()
+        });
+    }
+
     /// Keeps what the command `words` sets, if it sets a value.
     pub(crate) fn hold(&mut self, words: &[&str], now: u64) {
         let (Some((what, value)), Some(playback)) = (setting(words), &self.playback) else {
@@ -107,6 +164,7 @@ impl Report {
 
     /// Puts what was set back over a reading taken at `now`.
     pub(crate) fn keep_held(&mut self, now: u64) {
+        self.keep_picked(now);
         let Some(playback) = &mut self.playback else {
             return;
         };
@@ -338,6 +396,7 @@ pub(crate) fn forget() {
         "upnext.json",
         "places.json",
         "asked.json",
+        "me.json",
     ] {
         let _ = fs::remove_file(store::path(name));
     }

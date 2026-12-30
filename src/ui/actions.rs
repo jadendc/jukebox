@@ -114,6 +114,7 @@ impl Spotify {
                 .collect();
             let uris = uris.join(",");
             let from = found.resume_ms.to_string();
+            self.show_picked(found);
             match listing.source {
                 // Has a context of its own, in Spotify's order only.
                 Some(Source::Liked) if !self.screen.reordered() => {
@@ -127,6 +128,9 @@ impl Spotify {
                 _ => self.start_playing(&["songs", &uris]),
             }
         } else {
+            if found.kind == "song" || found.kind == "episode" {
+                self.show_picked(found);
+            }
             let context = found.context.as_deref().unwrap_or_default();
             let from = found.resume_ms.to_string();
             self.start_playing(&["start", &found.uri, context, &from]);
@@ -548,9 +552,10 @@ mod tests {
     fn a_song_of_the_queue_is_jumped_to_with_those_after_it() {
         let mut pane = showing(Source::Queue, vec![song("1"), song("2"), song("3")]);
         press(&mut pane, &["Down", "Enter"]);
-        assert_eq!(done(), ["queued"]);
-        let queued = crate::state::Queue::pop().unwrap_or_default();
-        assert_eq!(queued, ["jump", "spotify:track:2,spotify:track:3"]);
+        assert_eq!(done(), ["jump spotify:track:2,spotify:track:3"]);
+        // It shows at once.
+        let shows = pane.report.playback.as_ref().map(|now| now.uri.as_str());
+        assert_eq!(shows, Some("spotify:track:2"));
         assert_eq!(pane.screen.view, View::Player);
     }
 

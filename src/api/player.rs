@@ -2,7 +2,7 @@
 
 use super::catalog::year;
 use super::{clean, send, Error, API};
-use crate::{auth, cover};
+use crate::{auth, cover, store};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -292,12 +292,23 @@ pub(crate) fn play_songs(uris: &[&str], from_ms: u64, device: Option<&str>) -> R
     put_on(&body, device)
 }
 
+/// The user's ID, asked for once, so that playing doesn't wait for it.
+fn user() -> Result<String, Error> {
+    let file = store::path("me.json");
+    if let Some(id) = store::read(&file) {
+        return Ok(id);
+    }
+    let me = send("GET", &format!("{API}/me"), None)?;
+    let id = me["id"].as_str().ok_or_else(|| "No user.".to_owned())?;
+    let _ = store::write(&file, &id);
+    Ok(id.to_owned())
+}
+
 /// Plays `uris`, the Liked Songs from the one chosen on, within Liked Songs. Spotify doesn't
 /// document their context, so without it they are sent as they are, and end with the last.
 pub(crate) fn play_liked(uris: &[&str], device: Option<&str>) -> Result<(), Error> {
     let first = uris.first().copied().unwrap_or_default();
-    let within = send("GET", &format!("{API}/me"), None).and_then(|me| {
-        let id = me["id"].as_str().ok_or_else(|| "No user.".to_owned())?;
+    let within = user().and_then(|id| {
         let context = format!("spotify:user:{id}:collection");
         start(first, Some(&context), 0, device)
     });

@@ -22,7 +22,7 @@ mod view;
 mod volume;
 
 use crate::{
-    api::{Playback, Source, Tab},
+    api::{Found, Playback, Source, Tab},
     auth, background, cover, desktop,
     lyrics::Lyrics,
     once, sleep,
@@ -48,8 +48,8 @@ const IDLE_MS: u64 = 60_000;
 /// Never ask again sooner than this.
 const SOONEST_MS: u64 = 2000;
 /// Commands that must not overtake one another on the way to Spotify.
-const ORDERED: [&str; 8] = [
-    "seek", "volume", "shuffle", "repeat", "move", "jump", "play", "pause",
+const ORDERED: [&str; 7] = [
+    "seek", "volume", "shuffle", "repeat", "move", "play", "pause",
 ];
 /// Commands after which a seek from before no longer counts. But for the first two, which set it
 /// themselves, neither does a play or pause.
@@ -396,6 +396,7 @@ impl Spotify {
         self.report = Report::update(|report| {
             // Nothing was sent.
             report.release(|_, _| true);
+            report.unpick();
             report.problem = Some(error.to_owned());
             report.failures = report.failures.saturating_add(1);
         });
@@ -448,6 +449,32 @@ impl Spotify {
             }),
             _ => self.start(&[command]),
         }
+    }
+
+    /// Shows the row that is being played as the song, before Spotify says so.
+    fn show_picked(&mut self, row: &Found) {
+        if row.uri.is_empty() {
+            return;
+        }
+        let now = now_ms();
+        let playing = self.report.playback.as_ref();
+        let context = row.context.clone();
+        let context = context.or_else(|| playing.map(|one| one.context.clone()));
+        let song = Playback {
+            title: row.name.clone(),
+            artist: row.by.clone(),
+            uri: row.uri.clone(),
+            duration_ms: row.duration_ms,
+            progress_ms: row.resume_ms,
+            playing: true,
+            album: row.album.clone(),
+            album_uri: row.album_uri.clone(),
+            image: row.image.clone(),
+            thumb: row.image.clone(),
+            context: context.unwrap_or_default(),
+            ..Playback::default()
+        };
+        self.report = Report::update(|report| report.pick(song, now));
     }
 
     /// Plays the first of `uris`, songs of what plays next, with the others after it.

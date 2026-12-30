@@ -104,6 +104,19 @@ pub(crate) struct Turn {
     _lock: Option<Lock>,
 }
 
+impl Turn {
+    /// Whether another has been asked for since.
+    pub(crate) fn replaced(&self) -> bool {
+        let Some((slot, words)) = &self.done else {
+            return false;
+        };
+        update(|all| {
+            all.iter()
+                .any(|one| one.slot == *slot && one.words != *words)
+        })
+    }
+}
+
 /// Waits for the turn of `words`. `None` if they are not to be done any more.
 pub(crate) fn turn(words: &[&str]) -> Option<Turn> {
     let Some((slot, _)) = what(words) else {
