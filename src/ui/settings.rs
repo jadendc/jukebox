@@ -36,7 +36,6 @@ const VALUE: u16 = 24;
 
 /// Rows whose feature is still to be built. Take one out to show it.
 const NOT_YET: &[Key] = &[
-    Key::FromCover,
     Key::Fade,
     Key::Reopen,
     Key::LowPower,
@@ -1208,7 +1207,7 @@ mod tests {
         for &key in NOT_YET {
             change(&mut settings, key, 1);
         }
-        assert!(settings.accent_from_cover && settings.fade_on_sleep && settings.reopen_off);
+        assert!(settings.fade_on_sleep && settings.reopen_off);
         assert!(settings.low_power && settings.song_popup && settings.pane_title);
     }
 

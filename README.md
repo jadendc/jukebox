@@ -124,7 +124,7 @@ Unfollowing a playlist of your own is how Spotify deletes it.
 - An open playlist starts with its cover, name, song count and total time (once every row is loaded), and buttons to play or shuffle it.
 - Pinned playlists (`P`, or "Pin to the top" in the actions menu) stay above the others in your library, marked `*`. One further down than the rows loaded so far moves up once it loads.
 - The empty Search screen lists your last ten searches: click one or choose it with down and `enter`. They are kept on this computer only; the settings clear them or turn them off.
-- The queue, and a choice of device. A tall player also lists the songs around the one that plays (`▸`): those of the playlist, album or Liked Songs, in its own order and numbered. Scroll with the wheel or `j` and `k`; it returns when the song changes. Click a song to play it, or the heading to open the queue. A line marks where the list ends, when its last song shows. With shuffle on, the songs before stay in the list's order under "Earlier in …", and what follows is the queue, under "Up next · shuffled"; without a playlist or album, only the queue shows. A song picked from the queue, there or in its list, plays at once: within the playlist or album if that has it, and else followed by the songs listed after it.
+- The queue, and a choice of device. A tall player also lists the songs around the one that plays (`▸`): those of the playlist, album or Liked Songs, in its own order and numbered. Scroll with the wheel or `j` and `k`; it returns when the song changes, or at once with `jump to now` beside the heading or the `Home` key. Click a song to play it, or the heading to open the queue. A line marks where the list ends, when its last song shows. With shuffle on, the songs before stay in the list's order under "Earlier in …", and what follows is the queue, under "Up next · shuffled"; without a playlist or album, only the queue shows. A song picked from the queue, there or in its list, plays at once: within the playlist or album if that has it, and else followed by the songs listed after it.
 - A song from a playlist or album plays within it, and a liked one within Liked Songs. Recently played, top songs, and episodes go on with the next 50 of their list; under the player the whole list shows around the song, and a click there sends the 50 from it.
 - Episodes go on from where you left them.
 - A sleep timer that pauses the music.
@@ -162,7 +162,7 @@ They get the name and version of this app, and nothing about you or your account
 
 Press `,`, or click `⚙` at the top right. The sections have a tab each: click one, or press `tab` and `shift+tab`. Up and down choose, `enter` or left and right change (a right click goes the other way), `esc` goes back. A change applies at once.
 
-- **Looks**: theme (the usual colors, Spotify, Nord, Dracula, Gruvbox or a light paper one; all but the first paint the whole pane), accent color (presets, or six hex digits), terminal colors (none of Jukebox's own, but for the covers), high contrast (white on black, no dim text), plain ASCII symbols, words on the transport buttons, compact rows without covers, bigger click targets (room between rows, and a click beside or below a button counts), pictures.
+- **Looks**: theme (the usual colors, Spotify, Nord, Dracula, Gruvbox or a light paper one; all but the first paint the whole pane), accent color (presets, or six hex digits), color from cover (the accent follows the cover of what plays, kept readable on the background), terminal colors (none of Jukebox's own, but for the covers), high contrast (white on black, no dim text), plain ASCII symbols, words on the transport buttons, compact rows without covers, bigger click targets (room between rows, and a click beside or below a button counts), pictures.
 - **Playing**: volume step, hide explicit songs, Spotify app or Soloist, Soloist loudness, sleep timer.
 - **Lyrics**: how they look (see [Lyrics](#lyrics)).
 - **Online**: MusicBrainz, Wikipedia and lyrics, each off until you turn it on, and each saying what it sends. While one is off, nothing is sent to it.
@@ -173,6 +173,8 @@ They are kept in `settings.json`, which `pictures`, `lyrics`, `player` and `norm
 ## Covers
 
 In a pane 80 columns or wider, the cover is beside the player. In a pane 60 columns or wider, the bar under a list has a small one, and where there is room for several, each row of a list and of "Up next" is two lines beside its cover: the title, then the artist, album and year. Shorter and narrower panes keep rows of one line, without covers.
+
+In a small pane the player has no bar under it, and where the songs around the current one don't fit, a line names the next: `Next: …`. Below 9 rows or 28 columns it is a mini player without tabs: the title, the buttons and the progress bar. In a pane of one or two rows that is all that shows, whatever the view, and keys that would open another view do nothing there.
 
 Small covers are Spotify's smallest pictures, downloaded only for the rows on screen. The newest 200 are kept in `thumbs` in the folder below. Until one arrives, a dim square holds its place. Rows without a picture of Spotify's own, such as playlists with a mosaic of covers, keep the square.
 

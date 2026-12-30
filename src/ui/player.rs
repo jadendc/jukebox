@@ -8,7 +8,7 @@
 //! cover  progress bar
 //! cover  buttons, lyrics
 //! cover  shuffle, repeat, volume
-//! cover  device, sleep timer
+//! cover  device, sleep timer, or the next song
 //! cover  problem or note
 //!        what plays next, in a pane tall enough
 //!        help and link, on the last line
@@ -36,7 +36,10 @@ use crate::{
     state::Report,
     store::{self, now_ms},
 };
-use rexkit_block::{widgets::width, Frame, MouseEvent, MouseKind, Style};
+use rexkit_block::{
+    widgets::{truncate, width},
+    Frame, MouseEvent, MouseKind, Style,
+};
 use std::io;
 
 /// Where the parts of the player are. The artist and album are under the title, and the sleep timer
@@ -268,6 +271,21 @@ impl Spotify {
         }
     }
 
+    /// The row for the next song, in a pane too short to show what plays next under the player.
+    pub(super) fn next_row(&self, size: (u16, u16)) -> Option<u16> {
+        self.report.playback.as_ref()?;
+        if self.is_mini(size) || self.up_next_room(size).is_some() {
+            return None;
+        }
+        // Where the sleep timer goes, while there is none.
+        let y = if sleep::minutes_left(now_ms()).is_none() {
+            rows(size.1).device + 1
+        } else {
+            self.player_end(size)
+        };
+        (y < self.controls_end(size)).then_some(y)
+    }
+
     /// Whether a message is where the links are.
     fn links_covered(&self, size: (u16, u16)) -> bool {
         self.message(size).is_some_and(|message| {
@@ -335,9 +353,16 @@ impl Spotify {
             }
         }
         text(frame, title + 1, &playback.artist, Style::plain());
+        // A long name is cut before the year.
         let year = playback.year.map(|year| format!(" · {year}"));
-        let album = playback.album.clone() + year.as_deref().unwrap_or_default();
-        text(frame, title + 2, &album, dim.clone());
+        let year = year.unwrap_or_default();
+        let room = usize::from(frame.width.saturating_sub(left + 1));
+        let album = truncate(&playback.album, room.saturating_sub(width(&year)));
+        text(frame, title + 2, &format!("{album}{year}"), dim.clone());
+        if let (Some(y), Some(next)) = (self.next_row(size), self.following()) {
+            let says = format!("Next: {} · {}", next.name, next.by);
+            line(frame, left, y, &says, dim.clone());
+        }
         text(frame, rows.device, &device_text(playback), dim);
         if rows.bar < end {
             self.draw_progress(frame, left, rows.bar, playback);
@@ -463,6 +488,7 @@ impl Spotify {
             "u" => self.return_to_list(),
             "j" => self.scroll_up_next(true),
             "k" => self.scroll_up_next(false),
+            "Home" => self.jump_to_now(),
             _ => {}
         }
     }

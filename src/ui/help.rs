@@ -11,7 +11,10 @@ const KEYS: &[(&str, &str)] = &[
     ("left  right", "seek 10 s, or 15 s in episodes and chapters"),
     ("up down + -", "volume"),
     ("s  x", "shuffle, repeat"),
-    ("j  k  wheel", "scroll the songs under the player"),
+    (
+        "j  k  wheel",
+        "scroll the songs under the player, home back",
+    ),
     ("h", "history"),
     ("u", "back to the playing list"),
     (".", "actions: like, add, album, artist, copy"),
