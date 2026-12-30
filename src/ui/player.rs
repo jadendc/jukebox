@@ -156,10 +156,10 @@ fn quality(playback: &Playback) -> Option<String> {
 }
 
 /// The links under the player, each with its column and the key that does the same.
-fn footer() -> [(u16, String, &'static str); 2] {
+fn footer(installed: bool) -> [(u16, String, &'static str); 2] {
     [
         (3, "[? help]".to_owned(), "?"),
-        (13, format!("[{}]", desktop::label()), ""),
+        (13, format!("[{}]", desktop::label(installed)), ""),
     ]
 }
 
@@ -172,7 +172,7 @@ impl Spotify {
         for (x, label, _) in TABS {
             frame.print_styled(indent + x, TAB_ROW, label, dim.clone());
         }
-        for (x, label, _) in footer() {
+        for (x, label, _) in footer(self.installed()) {
             frame.print_styled(indent + x, FOOTER_ROW, label, dim.clone());
         }
         self.draw_message(frame);
@@ -290,7 +290,7 @@ impl Spotify {
 
     /// Looks for the Spotify app, if that hasn't been done.
     pub(super) fn want_app(&mut self) {
-        if desktop::detected() {
+        if self.app().is_some() {
             return;
         }
         let stamp = store::path("app-asked.json");
@@ -340,11 +340,11 @@ impl Spotify {
             "r" => {
                 self.command("poll");
                 // It may have been installed since the last look.
-                if !desktop::installed() {
+                if !self.installed() {
                     self.start(&["detect-app"]);
                 }
             }
-            "o" => self.opened(desktop::open(self.uri())),
+            "o" => self.opened(desktop::open(self.uri(), self.installed())),
             "y" => self.copy_link(),
             "/" => self.search(),
             "b" => {
@@ -396,7 +396,7 @@ impl Spotify {
     }
 
     fn click_footer(&mut self, column: u16) {
-        let links = footer();
+        let links = footer(self.installed());
         let row = links
             .each_ref()
             .map(|(x, label, key)| (*x, label.as_str(), *key));
@@ -405,7 +405,7 @@ impl Spotify {
                 self.screen.help = true;
                 self.screen.help_top = 0;
             }
-            Some(_) => self.opened(desktop::visit(self.uri())),
+            Some(_) => self.opened(desktop::visit(self.uri(), self.installed())),
             None => {}
         }
     }

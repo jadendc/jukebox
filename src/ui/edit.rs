@@ -2,10 +2,7 @@
 //! new cover.
 
 use super::{line, Mode, Spotify, ACCENT};
-use crate::{
-    api::{self, About, Details, Source},
-    state::Listing,
-};
+use crate::api::{self, About, Details, Source};
 use rexkit_block::{
     process::home_dir,
     widgets::{truncate, TextInput},
@@ -314,14 +311,17 @@ impl Spotify {
             _ => {}
         };
         rename(self.screen.trail.last_mut());
-        Listing::update(|listing| rename(listing.source.as_mut()));
+        self.update_listing(|listing| rename(listing.source.as_mut()));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{self, key, mouse};
+    use crate::{
+        state::Listing,
+        testing::{self, key, mouse},
+    };
     use rexkit_block::RexBlock;
     use std::fs;
 

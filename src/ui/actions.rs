@@ -4,7 +4,6 @@ use super::{view::visible, Spotify, View};
 use crate::{
     api::{Found, Source},
     desktop,
-    state::Listing,
 };
 use rexkit_block::KeyEvent;
 
@@ -25,7 +24,7 @@ fn shift(rows: &mut [Found], from: usize, to: usize) -> Option<(u32, u32)> {
 
 impl Spotify {
     fn selected(&self) -> Option<Found> {
-        let listing = Listing::load();
+        let listing = self.listing();
         let at = *visible(&listing, &self.screen).get(self.screen.list.selected)?;
         listing.rows.get(at).cloned()
     }
@@ -79,7 +78,7 @@ impl Spotify {
 
     /// Plays the row, whatever it is.
     fn play_selected(&mut self) {
-        let listing = Listing::load();
+        let listing = self.listing();
         if matches!(listing.source, Some(Source::AddTo { .. })) {
             return self.choose();
         }
@@ -203,8 +202,11 @@ impl Spotify {
     }
 
     fn row_open(&self) {
-        if let Some(Err(err)) = self.selected_uri().map(|uri| desktop::open(&uri)) {
-            Listing::update(|listing| listing.note = Some(err.to_string()));
+        if let Some(Err(err)) = self
+            .selected_uri()
+            .map(|uri| desktop::open(&uri, self.installed()))
+        {
+            self.update_listing(|listing| listing.note = Some(err.to_string()));
         }
     }
 
@@ -253,7 +255,7 @@ impl Spotify {
         };
         let mut moved = None;
         // Shows it moved at once.
-        let listing = Listing::update(|listing| {
+        let listing = self.update_listing(|listing| {
             moved = shift(&mut listing.rows, from, to);
         });
         let Some((at, before)) = moved else {
@@ -275,7 +277,7 @@ impl Spotify {
             }
             Some(Source::Playlist { uri, name }) if !new => {
                 let (uri, name) = (uri.clone(), name.clone());
-                self.edit_form(uri, name, Listing::load().about);
+                self.edit_form(uri, name, self.listing().about.clone());
             }
             _ => {}
         }
@@ -318,6 +320,7 @@ mod tests {
     use super::*;
     use crate::{
         api::About,
+        state::Listing,
         testing::{self, key},
         ui::Mode,
     };

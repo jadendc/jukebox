@@ -44,10 +44,19 @@ impl Report {
 
     /// Changes the saved report, while no other process does.
     pub(crate) fn update(change: impl FnOnce(&mut Self)) -> Self {
+        Self::update_if(|report| {
+            change(report);
+            true
+        })
+    }
+
+    /// The same, but only writes when `change` says that there is something to.
+    pub(crate) fn update_if(change: impl FnOnce(&mut Self) -> bool) -> Self {
         let _lock = Lock::brief("report.lock");
         let mut report = Self::load();
-        change(&mut report);
-        report.save();
+        if change(&mut report) {
+            report.save();
+        }
         report
     }
 

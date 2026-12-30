@@ -16,7 +16,9 @@ mod view;
 
 use crate::{
     api::{Playback, Source, Tab},
-    auth, background, sleep,
+    auth, background, desktop,
+    lyrics::Lyrics,
+    sleep,
     soloist::Player,
     state::{Listing, Queue, Report},
     store::{self, now_ms},
@@ -28,7 +30,7 @@ use rexkit_block::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use view::Sort;
 
 /// Times between requests for what is playing. Spotify doesn't say what its limits are.
@@ -101,6 +103,24 @@ struct Screen {
     added: Vec<String>,
 }
 
+/// What a file says, so that the program that Rex runs reads it once.
+#[derive(Default)]
+struct Kept<T>(RefCell<Option<Rc<T>>>);
+
+impl<T> Kept<T> {
+    /// `keep` says to use what was read before.
+    fn get(&self, keep: bool, read: impl FnOnce() -> T) -> Rc<T> {
+        let kept = self.0.borrow().clone();
+        kept.filter(|_| keep).unwrap_or_else(|| self.set(read()))
+    }
+
+    fn set(&self, value: T) -> Rc<T> {
+        let value = Rc::new(value);
+        *self.0.borrow_mut() = Some(Rc::clone(&value));
+        value
+    }
+}
+
 /// Prints text, cut off where the pane ends.
 fn line(frame: &mut Frame, x: u16, y: u16, text: &str, style: Style) {
     let room = usize::from(frame.width.saturating_sub(x + 1));
@@ -132,6 +152,7 @@ fn news_at(report: &Report, asked: u64) -> u64 {
     song_over.clamp(asked + SOONEST_MS, asked + PLAYING_MS)
 }
 
+#[allow(clippy::struct_excessive_bools)] // Unrelated to one another.
 pub(crate) struct Spotify {
     report: Report,
     logged_in: bool,
@@ -139,6 +160,17 @@ pub(crate) struct Spotify {
     size: (u16, u16),
     /// Whether the block's Lua can show pictures, which it says when it starts the program.
     pub(crate) shows_pictures: bool,
+    /// Set by the program, which Rex runs for one event. Rex keeps only the frame of the draw that
+    /// follows the event, and the files don't have to be read again before then.
+    pub(crate) one_shot: bool,
+    /// Whether the next frame is one that Rex throws away.
+    thrown_away: bool,
+    /// The state that Rex has.
+    saved: Option<Value>,
+    listing: Kept<Listing>,
+    lyrics: Kept<Lyrics>,
+    /// Whether the Spotify app is here, once that has been looked for.
+    app: Kept<Option<bool>>,
 }
 
 impl Spotify {
@@ -149,7 +181,39 @@ impl Spotify {
             screen: Screen::default(),
             size: (80, 24),
             shows_pictures: false,
+            one_shot: false,
+            thrown_away: false,
+            saved: None,
+            listing: Kept::default(),
+            lyrics: Kept::default(),
+            app: Kept::default(),
         }
+    }
+
+    fn listing(&self) -> Rc<Listing> {
+        self.listing.get(self.one_shot, Listing::load)
+    }
+
+    fn update_listing(&self, change: impl FnOnce(&mut Listing)) -> Rc<Listing> {
+        self.listing.set(Listing::update(change))
+    }
+
+    /// Puts another list on screen.
+    fn new_listing(&self, listing: Listing) {
+        listing.save();
+        self.listing.set(listing);
+    }
+
+    fn lyrics(&self) -> Rc<Lyrics> {
+        self.lyrics.get(self.one_shot, Lyrics::load)
+    }
+
+    fn app(&self) -> Option<bool> {
+        *self.app.get(self.one_shot, desktop::found)
+    }
+
+    fn installed(&self) -> bool {
+        self.app() == Some(true)
     }
 
     fn show(&mut self, view: View) {
@@ -186,7 +250,7 @@ impl Spotify {
             report.problem = Some(error.to_owned());
             report.failures = report.failures.saturating_add(1);
         });
-        Listing::update(|listing| {
+        self.update_listing(|listing| {
             if listing.loading {
                 listing.add(Err(error.to_owned()));
             }
@@ -225,7 +289,7 @@ impl Spotify {
             return;
         }
         match command {
-            "play" if self.player() == Player::Soloist => self.start_playing(&["play"]),
+            "play" if self.player() == Player::Soloist => self.start(&["play", background::HERE]),
             "play" | "pause" => self.change(&[command], |now| now.playing = command == "play"),
             _ => self.start(&[command]),
         }
@@ -273,7 +337,7 @@ impl Spotify {
                     || "Sleep timer off.".to_owned(),
                     |minutes| format!("Pausing in {minutes} min."),
                 );
-                Listing::update(|listing| listing.note = Some(says));
+                self.update_listing(|listing| listing.note = Some(says));
             }
         }
         true
@@ -339,13 +403,19 @@ impl RexBlock for Spotify {
     }
 
     fn on_init(&mut self, state: Option<Value>) {
-        if let Some(screen) = state.and_then(|state| serde_json::from_value(state).ok()) {
+        if let Some(screen) = state
+            .as_ref()
+            .and_then(|state| Screen::deserialize(state).ok())
+        {
             self.screen = screen;
         }
+        self.saved = state;
     }
 
+    /// Nothing when Rex has this state already.
     fn save_state(&self) -> Option<Value> {
-        serde_json::to_value(&self.screen).ok()
+        let state = serde_json::to_value(&self.screen).ok()?;
+        (self.saved.as_ref() != Some(&state)).then_some(state)
     }
 
     fn on_options(&mut self, options: Value) {
@@ -356,9 +426,13 @@ impl RexBlock for Spotify {
 
     fn on_resize(&mut self, width: u16, height: u16) {
         self.size = (width, height);
+        self.thrown_away = false;
     }
 
     fn render(&self, frame: &mut Frame) {
+        if self.one_shot && self.thrown_away {
+            return;
+        }
         if !self.logged_in {
             line(
                 frame,
@@ -389,6 +463,7 @@ impl RexBlock for Spotify {
     }
 
     fn on_tick(&mut self, _elapsed_ms: u64) {
+        self.thrown_away = true;
         if !self.logged_in || now_ms() < self.report.wait_until_ms {
             return;
         }
@@ -401,6 +476,7 @@ impl RexBlock for Spotify {
     }
 
     fn on_key(&mut self, event: KeyEvent) {
+        self.thrown_away = true;
         if !self.logged_in {
             return;
         }
@@ -433,6 +509,7 @@ impl RexBlock for Spotify {
     }
 
     fn on_mouse(&mut self, event: MouseEvent) {
+        self.thrown_away = true;
         if !self.logged_in || self.screen.help {
             return;
         }
@@ -521,6 +598,32 @@ mod tests {
         pane.on_key(testing::key("Enter"));
         assert_eq!(testing::started()[1], ["create", "Mix"]);
         assert!(matches!(pane.screen.mode, Mode::Browse));
+    }
+
+    #[test]
+    fn the_program_draws_and_reads_once() {
+        let mut pane = testing::pane();
+        pane.one_shot = true;
+        pane.on_key(testing::key("b"));
+        assert_eq!(testing::screen(&pane), "");
+        pane.on_resize(80, 24);
+        assert!(testing::screen(&pane).contains("Your library"));
+        Listing::default().save();
+        assert!(pane.listing().source.is_some());
+    }
+
+    #[test]
+    fn only_a_changed_state_is_saved() {
+        let mut pane = testing::pane();
+        pane.on_key(testing::key("b"));
+        let state = pane.save_state();
+        assert!(state.is_some());
+        let mut again = Spotify::load();
+        again.on_init(state);
+        again.on_tick(1000);
+        assert_eq!(again.save_state(), None);
+        again.on_key(testing::key("?"));
+        assert!(again.save_state().is_some());
     }
 
     #[test]

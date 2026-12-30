@@ -20,7 +20,11 @@ pub(crate) use player::{
 
 use crate::auth;
 use serde_json::Value;
-use std::{fmt, sync::Arc, time::Duration};
+use std::{
+    fmt,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 const API: &str = "https://api.spotify.com/v1";
 
@@ -54,7 +58,12 @@ impl fmt::Display for Error {
     }
 }
 
+/// One for the whole process, so that later requests use the connection that is open already.
 pub(crate) fn agent() -> Result<ureq::Agent, String> {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    if let Some(agent) = AGENT.get() {
+        return Ok(agent.clone());
+    }
     let tls = native_tls::TlsConnector::new().map_err(|err| err.to_string())?;
     let builder = ureq::AgentBuilder::new()
         .tls_connector(Arc::new(tls))
@@ -62,7 +71,7 @@ pub(crate) fn agent() -> Result<ureq::Agent, String> {
     // Tests answer in place of the network.
     #[cfg(test)]
     let builder = builder.middleware(crate::testing::http);
-    Ok(builder.build())
+    Ok(AGENT.get_or_init(|| builder.build()).clone())
 }
 
 /// What goes with a request.

@@ -31,7 +31,7 @@ impl Spotify {
         self.screen.trail.clear();
         self.screen.tab = Tab::default();
         self.unsorted();
-        Listing::default().save();
+        self.new_listing(Listing::default());
     }
 
     /// Shows `source`, and asks Spotify for its rows.
@@ -53,12 +53,13 @@ impl Spotify {
             self.screen.input.set(query.clone());
             self.screen.tab = *tab;
         }
-        Listing {
+        // Loading already, so that `load_rows` has nothing to write.
+        self.new_listing(Listing {
             source: Some(source.clone()),
+            loading: true,
             ..Listing::default()
-        }
-        .save();
-        self.load_rows(&source, 0);
+        });
+        self.ask_for_rows(&source, 0);
     }
 
     fn back(&mut self) {
@@ -73,7 +74,11 @@ impl Spotify {
 
     pub(super) fn load_rows(&mut self, source: &Source, offset: u32) {
         // Saved first, so that a second key doesn't ask again.
-        Listing::update(|listing| listing.loading = true);
+        self.update_listing(|listing| listing.loading = true);
+        self.ask_for_rows(source, offset);
+    }
+
+    fn ask_for_rows(&mut self, source: &Source, offset: u32) {
         if let Ok(source) = serde_json::to_string(source) {
             self.start(&["list", &source, &offset.to_string()]);
         }
@@ -100,7 +105,7 @@ impl Spotify {
     pub(super) fn draw_list_under(&self, frame: &mut Frame, heading: Option<(Vec<Span>, &str)>) {
         let dim = Style::plain().dim();
         let cells = usize::from(frame.width.saturating_sub(4));
-        let listing = Listing::load();
+        let listing = self.listing();
 
         let typing = !matches!(self.screen.mode, Mode::Browse);
         let (title, help) = heading.unwrap_or_else(|| {
@@ -140,7 +145,7 @@ impl Spotify {
         let footer = if frame.width < columns::NARROW {
             "Spotify".to_owned()
         } else {
-            let link = format!("[{}]", desktop::label());
+            let link = format!("[{}]", desktop::label(self.installed()));
             let full = format!("Content from Spotify   {link}");
             if width(&full) <= cells {
                 full
@@ -256,7 +261,7 @@ impl Spotify {
             return true;
         }
         self.screen.armed = Some(what.to_owned());
-        Listing::update(|listing| listing.note = Some(says.to_owned()));
+        self.update_listing(|listing| listing.note = Some(says.to_owned()));
         false
     }
 
@@ -265,9 +270,9 @@ impl Spotify {
     pub(super) fn disarm(&mut self) -> Option<String> {
         let armed = self.screen.armed.take();
         if armed.is_some() {
-            Listing::update(|listing| listing.note = None);
+            self.update_listing(|listing| listing.note = None);
         }
-        let count = visible(&Listing::load(), &self.screen).len();
+        let count = visible(&self.listing(), &self.screen).len();
         if count > 0 {
             self.screen.list.settle(count, self.page());
         }
@@ -288,7 +293,7 @@ impl Spotify {
             "/" => self.search(),
             key if self.row_key(key, armed.as_deref()) => {}
             _ => {
-                let listing = Listing::load();
+                let listing = self.listing();
                 let (count, page) = (visible(&listing, &self.screen).len(), self.page());
                 self.screen.list.on_key(event, count, page);
                 self.screen.list.settle(count, page);
@@ -299,7 +304,7 @@ impl Spotify {
 
     pub(super) fn list_mouse(&mut self, event: &MouseEvent) {
         self.disarm();
-        let listing = Listing::load();
+        let listing = self.listing();
         let (count, page) = (visible(&listing, &self.screen).len(), self.page());
         if self.screen.list.on_mouse(event, ROWS_FROM, count, page) {
             self.choose();

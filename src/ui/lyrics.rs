@@ -2,7 +2,7 @@
 
 use super::{line, Spotify, View, ACCENT};
 use crate::{
-    lyrics::{self, Lyrics},
+    lyrics,
     store::{self, now_ms},
 };
 use rexkit_block::{Frame, Style};
@@ -23,7 +23,7 @@ impl Spotify {
         let Some(song) = &self.report.playback else {
             return;
         };
-        if !lyrics::enabled() || Lyrics::load().has(&song.uri) {
+        if !lyrics::enabled() || self.lyrics().has(&song.uri) {
             return;
         }
         let stamp = store::path("lyrics-asked.json");
@@ -90,7 +90,7 @@ impl Spotify {
             "lyrics from lrclib.net · esc goes back",
             dim.clone(),
         );
-        let lyrics = Lyrics::load();
+        let lyrics = self.lyrics();
         if lyrics.uri != song.uri {
             line(frame, 3, WORDS_ROW, "looking…", dim);
             return;
@@ -130,13 +130,13 @@ impl Spotify {
             "Esc" | "l" => self.show(View::Player),
             "Up" => self.screen.list.selected = selected.saturating_sub(1),
             "Down" => {
-                let last = Lyrics::load().lines.len().saturating_sub(1);
+                let last = self.lyrics().lines.len().saturating_sub(1);
                 self.screen.list.selected = (selected + 1).min(last);
             }
             "PageUp" | "PageDown" => {
                 let page = rows(self.size.1);
                 // The top line of the last page, so that paging back moves at once.
-                let last = Lyrics::load().lines.len().saturating_sub(page);
+                let last = self.lyrics().lines.len().saturating_sub(page);
                 let top = selected.min(last);
                 self.screen.list.selected = if key == "PageUp" {
                     top.saturating_sub(page)
@@ -153,7 +153,7 @@ impl Spotify {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{api::Playback, state::Report, testing};
+    use crate::{api::Playback, lyrics::Lyrics, state::Report, testing};
     use rexkit_block::RexBlock;
 
     fn playing(uri: &str) {

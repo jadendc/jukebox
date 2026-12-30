@@ -38,6 +38,7 @@ fn main() -> ExitCode {
     let done = command(&words).unwrap_or_else(|| {
         let mut pane = ui::Spotify::load();
         pane.shows_pictures = words == [install::PICTURES];
+        pane.one_shot = true;
         let done = rexkit_block::run(pane, &install::options());
         done.map(|()| String::new()).map_err(|err| err.to_string())
     });

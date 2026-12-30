@@ -161,7 +161,7 @@ impl Spotify {
             return;
         }
         // A process that is loading a page sees this, and goes on.
-        let listing = Listing::update(|listing| listing.all = true);
+        let listing = self.update_listing(|listing| listing.all = true);
         if let (false, true, Some(source), Some(next)) = (
             listing.loading,
             listing.rows.len() < ALL,

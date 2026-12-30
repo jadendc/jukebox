@@ -52,19 +52,14 @@ pub(crate) fn detect() {
     let _ = store::write(&store::path("app.json"), &App { installed });
 }
 
-/// Whether `detect` has said anything yet.
-pub(crate) fn detected() -> bool {
-    app().is_some()
-}
-
-/// Whether the app was found.
-pub(crate) fn installed() -> bool {
-    app().is_some_and(|app| app.installed)
+/// Whether `detect` found the app. `None` until it has said anything.
+pub(crate) fn found() -> Option<bool> {
+    app().map(|app| app.installed)
 }
 
 /// The label of the link to Spotify.
-pub(crate) fn label() -> &'static str {
-    if installed() {
+pub(crate) const fn label(installed: bool) -> &'static str {
+    if installed {
         "OPEN SPOTIFY"
     } else {
         "GET SPOTIFY FREE"
@@ -84,9 +79,9 @@ pub(crate) fn link(uri: &str) -> Option<String> {
 }
 
 /// Opens `uri` in the app, or else on the web. Anything but a safe URI opens Spotify itself.
-pub(crate) fn open(uri: &str) -> io::Result<()> {
+pub(crate) fn open(uri: &str, installed: bool) -> io::Result<()> {
     let web = link(uri);
-    if installed() {
+    if installed {
         let app = if web.is_some() { uri } else { "spotify:" };
         if sys::open_url(app).is_ok() {
             return Ok(());
@@ -96,9 +91,9 @@ pub(crate) fn open(uri: &str) -> io::Result<()> {
 }
 
 /// Does what the link with `label` says: opens `uri` in the app, or the page to get the app.
-pub(crate) fn visit(uri: &str) -> io::Result<()> {
-    if installed() {
-        open(uri)
+pub(crate) fn visit(uri: &str, installed: bool) -> io::Result<()> {
+    if installed {
+        open(uri, true)
     } else {
         sys::open_url(DOWNLOAD)
     }
@@ -139,10 +134,6 @@ mod tests {
     use super::*;
     use crate::testing;
 
-    fn found(installed: bool) {
-        assert!(store::write(&store::path("app.json"), &App { installed }).is_ok());
-    }
-
     #[test]
     fn links_only_to_safe_uris() {
         assert_eq!(
@@ -167,27 +158,26 @@ mod tests {
         assert_eq!(probe("windows").0, "reg");
         assert_eq!(probe("macos").0, "mdfind");
         assert_eq!(probe("linux").0, "xdg-mime");
-        assert!(!detected());
+        assert_eq!(found(), None);
         testing::program_says(true, "spotify.desktop");
         detect();
-        assert!(detected() && installed());
-        assert_eq!(label(), "OPEN SPOTIFY");
+        assert_eq!(found(), Some(true));
+        assert_eq!(label(true), "OPEN SPOTIFY");
         testing::program_says(false, "");
         detect();
-        assert!(detected() && !installed());
-        assert_eq!(label(), "GET SPOTIFY FREE");
+        assert_eq!(found(), Some(false));
+        assert_eq!(label(false), "GET SPOTIFY FREE");
         assert_eq!(testing::ran()[0][0], probe(env::consts::OS).0);
     }
 
     #[test]
     fn opens_the_app_or_the_web() {
-        assert!(open("spotify:track:1").is_ok());
-        assert!(open("junk & more").is_ok());
-        assert!(visit("spotify:track:1").is_ok());
-        found(true);
-        assert!(open("spotify:track:1").is_ok());
-        assert!(open("").is_ok());
-        assert!(visit("spotify:album:2").is_ok());
+        assert!(open("spotify:track:1", false).is_ok());
+        assert!(open("junk & more", false).is_ok());
+        assert!(visit("spotify:track:1", false).is_ok());
+        assert!(open("spotify:track:1", true).is_ok());
+        assert!(open("", true).is_ok());
+        assert!(visit("spotify:album:2", true).is_ok());
         assert_eq!(
             testing::opened(),
             [
@@ -200,7 +190,7 @@ mod tests {
             ]
         );
         testing::break_starting();
-        assert!(open("spotify:track:1").is_err());
+        assert!(open("spotify:track:1", true).is_err());
     }
 
     #[test]

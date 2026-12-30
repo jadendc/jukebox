@@ -17,7 +17,7 @@ use std::{
     io::{BufRead, BufReader, Read},
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Soloist is stopped after this long without music.
@@ -26,6 +26,10 @@ const IDLE_MS: u64 = if cfg!(test) { 100 } else { 10 * 60_000 };
 const BEAT: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 3000 });
 /// A listener that hasn't said so for this long is gone.
 const STALE_MS: u64 = 10_000;
+/// Changes within this time of one another are asked about once.
+const GATHER: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 200 });
+/// How far the song may be from where the pane reckons it is, before that is written down.
+const DRIFT_MS: u64 = 1000;
 
 /// Says that someone listens, and whether this computer is the one that plays.
 fn beat(active: bool) {
@@ -122,15 +126,34 @@ fn snapshot(state: &Value, device_id: &str, now: u64) -> Option<Playback> {
     })
 }
 
+/// Makes `change`, and says whether the pane would show anything else for it.
+fn news(report: &mut Report, now: u64, change: impl FnOnce(&mut Report)) -> bool {
+    let was = report.playback.clone();
+    let expected = report.progress_ms(now);
+    let other = (report.saved.clone(), report.problem.take(), report.failures);
+    report.failures = 0;
+    change(report);
+    let same = match (was, &report.playback) {
+        (Some(was), Some(is)) => {
+            let moved = Playback {
+                progress_ms: is.progress_ms,
+                ..was
+            };
+            moved == *is && expected.abs_diff(is.progress_ms) < DRIFT_MS
+        }
+        (was, is) => was.is_none() && is.is_none(),
+    };
+    !same || other != (report.saved.clone(), None, 0)
+}
+
 /// Writes down what an event changed.
 fn apply(event: &Value, device_id: &str) {
     let now = now_ms();
     let changed = |change: &dyn Fn(&mut Report)| {
-        Report::update(|report| {
-            change(report);
-            report.problem = None;
-            report.failures = 0;
+        Report::update_if(|report| {
+            let news = news(report, now, change);
             report.fetched_at_ms = now;
+            news
         });
     };
     match event["type"].as_str() {
@@ -149,12 +172,6 @@ fn apply(event: &Value, device_id: &str) {
                 playback.progress_ms = progress(&event["position"], now);
             }
         }),
-        // These don't say enough, so ask for the whole state. Others come with one.
-        Some("volume_changed" | "options_changed" | "device_changed") => {
-            if let Some(state) = soloist::state() {
-                apply(&state, device_id);
-            }
-        }
         _ => {}
     }
 }
@@ -199,21 +216,55 @@ fn read_events(out: impl Read, send: &Sender<Value>) {
 fn listen(events: &Receiver<Value>, mut child: Option<&mut Process>, device_id: &str) {
     let mut active = false;
     let mut last_music = now_ms();
+    // What `live.json` says, and since when.
+    let mut said: Option<(bool, Instant)> = None;
+    // When to ask for the whole state.
+    let mut ask: Option<Instant> = None;
     loop {
-        match events.recv_timeout(BEAT) {
+        let beat_in = said.map_or(BEAT, |(_, at)| BEAT.saturating_sub(at.elapsed()));
+        let wait = ask.map_or(beat_in, |at| {
+            beat_in.min(at.saturating_duration_since(Instant::now()))
+        });
+        let ended = match events.recv_timeout(wait) {
             Ok(event) => {
                 if let Some(now) = event["is_active"].as_bool() {
                     active = now;
                 }
-                // While another device plays, what Spotify says counts.
-                if active {
-                    apply(&event, device_id);
+                match event["type"].as_str() {
+                    // These don't say enough. A slider sends many, so waits for more of them.
+                    Some("volume_changed" | "options_changed" | "device_changed") => {
+                        ask.get_or_insert_with(|| Instant::now() + GATHER);
+                    }
+                    // While another device plays, what Spotify says counts.
+                    kind if active => {
+                        // It says everything, so there is nothing left to ask.
+                        if kind == Some("playback_state") {
+                            ask = None;
+                        }
+                        apply(&event, device_id);
+                    }
+                    _ => {}
                 }
+                false
             }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => false,
+            Err(RecvTimeoutError::Disconnected) => true,
+        };
+        if ask.is_some_and(|at| ended || at <= Instant::now()) {
+            ask = None;
+            if let Some(state) = active.then(soloist::state).flatten() {
+                apply(&state, device_id);
+            }
+        }
+        if ended {
+            break;
+        }
+        // Writes only when there is something new, or it is time to say that it is still there.
+        if said.is_some_and(|(was, at)| was == active && at.elapsed() < BEAT) {
+            continue;
         }
         beat(active);
+        said = Some((active, Instant::now()));
         let playing = Report::load().playback.is_some_and(|now| now.playing);
         if active && playing {
             last_music = now_ms();
@@ -298,16 +349,25 @@ mod tests {
             ..Report::default()
         }
         .save();
-        let sync = json!({ "type": "position_sync", "position": { "position_ms": 7 } });
-        apply(&sync, "d");
-        assert_eq!(Report::load().playback.map(|now| now.progress_ms), Some(7));
+        Report::update(|report| {
+            report.playback = Some(Playback {
+                duration_ms: 9000,
+                ..Playback::default()
+            });
+        });
+        let at = |ms: u64| json!({ "type": "position_sync", "position": { "position_ms": ms } });
+        let progress = || Report::load().playback.map(|now| now.progress_ms);
+        // Where the pane reckons it is already, so nothing is written.
+        apply(&at(7), "d");
+        assert_eq!(progress(), Some(0));
+        apply(&at(7000), "d");
+        assert_eq!(progress(), Some(7000));
         let state = json!({ "type": "playback_state", "item": { "uri": "spotify:track:1", "decorations": {
                 "identity": { "name": "S" },
                 "visual_identity": { "cover": [{ "url": "small" }] } } },
             "audio_quality": { "tier": "lossless", "source_bit_depth": 24 } });
-        testing::program_says(true, &state.to_string());
         testing::reply(200, "[false]");
-        apply(&json!({ "type": "volume_changed" }), "d");
+        apply(&state, "d");
         let now = Report::load().playback.unwrap_or_default();
         assert_eq!(now.image, "small");
         assert_eq!(now.quality.and_then(|quality| quality.bit_depth), Some(24));
@@ -318,6 +378,24 @@ mod tests {
             Report::load().playback.map(|now| now.title),
             Some("S".to_owned())
         );
+    }
+
+    #[test]
+    fn asks_once_about_changes_that_come_together() {
+        assert!(store::write(&store::path("soloist.json"), &"soloist").is_ok());
+        let state = json!({ "type": "playback_state", "volume": 30,
+            "item": { "uri": "spotify:track:1" } });
+        testing::program_says(true, &state.to_string());
+        let (send, events) = mpsc::channel();
+        for kind in ["volume_changed", "options_changed", "volume_changed"] {
+            assert!(send
+                .send(json!({ "type": kind, "is_active": true }))
+                .is_ok());
+        }
+        drop(send);
+        listen(&events, None, "d");
+        assert_eq!(testing::ran().len(), 1);
+        assert_eq!(Report::load().playback.and_then(|now| now.volume), Some(30));
     }
 
     #[test]
