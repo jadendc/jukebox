@@ -22,7 +22,12 @@ const INIT: [(&str, &str); 1] = [(
 )];
 
 /// The same for `block.lua`.
-const BLOCK: [(&str, &str); 4] = [
+const BLOCK: [(&str, &str); 5] = [
+    // Rex calls the mouse moving with a button held `move`, which rexkit-block drops.
+    (
+        "  local kind = MOUSE_KINDS[ev.kind]\n",
+        "  local kind = MOUSE_KINDS[ev.kind]\n  if ev.kind == \"move\" and ev.button then kind = \"drag\" end\n",
+    ),
     (
         "local style = rex.tui.style\n",
         "local style = rex.tui.style\nlocal kit = require(\"rexkit_jukebox.rexkit\")\n",
@@ -153,6 +158,8 @@ mod tests {
         assert!(block.contains("kit.image("));
         assert!(block.contains("draw_ops(frame, block.cache.ops, block)"));
         assert!(block.contains(PICTURES));
+        // A drag reaches the program, and hovering doesn't.
+        assert!(block.contains(r#"if ev.kind == "move" and ev.button then kind = "drag" end"#));
         // Lua reads the marker that the pane writes.
         let marker = cover::MARKER.replace('\u{1}', "\\1");
         assert!(block.contains(&format!("\"^{marker} ")));

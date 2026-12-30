@@ -75,7 +75,7 @@ Tabs on top lead to what is playing (Now), search, your library and the queue. C
 
 You can also click the buttons (lyrics among them), shuffle and repeat, the progress bar and the device's name.
 
-On the volume slider, `♪ ━━━━━●─────  60%`, click to set the volume and turn the wheel over it to step by 5%, as the keys do. Rex documents no mouse moves for a block, so a drag takes effect where you let go. A narrow pane shows only the number, and a device without a volume shows neither.
+On the volume slider, `♪ ━━━━━●─────  60%`, click or drag to set the volume and turn the wheel over it to step by 5%, as the keys do. A narrow pane shows only the number, and a device without a volume shows neither.
 
 ### Lists
 

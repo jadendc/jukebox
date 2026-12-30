@@ -3,8 +3,8 @@
 //! The knob takes whole cells. Between two, the line after it is heavy for half a cell, `●╾`, which
 //! doubles the places that show.
 //!
-//! Rex documents presses, releases and the wheel for a block, so a drag sets the volume where it
-//! starts and where it ends. The knob follows moves too, where Rex passes them on.
+//! The knob follows a drag. Rex calls its moves `move`, which the installed Lua passes on (see
+//! `install`), although Rex's documentation doesn't name them.
 
 use super::{chrome::bar_spans, Mode, Spotify, View, ACCENT};
 use rexkit_block::{Frame, MouseEvent, MouseKind, Span, Style};
