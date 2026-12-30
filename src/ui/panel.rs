@@ -8,6 +8,7 @@ use super::{
     Spotify, View,
 };
 use crate::{
+    api::Found,
     cover::{self, Cover},
     hearts::Hearts,
     info, lyrics, sleep,
@@ -229,6 +230,9 @@ impl Spotify {
             .panel(&mut frame)
             .into_iter()
             .find(|(y, x, _)| *y == event.y && x.contains(&event.x));
+        if event.button.as_deref() == Some("right") {
+            return self.panel_menu(hit.map(|hit| hit.2));
+        }
         match hit.map(|hit| hit.2) {
             Some(Hit::Song) => self.song_page(),
             Some(Hit::Page(uri)) => self.open_info(&uri),
@@ -237,6 +241,36 @@ impl Spotify {
             Some(Hit::Follow(uri)) => self.like(&uri),
             Some(Hit::Next(nth)) => self.play_coming(nth),
             None => {}
+        }
+    }
+
+    /// The menu of the artist, album or coming song under the right button, and else of the song
+    /// that plays.
+    fn panel_menu(&mut self, hit: Option<Hit>) {
+        if self.screen.menu.is_some() || self.screen.help {
+            return;
+        }
+        let playing = self.report.playback.clone().unwrap_or_default();
+        let row = |kind: &str, name: String, uri: String| Found {
+            kind: kind.to_owned(),
+            name,
+            uri,
+            ..Found::default()
+        };
+        let item = match hit {
+            Some(Hit::Next(nth)) => self.coming(NEXT).into_iter().nth(nth),
+            Some(Hit::Page(uri) | Hit::Follow(uri)) => {
+                let mut artists = playing.artists.into_iter();
+                let name = artists.find(|one| one.1 == uri).map(|one| one.0);
+                let name = name.unwrap_or(playing.artist_name);
+                Some(row("artist", name, uri))
+            }
+            Some(Hit::Album) => Some(row("album", playing.album, playing.album_uri)),
+            _ => None,
+        };
+        match item {
+            Some(item) => self.menu_of(item, String::new()),
+            None => self.playing_menu(false),
         }
     }
 

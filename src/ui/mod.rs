@@ -32,6 +32,7 @@ mod lyric_settings;
 mod lyrics;
 mod menu;
 mod mini;
+mod mouse;
 mod nav;
 mod now;
 #[cfg(test)]
@@ -277,6 +278,11 @@ struct Screen {
     jumping: bool,
     #[serde(default)]
     browse: sidebar::Browse,
+    /// The song that was clicked once, and when.
+    #[serde(default)]
+    click: Option<(String, u64)>,
+    #[serde(default)]
+    drag: Option<mouse::Drag>,
 }
 
 /// What a file says, so that the program that Rex runs reads it once.
@@ -968,7 +974,10 @@ impl RexBlock for Spotify {
         // Above the bar each column has its own clicks, counted from its own left edge. A drag that
         // began in the view stays there.
         let above = event.y < areas.view.1;
-        let dragged = self.screen.dragging && !self.screen.dragging_bar;
+        // A held song stays with the list until it is let go.
+        let carried =
+            self.screen.drag.is_some() && matches!(event.kind, MouseKind::Drag | MouseKind::Up);
+        let dragged = self.screen.dragging && !self.screen.dragging_bar || carried;
         let left = areas.side;
         if above && !dragged && event.x <= left {
             return self.tracked(travel::Move::Other, |pane| pane.sidebar_mouse(&event));
@@ -1019,6 +1028,8 @@ impl Spotify {
         self.thrown_away = true;
         // Whoever types has let go of the mouse.
         self.screen.scrub = None;
+        self.screen.click = None;
+        self.screen.drag = None;
         if !self.logged_in {
             return;
         }

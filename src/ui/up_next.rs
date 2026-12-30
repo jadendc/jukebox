@@ -10,7 +10,7 @@
 
 use super::{
     accent,
-    chrome::{clicked, quiet_fill},
+    chrome::{accent_fill, clicked, quiet_fill},
     columns, line,
     list::TEXT_X,
     scrollbar, table, Spotify, View,
@@ -130,6 +130,12 @@ impl Section {
         self.rows.0 > self.top + 1
     }
 
+    /// The item that row `y` is of.
+    fn at(&self, y: u16) -> Option<usize> {
+        let hit = |&&(row, at): &&(u16, usize)| (row..row + self.height(at)).contains(&y);
+        self.shown.iter().find(hit).map(|&(_, at)| at)
+    }
+
     /// The first row below it.
     fn end(&self) -> u16 {
         let last = self.shown.last();
@@ -144,6 +150,11 @@ impl Section {
         };
         self.shown.iter().filter_map(image).collect()
     }
+}
+
+/// What tells the song at `at` of the timeline from the other rows that can be clicked.
+fn clicked_song(at: usize, found: &Found) -> String {
+    format!("next {at} {}", found.uri)
 }
 
 /// A song as shown: with its place in the playlist, and the cover of the album that plays.
@@ -612,7 +623,13 @@ impl Spotify {
                 );
                 line(frame, 3, y, &text, style.unwrap_or_default());
             }
-            if section.plan.is_some() && place == Place::Now {
+            let selected = self.screen.click.as_ref();
+            if selected.is_some_and(|(song, _)| *song == clicked_song(at, found)) {
+                let fill = accent_fill();
+                for y in y..y + section.height(at) {
+                    table::bar(frame, y, &fill, true, section.two, end);
+                }
+            } else if section.plan.is_some() && place == Place::Now {
                 let fill = quiet_fill().fg(crate::ui::accent());
                 for y in y..y + section.height(at) {
                     table::bar(frame, y, &fill, false, section.two, end);
@@ -669,8 +686,7 @@ impl Spotify {
         if section.head() && y == section.top + 1 {
             return true;
         }
-        let hit = |&&(row, at): &&(u16, usize)| (row..row + section.height(at)).contains(&y);
-        let Some(&(_, at)) = section.shown.iter().find(hit) else {
+        let Some(at) = section.at(y) else {
             return false;
         };
         if let Item::Earlier(_) = section.items[at] {
@@ -680,8 +696,39 @@ impl Spotify {
             self.screen.scrolled = self.uri().to_owned();
             return true;
         }
+        // The first click on a song only selects it.
+        if let Item::Song(place, found) = &section.items[at] {
+            if table::on() && *place != Place::Now && !self.second_click(clicked_song(at, found)) {
+                return true;
+            }
+        }
         self.play_item(&section.items, at);
         true
+    }
+
+    /// Opens the menu of the song of the timeline at column `x` of row `y`, if there is one.
+    pub(super) fn up_next_menu(&mut self, x: u16, y: u16) -> bool {
+        let Some(section) = self.section(self.body()) else {
+            return false;
+        };
+        let song = section.at(y).filter(|_| x > section.left);
+        let Some(Item::Song(place, found)) = song.map(|at| &section.items[at]) else {
+            return false;
+        };
+        let mut row = self.unnumbered(found);
+        // Played from the menu, it stays in the list that plays.
+        if *place != Place::Beyond {
+            row.context = self.report.playback.as_ref().map(|now| now.context.clone());
+        }
+        self.menu_of(row, String::new());
+        true
+    }
+
+    /// The row of a song of the timeline, without the number in front of its name.
+    fn unnumbered(&self, song: &Found) -> Found {
+        let next = self.up_next();
+        let mut rows = next.window.rows.iter().chain(&next.rows);
+        rows.find(|row| row.uri == song.uri).unwrap_or(song).clone()
     }
 
     /// Plays the item at `at`, and those after it.
@@ -703,15 +750,11 @@ impl Spotify {
         if let Some(&first) = uris.first() {
             self.pick_from_window(first);
         }
-        // Without the number in front of its name.
-        let next = self.up_next();
-        let mut rows = next.window.rows.iter().chain(&next.rows);
-        let row = rows.find(|row| row.uri == clicked.uri);
-        let row = row.unwrap_or(clicked);
+        let row = self.unnumbered(clicked);
         if place == Place::Beyond {
-            self.show_picked(row);
+            self.show_picked(&row);
         } else {
-            self.show_within(row);
+            self.show_within(&row);
         }
         if self.send_held(clicked) {
             return;

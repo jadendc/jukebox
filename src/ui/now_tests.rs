@@ -289,6 +289,8 @@ fn a_wide_view_without_a_panel_has_the_queue_beside_the_player() {
     assert_eq!(pane.screen.scroll, 1);
     let at = found(&pane, "Later 3", true);
     click(&mut pane, at);
+    // A second click plays it.
+    click(&mut pane, at);
     let asked = sent().join("\n");
     assert!(asked.contains("jump spotify:track:n3"), "{asked}");
 }
