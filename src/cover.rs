@@ -8,11 +8,8 @@
 // Clippy wants `pub`, which `unreachable_pub` rejects.
 #![allow(clippy::redundant_pub_crate)]
 
-use crate::{api, store};
-use image::{
-    imageops::{resize, FilterType},
-    RgbImage,
-};
+use crate::{api, picture::Picture, store};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use rexkit_block::{Frame, Span, Style};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -22,7 +19,9 @@ use std::{
 
 pub(crate) const COLUMNS: u16 = 32;
 /// Pixels down, two to a row. Cells are about twice as tall as wide, so the cover stays square.
-const PIXELS: u32 = COLUMNS as u32;
+const PIXELS: u16 = COLUMNS;
+/// Red, green and blue for each pixel.
+const BYTES: usize = COLUMNS as usize * PIXELS as usize * 3;
 /// Where Spotify keeps its pictures. Nothing else is fetched.
 const HOST: &str = "https://i.scdn.co/";
 /// How the marker starts. No text from Spotify has control characters.
@@ -34,8 +33,8 @@ const CAN_SHOW: bool = cfg!(any(not(windows), test));
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Cover {
     pub(crate) url: String,
-    /// Row by row, from the top left.
-    pixels: Vec<[u8; 3]>,
+    /// The bytes of the pixels, row by row from the top left, in Base64.
+    pixels: String,
     /// Whether `cover.png` has this picture.
     #[serde(default)]
     png: bool,
@@ -83,8 +82,8 @@ impl Cover {
 
     /// `shows_pictures` says that the block's Lua can, and understands the marker.
     pub(crate) fn draw(&self, frame: &mut Frame, x: u16, y: u16, shows_pictures: bool) {
-        let columns = usize::from(COLUMNS);
-        if self.pixels.len() != columns * PIXELS as usize {
+        let rgb = self.rgb();
+        if rgb.len() != BYTES {
             return;
         }
         if shows_pictures && self.png && pictures() {
@@ -98,44 +97,48 @@ impl Cover {
             );
             frame.print(x, y, vec![Span::raw(marker)]);
         }
-        let color = |[red, green, blue]: [u8; 3]| format!("#{red:02x}{green:02x}{blue:02x}");
-        for (row, pair) in (y..).zip(self.pixels.chunks_exact(columns * 2)) {
-            let (top, bottom) = pair.split_at(columns);
-            let spans: Vec<Span> = top
-                .iter()
-                .zip(bottom)
-                .map(|(&top, &bottom)| {
-                    Span::styled("▀", Style::plain().fg(color(top)).bg(color(bottom)))
+        let color = |pixel: &[u8; 3]| format!("#{:02x}{:02x}{:02x}", pixel[0], pixel[1], pixel[2]);
+        let across = usize::from(COLUMNS) * 3;
+        for (row, pair) in (y..).zip(rgb.chunks_exact(across * 2)) {
+            let (top, bottom) = pair.split_at(across);
+            let (top, bottom) = (top.as_chunks::<3>().0, bottom.as_chunks::<3>().0);
+            let cells: Vec<_> = top.iter().zip(bottom).collect();
+            // Cells of the same colors go as one span, which makes the reply to Rex smaller.
+            let spans: Vec<Span> = cells
+                .chunk_by(|one, next| one == next)
+                .map(|run| {
+                    let (top, bottom) = run[0];
+                    let style = Style::plain().fg(color(top)).bg(color(bottom));
+                    Span::styled("▀".repeat(run.len()), style)
                 })
                 .collect();
             frame.print(x, row, spans);
         }
     }
-}
 
-fn shrink(picture: &RgbImage) -> Vec<[u8; 3]> {
-    let small = resize(picture, u32::from(COLUMNS), PIXELS, FilterType::Triangle);
-    small.pixels().map(|pixel| pixel.0).collect()
+    /// The bytes of the pixels. None if the file was not as expected.
+    fn rgb(&self) -> Vec<u8> {
+        STANDARD.decode(&self.pixels).unwrap_or_default()
+    }
 }
 
 /// Writes the picture at its full size, for Rex to show. Says whether it did.
 #[cfg(any(not(windows), test))]
-fn save_png(picture: &RgbImage) -> bool {
-    let mut png = io::Cursor::new(Vec::new());
-    picture.write_to(&mut png, image::ImageFormat::Png).is_ok()
-        && store::write_bytes(&store::path("cover.png"), png.get_ref()).is_ok()
+fn save_png(picture: &Picture) -> bool {
+    picture
+        .png()
+        .is_some_and(|png| store::write_bytes(&store::path("cover.png"), &png).is_ok())
 }
 
 #[cfg(all(windows, not(test)))]
-const fn save_png(_: &RgbImage) -> bool {
+const fn save_png(_: &Picture) -> bool {
     false
 }
 
 /// Gets the cover, unless it is the one already kept. Without it, the player has no picture.
 pub(crate) fn fetch(url: &str) {
     let kept = Cover::load();
-    let whole = kept.pixels.len() == usize::from(COLUMNS) * PIXELS as usize;
-    let complete = whole && (kept.png || !pictures());
+    let complete = kept.rgb().len() == BYTES && (kept.png || !pictures());
     if !url.starts_with(HOST) || (kept.url == url && complete) {
         return;
     }
@@ -158,13 +161,13 @@ pub(crate) fn fetch(url: &str) {
 }
 
 fn keep(url: &str, jpeg: &[u8]) {
-    let Ok(picture) = image::load_from_memory(jpeg) else {
+    let Some(picture) = Picture::decode(jpeg) else {
         return;
     };
-    let picture = picture.to_rgb8();
+    let small = picture.resized(usize::from(COLUMNS), usize::from(PIXELS));
     let cover = Cover {
         url: url.to_owned(),
-        pixels: shrink(&picture),
+        pixels: STANDARD.encode(small),
         // Before `cover.json`, which says that it is there.
         png: pictures() && save_png(&picture),
     };
@@ -175,7 +178,7 @@ fn keep(url: &str, jpeg: &[u8]) {
 mod tests {
     use super::*;
     use crate::testing;
-    use image::codecs::jpeg::JpegEncoder;
+    use image::{codecs::jpeg::JpegEncoder, RgbImage};
 
     fn jpeg(side: u32) -> Vec<u8> {
         let mut jpeg = Vec::new();
@@ -200,23 +203,22 @@ mod tests {
         assert_eq!(Cover::load().url, "");
         keep("url", &jpeg(64));
         let cover = Cover::load();
-        assert_eq!(
-            (cover.url.as_str(), cover.pixels.len()),
-            ("url", usize::from(COLUMNS) * PIXELS as usize)
-        );
+        assert_eq!((cover.url.as_str(), cover.rgb().len()), ("url", BYTES));
     }
 
     #[test]
     fn draws_a_row_for_each_two_rows_of_pixels() {
         let cover = Cover {
             url: String::new(),
-            pixels: vec![[255, 0, 16]; usize::from(COLUMNS) * PIXELS as usize],
+            pixels: STANDARD.encode([255, 0, 16].repeat(BYTES / 3)),
             png: false,
         };
         let mut frame = Frame::new(80, 24);
         cover.draw(&mut frame, 3, 1, true);
         assert_eq!(frame.ops.len(), usize::from(COLUMNS / 2));
-        assert_eq!(frame.ops[0].spans.len(), usize::from(COLUMNS));
+        // One color all the way across is one span.
+        assert_eq!(frame.ops[0].spans.len(), 1);
+        assert_eq!(frame.ops[0].spans[0].text, "▀".repeat(usize::from(COLUMNS)));
         assert_eq!(
             frame.ops[0].spans[0]
                 .style
@@ -224,6 +226,28 @@ mod tests {
                 .and_then(|s| s.fg.as_deref()),
             Some("#ff0010")
         );
+    }
+
+    #[test]
+    fn joins_only_cells_of_the_same_colors() {
+        // The top row changes color after one pixel, the bottom row after two.
+        let mut rgb = vec![0; BYTES];
+        let across = usize::from(COLUMNS) * 3;
+        rgb[..3].fill(255);
+        rgb[across..across + 6].fill(255);
+        let cover = Cover {
+            url: String::new(),
+            pixels: STANDARD.encode(rgb),
+            png: false,
+        };
+        let mut frame = Frame::new(80, 24);
+        cover.draw(&mut frame, 1, 1, false);
+        let runs: Vec<usize> = frame.ops[0]
+            .spans
+            .iter()
+            .map(|span| span.text.chars().count())
+            .collect();
+        assert_eq!(runs, [1, 1, 30]);
     }
 
     #[test]

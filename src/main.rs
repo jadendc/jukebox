@@ -19,6 +19,7 @@ mod desktop;
 mod install;
 mod live;
 mod lyrics;
+mod picture;
 mod sleep;
 mod soloist;
 mod state;
