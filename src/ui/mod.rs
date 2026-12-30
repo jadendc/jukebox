@@ -12,6 +12,7 @@ mod help;
 mod list;
 mod lyrics;
 mod player;
+mod seek;
 mod tabs;
 mod up_next;
 mod view;
@@ -113,6 +114,9 @@ struct Screen {
     /// The mouse was pressed on the volume slider and hasn't been let go.
     #[serde(default)]
     dragging: bool,
+    /// The same for a progress bar.
+    #[serde(default)]
+    scrub: Option<seek::Scrub>,
 }
 
 /// What a file says, so that the program that Rex runs reads it once.
@@ -587,6 +591,8 @@ impl RexBlock for Spotify {
 
     fn on_key(&mut self, event: KeyEvent) {
         self.thrown_away = true;
+        // Whoever types has let go of the mouse.
+        self.screen.scrub = None;
         if !self.logged_in {
             return;
         }
@@ -628,7 +634,9 @@ impl RexBlock for Spotify {
         {
             self.disarm();
         }
-        if self.volume_mouse(&event) {
+        // Both, so that each hears that its drag has ended.
+        let seeks = self.seek_mouse(&event);
+        if self.volume_mouse(&event) || seeks {
             return;
         }
         let in_bar = self.screen.view == View::List

@@ -9,13 +9,13 @@
 
 use super::{
     player::{allowed, clock},
+    seek::Bar,
     volume::{self, Slider},
     Mode, Spotify, View, ACCENT,
 };
 use crate::{
     api::{Playback, Source},
     cover::{self, Cover},
-    store::now_ms,
 };
 use rexkit_block::{
     widgets::{truncate, width},
@@ -112,14 +112,14 @@ pub(super) fn bar_spans(at: u64, of: u64, length: u16) -> [Span; 2] {
 /// The time so far, a bar of `length` cells with a knob, and the whole time.
 pub(super) fn progress_spans(progress_ms: u64, duration_ms: u64, length: u16) -> Vec<Span> {
     let dim = Style::plain().dim();
-    let mut spans = vec![Span::styled(
-        format!("{} ", clock(progress_ms)),
-        dim.clone(),
-    )];
+    let end = clock(duration_ms);
+    // As wide as the whole time, so that the bar stays where it is.
+    let so_far = format!("{:>1$} ", clock(progress_ms), end.len());
+    let mut spans = vec![Span::styled(so_far, dim.clone())];
     if length > 0 {
         spans.extend(bar_spans(progress_ms, duration_ms, length));
     }
-    spans.push(Span::styled(format!(" {}", clock(duration_ms)), dim));
+    spans.push(Span::styled(format!(" {end}"), dim));
     spans
 }
 
@@ -239,6 +239,23 @@ impl Spotify {
         (cells > 0).then_some(slider)
     }
 
+    /// Where the progress bar under a list is, which only the wide one has.
+    pub(super) fn now_bar_progress(&self, (pane, height): (u16, u16)) -> Option<Bar> {
+        let rows = self.bar_rows((pane, height));
+        let playback = self.report.playback.as_ref()?;
+        if rows == 0 || pane < NARROW {
+            return None;
+        }
+        let time = u16::try_from(width(&clock(playback.duration_ms))).unwrap_or(0);
+        let cells = (pane / 4).min(30);
+        // Two times, a space beside each, and one at the edge.
+        Some(Bar {
+            x: pane.saturating_sub(2 * time + cells + 3) + time + 1,
+            y: height - rows + 1,
+            cells,
+        })
+    }
+
     /// Draws what is playing, above the last line of a list.
     pub(super) fn draw_now_bar(&self, frame: &mut Frame) {
         let rows = self.bar_rows((frame.width, frame.height));
@@ -251,7 +268,7 @@ impl Spotify {
         let buttons = self.bar_buttons(frame.width);
         let start = buttons[0].0;
         draw_transport(frame, 0, y, buttons, playback);
-        let progress = self.report.progress_ms(now_ms());
+        let progress = self.shown_progress();
         if frame.width < NARROW {
             let mut end = start - 1;
             if frame.width >= super::columns::NARROW {
@@ -272,14 +289,15 @@ impl Spotify {
         if let Some(slider) = slider {
             slider.draw(frame);
         }
-        let length = (frame.width / 4).min(30);
-        let times = width(&clock(progress)) + width(&clock(playback.duration_ms));
-        let taken = u16::try_from(times).unwrap_or(0) + length + 3;
-        let from = frame.width.saturating_sub(taken);
-        let end = from.saturating_sub(2);
-        print_to(frame, (text_from, y + 1), end, &playback.artist, dim);
-        let spans = progress_spans(progress, playback.duration_ms, length);
-        frame.print(from, y + 1, spans);
+        if let Some(bar) = self.now_bar_progress((frame.width, frame.height)) {
+            // The time so far goes before the bar.
+            let time = width(&clock(playback.duration_ms));
+            let from = bar.x.saturating_sub(u16::try_from(time).unwrap_or(0) + 1);
+            let end = from.saturating_sub(2);
+            print_to(frame, (text_from, bar.y), end, &playback.artist, dim);
+            let spans = progress_spans(progress, playback.duration_ms, bar.cells);
+            frame.print(from, bar.y, spans);
+        }
         let thumb = &playback.thumb;
         let drawn = !thumb.is_empty()
             && self

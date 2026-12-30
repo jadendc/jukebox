@@ -20,6 +20,7 @@
 use super::{
     chrome::{accent_fill, clicked, draw_transport, progress_spans, quiet_fill, transport},
     line,
+    seek::Bar,
     volume::{self, Slider},
     wrap, Spotify, View,
 };
@@ -93,13 +94,13 @@ pub(super) fn clock(ms: u64) -> String {
 }
 
 /// The first column of the progress bar, counted like the buttons', and its length.
-fn bar_place(progress_ms: u64, duration_ms: u64, pane_width: u16) -> (u16, u16) {
-    let left_time = width(&clock(progress_ms));
-    let times = left_time + width(&clock(duration_ms));
+fn bar_place(duration_ms: u64, pane_width: u16) -> (u16, u16) {
+    // The time so far is printed as wide as the whole one.
+    let time = width(&clock(duration_ms));
     let room = usize::from((pane_width - indent(pane_width)).saturating_sub(4));
-    let length = room.saturating_sub(times + 2).min(60);
+    let length = room.saturating_sub(2 * time + 2).min(60);
     let small = |cells: usize| u16::try_from(cells).unwrap_or(0);
-    (small(4 + left_time), small(length))
+    (small(4 + time), small(length))
 }
 
 fn disallows(playback: &Playback, what: &str) -> bool {
@@ -394,8 +395,8 @@ impl Spotify {
     }
 
     fn draw_progress(&self, frame: &mut Frame, left: u16, y: u16, playback: &Playback) {
-        let progress = self.report.progress_ms(now_ms());
-        let (_, length) = bar_place(progress, playback.duration_ms, frame.width);
+        let progress = self.shown_progress();
+        let (_, length) = bar_place(playback.duration_ms, frame.width);
         frame.print(
             left,
             y,
@@ -475,8 +476,6 @@ impl Spotify {
             return;
         };
         if event.y >= self.controls_end(self.size) {
-        } else if event.y == rows.bar {
-            self.click_bar(column);
         } else if event.y == rows.buttons {
             match clicked(&buttons(self.size.0, playback.playing), column) {
                 Some("l") => self.player_key("l"),
@@ -528,18 +527,19 @@ impl Spotify {
         }
     }
 
-    fn click_bar(&mut self, column: u16) {
-        let Some(duration) = self.report.playback.as_ref().map(|now| now.duration_ms) else {
-            return;
-        };
-        let progress = self.report.progress_ms(now_ms());
-        let (start, length) = bar_place(progress, duration, self.size.0);
-        if (start..start + length).contains(&column) {
-            self.seek(duration * u64::from(column - start) / u64::from(length));
-        }
+    pub(super) fn player_bar(&self, size: (u16, u16)) -> Option<Bar> {
+        let playback = self.report.playback.as_ref()?;
+        let (start, cells) = bar_place(playback.duration_ms, size.0);
+        let y = rows(size.1).bar;
+        let x = indent(size.0) + start;
+        (y < self.controls_end(size)).then_some(Bar { x, y, cells })
     }
 
-    fn seek(&mut self, to: u64) {
+    pub(super) fn can_seek(&self) -> bool {
+        !self.disallowed("seeking")
+    }
+
+    pub(super) fn seek(&mut self, to: u64) {
         let can = |now: &&Playback| !disallows(now, "seeking");
         let Some(playback) = self.report.playback.as_ref().filter(can) else {
             return;
@@ -850,8 +850,10 @@ mod tests {
         let at = rows(24);
         click(&mut pane, 17, at.buttons);
         click(&mut pane, 10, at.buttons);
-        let (start, length) = bar_place(50_000, 200_000, 80);
+        let (start, length) = bar_place(200_000, 80);
         click(&mut pane, start + length / 2, at.bar);
+        let x = indent(pane.size.0) + start + length / 2;
+        pane.on_mouse(testing::mouse(MouseKind::Up, x, at.bar));
         click(&mut pane, 1, at.bar);
         click(&mut pane, 3, at.modes);
         click(&mut pane, 13, at.modes);

@@ -73,7 +73,7 @@ Tabs on top lead to what is playing (Now), search, your library and the queue. C
 | `l` | Lyrics |
 | `r` | Refresh |
 
-You can also click the buttons (lyrics among them), shuffle and repeat, the progress bar and the device's name.
+You can also click the buttons (lyrics among them), shuffle and repeat, the progress bar and the device's name. On the progress bar, here and under a list, you can also drag: the song moves once, where you let go.
 
 On the volume slider, `♪ ━━━━━●─────  60%`, click or drag to set the volume and turn the wheel over it to step by 5%, as the keys do. A narrow pane shows only the number, and a device without a volume shows neither.
 
