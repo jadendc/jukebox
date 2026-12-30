@@ -25,7 +25,7 @@ pub(crate) const TINY: u16 = 4;
 /// Red, green and blue for each pixel.
 const BYTES: usize = COLUMNS as usize * PIXELS as usize * 3;
 /// Where Spotify keeps its pictures. Nothing else is fetched.
-const HOST: &str = "https://i.scdn.co/";
+pub(crate) const HOST: &str = "https://i.scdn.co/";
 /// How the marker starts. No text from Spotify has control characters.
 pub(crate) const MARKER: &str = "\u{1}cover";
 
@@ -61,7 +61,7 @@ pub(crate) fn set_pictures(on: bool) -> Result<String, String> {
 }
 
 /// The end of the address, which tells one picture from another.
-fn key(url: &str) -> String {
+pub(crate) fn key(url: &str) -> String {
     let end = url.rsplit('/').next().unwrap_or_default();
     let key: String = end.chars().filter(char::is_ascii_alphanumeric).collect();
     if key.is_empty() {
@@ -165,25 +165,24 @@ fn save_png(picture: &Picture) -> bool {
 pub(crate) fn fetch(url: &str) {
     let kept = Cover::load();
     let complete = kept.rgb().len() == BYTES && (kept.png || !pictures());
-    if !url.starts_with(HOST) || (kept.url == url && complete) {
+    if kept.url == url && complete {
         return;
     }
-    let Ok(agent) = api::agent() else {
-        return;
-    };
-    let Ok(response) = agent.get(url).call() else {
-        return;
-    };
+    if let Some(jpeg) = download(url) {
+        keep(url, &jpeg);
+    }
+}
+
+/// The bytes of a picture of Spotify's, and of no other host.
+pub(crate) fn download(url: &str) -> Option<Vec<u8>> {
+    if !url.starts_with(HOST) {
+        return None;
+    }
+    let response = api::agent().ok()?.get(url).call().ok()?;
     let mut jpeg = Vec::new();
-    if response
-        .into_reader()
-        .take(1 << 20)
-        .read_to_end(&mut jpeg)
-        .is_err()
-    {
-        return;
-    }
-    keep(url, &jpeg);
+    let mut body = response.into_reader().take(1 << 20);
+    body.read_to_end(&mut jpeg).ok()?;
+    Some(jpeg)
 }
 
 fn keep(url: &str, jpeg: &[u8]) {

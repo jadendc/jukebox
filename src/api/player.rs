@@ -37,6 +37,9 @@ pub(crate) struct Playback {
     /// The cover's address.
     #[serde(default)]
     pub(crate) image: String,
+    /// The same picture at its smallest, for the bar under a list.
+    #[serde(default)]
+    pub(crate) thumb: String,
     /// What Spotify won't do now, such as `seeking`. See `actions.disallows`.
     #[serde(default)]
     pub(crate) disallows: Vec<String>,
@@ -67,6 +70,27 @@ pub(crate) fn cover_url<'a>(
     };
     clean(
         chosen
+            .and_then(|one| one["url"].as_str())
+            .unwrap_or_default(),
+    )
+}
+
+/// The smallest of Spotify's own pictures in a list of them, which may name no sizes and then has
+/// the largest first. Empty without one.
+pub(crate) fn thumb_url(images: &Value) -> String {
+    let smallest = images
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .filter(|one| {
+            one["url"]
+                .as_str()
+                .is_some_and(|url| url.starts_with(cover::HOST))
+        })
+        .min_by_key(|one| one["width"].as_u64().unwrap_or(u64::MAX));
+    clean(
+        smallest
             .and_then(|one| one["url"].as_str())
             .unwrap_or_default(),
     )
@@ -124,6 +148,11 @@ fn parse(body: &Value) -> Option<Playback> {
                 .rev(),
             cover::pictures(),
         ),
+        thumb: thumb_url(if item["album"]["images"].is_array() {
+            &item["album"]["images"]
+        } else {
+            &item["images"]
+        }),
         disallows: body["actions"]["disallows"]
             .as_object()
             .into_iter()

@@ -18,13 +18,14 @@ mod view;
 
 use crate::{
     api::{Playback, Source, Tab},
-    auth, background, desktop,
+    auth, background, cover, desktop,
     lyrics::Lyrics,
     sleep,
     soloist::Player,
     state::{Listing, Queue, Report, UpNext},
     store::{self, now_ms},
     sys,
+    thumbs::Thumbs,
 };
 use rexkit_block::{
     widgets::{truncate, width, List, TextInput},
@@ -188,6 +189,7 @@ pub(crate) struct Spotify {
     listing: Kept<Listing>,
     lyrics: Kept<Lyrics>,
     up_next: Kept<UpNext>,
+    thumbs: Kept<Thumbs>,
     /// Whether the Spotify app is here, once that has been looked for.
     app: Kept<Option<bool>>,
 }
@@ -206,6 +208,7 @@ impl Spotify {
             listing: Kept::default(),
             lyrics: Kept::default(),
             up_next: Kept::default(),
+            thumbs: Kept::default(),
             app: Kept::default(),
         }
     }
@@ -231,6 +234,55 @@ impl Spotify {
 
     fn lyrics(&self) -> Rc<Lyrics> {
         self.lyrics.get(self.one_shot, Lyrics::load)
+    }
+
+    fn thumbs(&self) -> Rc<Thumbs> {
+        self.thumbs.get(self.one_shot, Thumbs::load)
+    }
+
+    /// Whether to mark the places of pictures for the block's Lua.
+    fn marks_pictures(&self) -> bool {
+        self.shows_pictures && cover::pictures()
+    }
+
+    /// Has the small covers that are about to show, and aren't kept, downloaded.
+    fn want_thumbs(&mut self) {
+        if !self.logged_in || self.screen.help {
+            return;
+        }
+        // The list that they are of, so that one that failed is tried again for another.
+        let listing;
+        let next;
+        let (list, urls) = match self.screen.view {
+            View::List if !matches!(self.screen.mode, Mode::Edit(_)) => {
+                listing = self.listing();
+                let list = format!("list {}", listing.generation);
+                (list, self.list_thumbs(&listing))
+            }
+            View::Player => {
+                let Some((_, shown, count, true)) = self.up_next_shown(self.size) else {
+                    return;
+                };
+                next = shown;
+                let urls = next.rows[..count].iter().map(|row| row.image.as_str());
+                (format!("next {}", next.after), urls.collect())
+            }
+            _ => return,
+        };
+        if urls.iter().all(|url| url.is_empty()) {
+            return;
+        }
+        let missing = self.thumbs().missing(&list, &urls, cover::pictures());
+        if missing.is_empty() {
+            return;
+        }
+        self.thumbs.set(Thumbs::ask(&list, &missing));
+        // Owned, because the addresses are borrowed from the pane.
+        let words: Vec<String> = std::iter::once("thumbs")
+            .chain(missing)
+            .map(str::to_owned)
+            .collect();
+        self.start(&words.iter().map(String::as_str).collect::<Vec<_>>());
     }
 
     fn app(&self) -> Option<bool> {
@@ -461,6 +513,8 @@ impl RexBlock for Spotify {
     fn on_resize(&mut self, width: u16, height: u16) {
         self.size = (width, height);
         self.thrown_away = false;
+        // Rex says the size before each draw, when what will show is known.
+        self.want_thumbs();
     }
 
     fn render(&self, frame: &mut Frame) {

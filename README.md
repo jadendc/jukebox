@@ -116,7 +116,9 @@ In the edit form, `tab`, up and down move between fields, `space` changes public
 
 ## Covers
 
-In a pane 80 columns or wider, the cover is beside the player. The bar under a list has a tiny one, drawn with colored characters, in a pane 60 columns or wider.
+In a pane 80 columns or wider, the cover is beside the player. In a pane 60 columns or wider, the bar under a list has a small one, and where there is room for several, each row of a list and of "Up next" is two lines beside its cover: the title, then the artist, album and year. Shorter and narrower panes keep rows of one line, without covers.
+
+Small covers are Spotify's smallest pictures, downloaded only for the rows on screen. The newest 200 are kept in `thumbs` in the folder below. Until one arrives, a dim square holds its place. Rows without a picture of Spotify's own, such as playlists with a mosaic of covers, keep the square.
 
 - It can be Spotify's own picture. This is **experimental**: Rex's Lua has no public way to show pictures, so `install` adds [RexKit](https://github.com/ZBGC/rexkit)'s Lua kit for it.
 - **macOS and Linux** need Perl for that. **Windows** needs a `rexkit` program that has picture support; released versions up to 0.2.11 don't yet.

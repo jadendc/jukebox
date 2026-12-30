@@ -8,7 +8,7 @@ use crate::{
     cover, desktop, live, lyrics, sleep, soloist,
     state::{Listing, Queue, Report, UpNext, ALL},
     store::{now_ms, Lock},
-    sys,
+    sys, thumbs,
 };
 use std::time::Duration;
 
@@ -50,6 +50,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
         }
         ["poll"] => refresh(None),
         ["up-next", after] => up_next(after),
+        ["thumbs", ref urls @ ..] => thumbs::fetch(urls),
         ["queued"] => drain(),
         [HERE, ref command @ ..] => return play_here(command),
         ["sleep"] => sleep::run(),
@@ -426,7 +427,12 @@ mod tests {
 
     #[test]
     fn knows_the_commands_of_new_work() {
-        for words in [&["sleep"][..], &["detect-app"], &["copy", "url"]] {
+        for words in [
+            &["sleep"][..],
+            &["detect-app"],
+            &["copy", "url"],
+            &["thumbs", "no host"],
+        ] {
             assert!(run(words));
         }
         opened(Source::Liked, &[]);

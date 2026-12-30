@@ -8,33 +8,44 @@ use crate::{
     background::UP_NEXT,
     state::UpNext,
     store::{self, now_ms},
+    thumbs,
 };
 use rexkit_block::{Frame, Style};
 use std::rc::Rc;
 
+/// From this width, songs may have small covers.
+const COVERS_FROM_WIDTH: u16 = 60;
 /// With room for fewer songs, none show.
 const FEWEST: u16 = 3;
 
 impl Spotify {
-    /// The heading's row and how many songs fit under it, above an empty row and the links.
+    /// The heading's row and how many lines fit under it, above an empty row and the links.
     fn up_next_room(&self, size: (u16, u16)) -> Option<(u16, usize)> {
         self.report.playback.as_ref()?;
         let top = self.player_end(size) + 1;
         let room = size.1.saturating_sub(2).saturating_sub(top + 1);
-        (room >= FEWEST).then(|| (top, usize::from(room).min(UP_NEXT)))
+        (room >= FEWEST).then(|| (top, usize::from(room)))
     }
 
     fn up_next(&self) -> Rc<UpNext> {
         self.up_next.get(self.one_shot, UpNext::load)
     }
 
-    /// The heading's row and the songs to show. The file is only read when there is room.
-    fn up_next_shown(&self, size: (u16, u16)) -> Option<(u16, Rc<UpNext>, usize)> {
-        let (top, room) = self.up_next_room(size)?;
+    /// The heading's row, the songs, how many of them show, and whether each takes two lines, with
+    /// its small cover. The file is only read when there is room.
+    pub(super) fn up_next_shown(&self, size: (u16, u16)) -> Option<(u16, Rc<UpNext>, usize, bool)> {
+        let (top, lines) = self.up_next_room(size)?;
         let next = self.up_next();
         let playing = &self.report.playback.as_ref()?.uri;
-        let count = room.min(next.rows.len());
-        (count > 0 && next.after == *playing).then_some((top, next, count))
+        // As many songs with covers as the fewest without.
+        let two = size.0 >= COVERS_FROM_WIDTH && lines >= usize::from(FEWEST * thumbs::ROWS);
+        let room = if two {
+            lines / usize::from(thumbs::ROWS)
+        } else {
+            lines
+        };
+        let count = room.min(UP_NEXT).min(next.rows.len());
+        (count > 0 && next.after == *playing).then_some((top, next, count, two))
     }
 
     /// Asks for the queue if the one kept is not of this song.
@@ -63,10 +74,20 @@ impl Spotify {
     }
 
     pub(super) fn draw_up_next(&self, frame: &mut Frame) {
-        let Some((top, next, count)) = self.up_next_shown((frame.width, frame.height)) else {
+        let size = (frame.width, frame.height);
+        let Some((top, next, count, two)) = self.up_next_shown(size) else {
             return;
         };
         line(frame, 3, top, "Up next", Style::plain().fg(ACCENT));
+        if two {
+            let thumbs = self.thumbs();
+            let covers = (&*thumbs, self.marks_pictures());
+            let rows = (top + 1..).step_by(usize::from(thumbs::ROWS));
+            for (y, found) in rows.zip(&next.rows[..count]) {
+                Self::draw_song(frame, y, found, covers, None, None);
+            }
+            return;
+        }
         for (y, found) in (top + 1..).zip(&next.rows[..count]) {
             let text = columns::queued(found, frame.width);
             line(frame, 3, y, &text, Style::plain());
@@ -77,8 +98,9 @@ impl Spotify {
     pub(super) fn click_up_next(&mut self, y: u16) -> bool {
         let hit = self
             .up_next_shown(self.size)
-            .is_some_and(|(top, _, count)| {
-                (usize::from(top)..=usize::from(top) + count).contains(&usize::from(y))
+            .is_some_and(|(top, _, count, two)| {
+                let lines = count * if two { usize::from(thumbs::ROWS) } else { 1 };
+                (usize::from(top)..=usize::from(top) + lines).contains(&usize::from(y))
             });
         if hit {
             self.player_key("q");
@@ -162,13 +184,28 @@ mod tests {
             // The cover ends above row 19, and without one the status above row 15.
             let top = if columns >= 80 { 20 } else { 16 };
             assert_eq!(shown[0], (top, 3, "Up next".to_owned()), "{columns}");
-            assert_eq!(shown.len(), 11, "{columns}");
-            for (y, x, text) in &shown[1..] {
-                assert!(*y < 38 && *x == 3, "{columns}");
+            // Two lines and a square for each cover from 60 columns, as many songs as fit.
+            let (songs, x) = match columns {
+                100 | 80 => (8, 8),
+                60 => (10, 8),
+                _ => (10, 3),
+            };
+            let titles: Vec<_> = shown
+                .iter()
+                .filter(|(_, at, text)| *at == x && text.starts_with("Next"))
+                .collect();
+            assert_eq!(titles.len(), songs, "{columns}");
+            for (y, _, text) in &titles {
+                assert!(*y < 38, "{columns}");
                 assert!(width(text) <= usize::from(columns) - 4, "{columns}: {text}");
                 assert_eq!(text.ends_with("1:05"), columns >= 44, "{columns}: {text}");
-                assert_eq!(text.contains("Band"), columns >= 60, "{columns}: {text}");
             }
+            let by = shown.iter().filter(|(.., text)| text.contains("Band"));
+            assert_eq!(
+                by.count(),
+                if columns >= 60 { songs } else { 0 },
+                "{columns}"
+            );
         }
     }
 
@@ -178,20 +215,21 @@ mod tests {
             (60, 22, 3),
             (60, 21, 0),
             (60, 24, 5),
+            // Room for three songs of two lines.
+            (60, 25, 3),
+            (59, 25, 6),
             (100, 25, 0),
             (100, 26, 3),
             (100, 60, 10),
         ] {
             let pane = playing(columns, height);
             queued("spotify:track:1", 12);
-            assert_eq!(
-                section(&pane).len().saturating_sub(1),
-                songs,
-                "{columns}x{height}"
-            );
+            let shown = section(&pane);
+            let titles = shown.iter().filter(|(.., text)| text.starts_with("Next"));
+            assert_eq!(titles.count(), songs, "{columns}x{height}");
         }
         // A short queue shows what there is.
-        let pane = playing(100, 30);
+        let pane = playing(50, 30);
         queued("spotify:track:1", 1);
         assert_eq!(section(&pane).len(), 2);
     }
@@ -275,7 +313,8 @@ mod tests {
 
     #[test]
     fn a_click_on_the_heading_or_a_song_opens_the_queue() {
-        for (y, opens) in [(19, false), (20, true), (23, true), (24, false)] {
+        // Three songs of two lines.
+        for (y, opens) in [(19, false), (20, true), (26, true), (27, false)] {
             let mut pane = playing(100, 30);
             queued("spotify:track:1", 3);
             // Also under the cover.

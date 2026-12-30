@@ -68,6 +68,35 @@ pub(super) fn row(found: &Found, pane: u16) -> String {
     )
 }
 
+/// The two lines of a row that has a small cover: the title and time, and below them who it is by,
+/// and its kind, album and year where they fit.
+pub(super) fn two_lines(found: &Found, cells: usize) -> (String, String) {
+    let Found {
+        kind,
+        name,
+        by,
+        album,
+        ..
+    } = found;
+    if kind.is_empty() {
+        return (pad(&format!("▸ {name}"), cells), pad("", cells));
+    }
+    let time = format!("{:>TIME$}", time(found.duration_ms));
+    let title = format!("{} {time}", pad(name, cells.saturating_sub(TIME + 1)));
+    let year = found.year.map_or_else(String::new, |year| year.to_string());
+    // A song is what most rows are, so only the others say what they are.
+    let kind = if kind == "song" { "" } else { kind };
+    let mut under = String::new();
+    for (part, must) in [(kind, true), (by, true), (album, false), (&year, false)] {
+        let joint = if under.is_empty() { "" } else { " · " };
+        let fits = width(&under) + width(joint) + width(part) <= cells;
+        if !part.is_empty() && (must || fits) {
+            under = under + joint + part;
+        }
+    }
+    (title, pad(&under, cells))
+}
+
 /// A row of what plays next: as in a list, without the kind and year.
 pub(super) fn queued(found: &Found, pane: u16) -> String {
     if pane < MEDIUM {
@@ -109,6 +138,31 @@ mod tests {
             assert_eq!(text.ends_with("1:05"), pane >= 44, "{pane}");
             assert_eq!(text.contains(" · Band"), (44..60).contains(&pane), "{pane}");
         }
+    }
+
+    #[test]
+    fn two_lines_add_what_fits() {
+        let album = Found {
+            album: "Long Album Name".to_owned(),
+            ..song()
+        };
+        let (title, under) = two_lines(&album, 40);
+        assert_eq!(width(&title), 40);
+        assert!(title.ends_with("1:05"));
+        assert_eq!(under.trim_end(), "Band · Long Album Name · 1997");
+        assert_eq!(two_lines(&album, 20).1.trim_end(), "Band · 1997");
+        let show = Found {
+            kind: "episode".to_owned(),
+            album: "Show".to_owned(),
+            ..Found::default()
+        };
+        assert_eq!(two_lines(&show, 20).1.trim_end(), "episode · Show");
+        let part = Found {
+            name: "Liked".to_owned(),
+            ..Found::default()
+        };
+        let (title, under) = two_lines(&part, 20);
+        assert_eq!((title.trim_end(), under.trim_end()), ("▸ Liked", ""));
     }
 
     #[test]

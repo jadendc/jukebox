@@ -27,6 +27,7 @@ mod store;
 mod sys;
 #[cfg(test)]
 mod testing;
+mod thumbs;
 mod ui;
 
 use std::{env, path::Path, process::ExitCode};

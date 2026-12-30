@@ -1,0 +1,304 @@
+//! The small covers beside songs: four cells wide and two rows tall, drawn with characters like the
+//! big cover, and marked so that the block's Lua can show the picture in their place (see
+//! `install`).
+//!
+//! Only those on screen are downloaded, each once, by a background process. They are kept in
+//! `thumbs.json`, with their colors, and as PNG files for Rex to show. The oldest go first. One
+//! file for all the colors means one read for each event, however many rows show.
+
+// Clippy wants `pub`, which `unreachable_pub` rejects.
+#![allow(clippy::redundant_pub_crate)]
+
+use crate::{
+    cover,
+    picture::Picture,
+    store::{self, Lock},
+};
+use rexkit_block::{Frame, Span, Style};
+use serde::{Deserialize, Serialize};
+use std::{collections::HashSet, fmt::Write, fs, path::PathBuf};
+
+/// The most kept, far more than any pane shows at once.
+const KEPT: usize = 200;
+pub(crate) const COLUMNS: u16 = 4;
+pub(crate) const ROWS: u16 = 2;
+/// Pixels along a side: one for each column, and two for each row.
+const SIDE: usize = COLUMNS as usize;
+/// Six hex digits for each pixel.
+const COLORS: usize = SIDE * SIDE * 6;
+/// How the marker starts. No text from Spotify has control characters.
+pub(crate) const MARKER: &str = "\u{1}thumb";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Thumb {
+    key: String,
+    /// Each pixel as `rrggbb`, row by row from the top left.
+    colors: String,
+    /// Whether there is a PNG file of it.
+    png: bool,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(crate) struct Thumbs {
+    /// The oldest first.
+    kept: Vec<Thumb>,
+    /// Asked for and not kept: on their way, or failed. Not asked again for the same list.
+    asked: HashSet<String>,
+    /// The list that `asked` is about.
+    list: String,
+}
+
+fn png_path(key: &str) -> PathBuf {
+    store::path("thumbs").join(format!("{key}.png"))
+}
+
+impl Thumbs {
+    pub(crate) fn load() -> Self {
+        store::read(&store::path("thumbs.json")).unwrap_or_default()
+    }
+
+    /// Changes the saved index, while no other process does.
+    fn update(change: impl FnOnce(&mut Self)) -> Self {
+        let _lock = Lock::brief("thumbs.lock");
+        let mut thumbs = Self::load();
+        change(&mut thumbs);
+        let _ = store::write(&store::path("thumbs.json"), &thumbs);
+        thumbs
+    }
+
+    fn get(&self, key: &str) -> Option<&Thumb> {
+        let kept = self.kept.iter().find(|thumb| thumb.key == key);
+        kept.filter(|thumb| thumb.colors.len() == COLORS && thumb.colors.is_ascii())
+    }
+
+    /// Whether nothing more is to be got of this one.
+    fn complete(&self, key: &str, pictures: bool) -> bool {
+        self.get(key).is_some_and(|thumb| thumb.png || !pictures)
+    }
+
+    /// Those of `urls` to ask for, while `list` is on screen.
+    pub(crate) fn missing<'a>(&self, list: &str, urls: &[&'a str], pictures: bool) -> Vec<&'a str> {
+        let mut seen = HashSet::new();
+        urls.iter()
+            .copied()
+            .filter(|url| {
+                let key = cover::key(url);
+                url.starts_with(cover::HOST)
+                    && !self.complete(&key, pictures)
+                    && !(self.list == list && self.asked.contains(&key))
+                    && seen.insert(key)
+            })
+            .collect()
+    }
+
+    /// Notes that `urls` are asked for, so that the next events don't ask too.
+    pub(crate) fn ask(list: &str, urls: &[&str]) -> Self {
+        Self::update(|thumbs| {
+            if thumbs.list != list {
+                list.clone_into(&mut thumbs.list);
+                thumbs.asked.clear();
+            }
+            thumbs.asked.extend(urls.iter().map(|url| cover::key(url)));
+        })
+    }
+
+    /// Draws the small cover of `url`, if it is kept. With `pictures`, marks its place for the Lua.
+    pub(crate) fn draw(
+        &self,
+        frame: &mut Frame,
+        x: u16,
+        y: u16,
+        url: &str,
+        pictures: bool,
+    ) -> bool {
+        if url.is_empty() {
+            return false;
+        }
+        let key = cover::key(url);
+        let Some(thumb) = self.get(&key) else {
+            return false;
+        };
+        if pictures && thumb.png {
+            let path = png_path(&key);
+            let marker = format!("{MARKER} {ROWS} {COLUMNS} {}", path.display());
+            frame.print(x, y, vec![Span::raw(marker)]);
+        }
+        let color = |pixel: usize| format!("#{}", &thumb.colors[pixel * 6..pixel * 6 + 6]);
+        for row in 0..usize::from(ROWS) {
+            let cells: Vec<_> = (0..SIDE)
+                .map(|column| {
+                    let top = row * 2 * SIDE + column;
+                    (color(top), color(top + SIDE))
+                })
+                .collect();
+            // Cells of the same colors go as one span, which makes the reply to Rex smaller.
+            let spans: Vec<Span> = cells
+                .chunk_by(|one, next| one == next)
+                .map(|run| {
+                    let (top, bottom) = run[0].clone();
+                    Span::styled("▀".repeat(run.len()), Style::plain().fg(top).bg(bottom))
+                })
+                .collect();
+            // There are only two rows.
+            frame.print(x, y + u16::from(row > 0), spans);
+        }
+        true
+    }
+}
+
+/// Gets each of `urls` that isn't kept. This is the background process's work.
+pub(crate) fn fetch(urls: &[&str]) {
+    let pictures = cover::pictures();
+    for url in urls {
+        let key = cover::key(url);
+        let got = (!Thumbs::load().complete(&key, pictures))
+            .then(|| cover::download(url))
+            .flatten()
+            .and_then(|jpeg| Picture::decode(&jpeg));
+        let Some(picture) = got else {
+            continue;
+        };
+        keep(key, &picture, pictures);
+    }
+}
+
+fn keep(key: String, picture: &Picture, pictures: bool) {
+    let mut colors = String::with_capacity(COLORS);
+    for byte in picture.resized(SIDE, SIDE) {
+        let _ = write!(colors, "{byte:02x}");
+    }
+    // Before the index, which says that it is there.
+    let png = pictures
+        && picture
+            .png()
+            .is_some_and(|png| store::write_bytes(&png_path(&key), &png).is_ok());
+    Thumbs::update(|thumbs| {
+        thumbs.kept.retain(|thumb| thumb.key != key);
+        // What didn't get its picture stays asked for, or it would be got again and again.
+        if png || !pictures {
+            thumbs.asked.remove(&key);
+        }
+        thumbs.kept.push(Thumb { key, colors, png });
+        let over = thumbs.kept.len().saturating_sub(KEPT);
+        for old in thumbs.kept.drain(..over) {
+            let _ = fs::remove_file(png_path(&old.key));
+        }
+    });
+}
+
+/// Removes all that is kept.
+pub(crate) fn forget() {
+    let _ = fs::remove_file(store::path("thumbs.json"));
+    let _ = fs::remove_dir_all(store::path("thumbs"));
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::testing;
+    use image::{codecs::jpeg::JpegEncoder, Rgb, RgbImage};
+
+    const URL: &str = "https://i.scdn.co/image/ab12";
+
+    pub(crate) fn url(number: usize) -> String {
+        format!("{URL}{number}")
+    }
+
+    /// Keeps a small cover for `url`, red above and blue below.
+    pub(crate) fn kept(url: &str, pictures: bool) {
+        let half = RgbImage::from_fn(64, 64, |_, y| {
+            Rgb(if y < 32 { [255, 0, 0] } else { [0, 0, 255] })
+        });
+        let mut jpeg = Vec::new();
+        assert!(half.write_with_encoder(JpegEncoder::new(&mut jpeg)).is_ok());
+        let picture = Picture::decode(&jpeg);
+        assert!(picture.is_some());
+        if let Some(picture) = picture {
+            keep(cover::key(url), &picture, pictures);
+        }
+    }
+
+    fn drawn(url: &str, pictures: bool) -> (bool, Frame) {
+        let mut frame = Frame::new(80, 24);
+        let done = Thumbs::load().draw(&mut frame, 3, 5, url, pictures);
+        (done, frame)
+    }
+
+    #[test]
+    fn draws_two_rows_and_marks_them_only_for_pictures() {
+        assert!(!drawn(URL, true).0 && !drawn("", true).0);
+        kept(URL, true);
+        let (done, frame) = drawn(URL, true);
+        assert!(done);
+        let path = png_path("ab12");
+        assert_eq!(
+            frame.ops[0].spans[0].text,
+            format!("\u{1}thumb 2 4 {}", path.display())
+        );
+        assert_eq!(
+            frame.ops.iter().map(|op| (op.x, op.y)).collect::<Vec<_>>(),
+            [(3, 5), (3, 5), (3, 6)]
+        );
+        // One color all the way across is one span.
+        assert_eq!(frame.ops[1].spans[0].text, "▀▀▀▀");
+        // The picture is as it was.
+        let png = image::open(path).map(|png| (png.width(), png.height()));
+        assert_eq!(png.ok(), Some((64, 64)));
+        assert_eq!(drawn(URL, false).1.ops.len(), 2);
+    }
+
+    #[test]
+    fn asks_once_until_the_list_changes() {
+        let urls = [URL, URL, "https://example.com/a", ""];
+        let missing = |list: &str| Thumbs::load().missing(list, &urls, true).len();
+        assert_eq!(missing("a"), 1);
+        Thumbs::ask("a", &[URL]);
+        assert_eq!((missing("a"), missing("b")), (0, 1));
+        Thumbs::ask("b", &[]);
+        assert_eq!(missing("b"), 1);
+    }
+
+    #[test]
+    fn gets_each_once_and_again_for_a_picture() {
+        fetch(&["https://example.com/a"]);
+        assert!(testing::requests().is_empty());
+        // No network, then not a picture.
+        fetch(&[URL]);
+        testing::reply(200, "not a picture");
+        fetch(&[URL]);
+        assert_eq!(testing::requests().len(), 2);
+        assert!(Thumbs::load().kept.is_empty());
+        // Kept without a picture, which is enough only while pictures are off.
+        kept(URL, false);
+        assert!(cover::set_pictures(false).is_ok());
+        fetch(&[URL]);
+        assert_eq!(testing::requests().len(), 2);
+        assert!(cover::set_pictures(true).is_ok());
+        fetch(&[URL]);
+        assert_eq!(testing::requests().len(), 3);
+    }
+
+    #[test]
+    fn keeps_no_more_than_fit_the_oldest_going_first() {
+        for number in 0..KEPT + 2 {
+            kept(&url(number), number < 3);
+        }
+        let thumbs = Thumbs::load();
+        assert_eq!(thumbs.kept.len(), KEPT);
+        assert!(thumbs.get("ab120").is_none() && thumbs.get("ab122").is_some());
+        assert!(!png_path("ab121").exists() && png_path("ab122").exists());
+        forget();
+        assert!(!png_path("ab122").exists() && Thumbs::load().kept.is_empty());
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_saved_is_not_asked_for_again() {
+        // A file where the folder should be.
+        assert!(store::write(&store::path("thumbs"), &1).is_ok());
+        Thumbs::ask("a", &[URL]);
+        kept(URL, true);
+        assert!(drawn(URL, true).0);
+        assert_eq!(drawn(URL, true).1.ops.len(), 2);
+        assert_eq!(Thumbs::load().missing("a", &[URL], true).len(), 0);
+    }
+}

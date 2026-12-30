@@ -6,7 +6,7 @@
 #![allow(clippy::redundant_pub_crate)]
 
 use crate::{
-    api::{clean, cover_url, Playback, Quality},
+    api::{clean, cover_url, thumb_url, Playback, Quality},
     background, cover, soloist,
     state::Report,
     store::{self, now_ms},
@@ -118,6 +118,7 @@ fn snapshot(state: &Value, device_id: &str, now: u64) -> Option<Playback> {
         repeat: text(&state["options"]["repeat"]),
         // The smallest comes first.
         image: cover_url(covers.into_iter().flatten(), cover::pictures()),
+        thumb: thumb_url(&shown["visual_identity"]["cover"]),
         disallows: Vec::new(),
         quality: state["audio_quality"]["tier"].as_str().map(|tier| Quality {
             tier: clean(tier),

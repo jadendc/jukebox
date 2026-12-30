@@ -14,8 +14,8 @@ pub(crate) use edit::{
     Details,
 };
 pub(crate) use player::{
-    control, cover_url, device_named, next_device, play, play_songs, playback, start, transfer,
-    Playback, Quality,
+    control, cover_url, device_named, next_device, play, play_songs, playback, start, thumb_url,
+    transfer, Playback, Quality,
 };
 
 use crate::auth;

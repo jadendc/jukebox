@@ -7,9 +7,10 @@ use super::{
     wrap, Mode, Spotify, View, ACCENT,
 };
 use crate::{
-    api::{About, Source, Tab},
+    api::{About, Found, Source, Tab},
     desktop,
     state::{Listing, ALL},
+    thumbs::{self, Thumbs},
 };
 use rexkit_block::{
     widgets::{truncate, width, List},
@@ -18,13 +19,68 @@ use rexkit_block::{
 
 /// The first row of the list.
 const ROWS_FROM: u16 = 5;
+/// From this width, and with this many lines, rows are two lines beside a small cover.
+const COVERS_FROM_WIDTH: u16 = 60;
+const COVERS_FROM_LINES: u16 = 8;
+/// Where the text of such a row starts, after the cover and a space.
+const TEXT_X: u16 = 3 + thumbs::COLUMNS + 1;
 
 impl Spotify {
-    /// How many rows fit.
-    pub(super) fn page(&self) -> usize {
+    /// The lines that the rows may take.
+    const fn lines(&self) -> u16 {
         // The link takes the last line, and the bar what is above it.
         let below = self.bar_rows(self.size) + 1;
-        usize::from(self.size.1.saturating_sub(ROWS_FROM + below)).max(1)
+        self.size.1.saturating_sub(ROWS_FROM + below)
+    }
+
+    /// The lines of each row: two, with a small cover, where there is room for several.
+    const fn row_height(&self) -> u16 {
+        if self.size.0 >= COVERS_FROM_WIDTH && self.lines() >= COVERS_FROM_LINES {
+            thumbs::ROWS
+        } else {
+            1
+        }
+    }
+
+    /// How many rows fit.
+    pub(super) fn page(&self) -> usize {
+        usize::from(self.lines() / self.row_height()).max(1)
+    }
+
+    /// The addresses of the small covers that the list and the bar under it show.
+    pub(super) fn list_thumbs<'a>(&'a self, listing: &'a Listing) -> Vec<&'a str> {
+        let mut urls: Vec<&str> = self.bar_thumb().into_iter().collect();
+        if self.row_height() > 1 {
+            let rows = visible(listing, &self.screen);
+            let shown = self.screen.list.visible(rows.len(), self.page());
+            urls.extend(shown.map(|at| listing.rows[rows[at]].image.as_str()));
+        }
+        urls
+    }
+
+    /// Draws a row of two lines: its small cover, its title and, below, who it is by. Where the
+    /// picture isn't kept, a dim square holds its place.
+    pub(super) fn draw_song(
+        frame: &mut Frame,
+        y: u16,
+        found: &Found,
+        (thumbs, pictures): (&Thumbs, bool),
+        title_style: Option<Style>,
+        under_style: Option<Style>,
+    ) {
+        let cells = usize::from(frame.width.saturating_sub(TEXT_X + 1));
+        let (title, under) = columns::two_lines(found, cells);
+        let dim = Style::plain().dim();
+        frame.print_styled(TEXT_X, y, title, title_style.unwrap_or_default());
+        let under_style = under_style.unwrap_or_else(|| dim.clone());
+        frame.print_styled(TEXT_X, y + 1, under, under_style);
+        // The parts of the library and devices have no picture to wait for.
+        let has_none = found.kind.is_empty() || found.kind == "device";
+        if !has_none && !thumbs.draw(frame, 3, y, &found.image, pictures) {
+            for y in y..y + thumbs::ROWS {
+                frame.print_styled(3, y, "░░░░", dim.clone());
+            }
+        }
     }
 
     /// Shows an empty search box.
@@ -144,21 +200,29 @@ impl Spotify {
         // The list may have become shorter.
         let selected = self.screen.list.selected.min(rows.len().saturating_sub(1));
         let playing = self.uri();
-        for (row, at) in (ROWS_FROM..).zip(shown) {
+        let tall = self.row_height();
+        let covers = (tall > 1).then(|| (self.thumbs(), self.marks_pictures()));
+        for (row, at) in (ROWS_FROM..).step_by(usize::from(tall)).zip(shown) {
             let found = &listing.rows[rows[at]];
             let plays = !playing.is_empty() && found.uri == playing;
             if plays {
                 frame.print_styled(1, row, "▸", Style::plain().fg(ACCENT));
             }
-            let style = if !typing && at == selected {
-                Style::plain().fg("#101216").bg(ACCENT)
-            } else if plays {
-                Style::plain().fg(ACCENT)
+            let selects = !typing && at == selected;
+            let style = if selects {
+                Some(Style::plain().fg("#101216").bg(ACCENT))
             } else {
-                Style::plain()
+                plays.then(|| Style::plain().fg(ACCENT))
             };
-            let text = columns::row(found, frame.width);
-            frame.print_styled(3, row, truncate(&text, cells), style);
+            if let Some((thumbs, pictures)) = &covers {
+                // Only the selection colors the second line.
+                let under = style.clone().filter(|_| selects);
+                Self::draw_song(frame, row, found, (thumbs, *pictures), style, under);
+            } else {
+                let text = columns::row(found, frame.width);
+                let style = style.unwrap_or_default();
+                frame.print_styled(3, row, truncate(&text, cells), style);
+            }
         }
         self.draw_now_bar(frame);
 
@@ -345,7 +409,12 @@ impl Spotify {
     pub(super) fn list_mouse(&mut self, event: &MouseEvent) {
         let listing = self.listing();
         let (count, page) = (visible(&listing, &self.screen).len(), self.page());
-        if self.screen.list.on_mouse(event, ROWS_FROM, count, page) {
+        // Both lines of a row are that row.
+        let mut at = event.clone();
+        if let Some(line) = at.y.checked_sub(ROWS_FROM) {
+            at.y = ROWS_FROM + line / self.row_height();
+        }
+        if self.screen.list.on_mouse(&at, ROWS_FROM, count, page) {
             self.choose();
             return;
         }
@@ -376,7 +445,7 @@ impl Spotify {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{api::Found, testing};
+    use crate::testing;
     use rexkit_block::{MouseKind, RexBlock};
 
     fn open_with(pane: &mut Spotify, source: Source, names: &[&str]) {

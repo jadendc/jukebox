@@ -59,6 +59,12 @@ local function show_cover(block, frame, path, key, at)
   return ok and columns ~= nil
 end
 
+-- The same for a small cover, which has a file of its own that never changes.
+local function show_thumb(block, frame, path, at)
+  local ok, columns = pcall(function() return kit.image(block, frame, path, at) end)
+  return ok and columns ~= nil
+end
+
 -- A line that starts with \1 marks the cover: how many of the next lines draw it with characters,
 -- the space for the picture, which cover it is and its file. It is never printed.
 local function draw_ops(frame, ops, block)
@@ -66,6 +72,11 @@ local function draw_ops(frame, ops, block)
   for _, op in ipairs(ops or {}) do
     local first = op.spans and op.spans[1] and op.spans[1].text or ""
     if first:sub(1, 1) == "\1" then
+      local tall, wide, file = first:match("^\1thumb (%d+) (%d+) (.+)$")
+      if file then
+        local place = { x = op.x, y = op.y, width = tonumber(wide), height = tonumber(tall) }
+        if show_thumb(block, frame, file, place) then skip = tonumber(tall) end
+      end
       local rows, width, height, key, path = first:match("^\1cover (%d+) (%d+) (%d+) (%S+) (.+)$")
       local at = path and { x = op.x, y = op.y, width = tonumber(width), height = tonumber(height) }
       if at and show_cover(block, frame, path, key, at) then skip = tonumber(rows) end
@@ -127,7 +138,7 @@ pub(crate) fn install(config_dir: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{cover, testing};
+    use crate::{cover, testing, thumbs};
     use rexkit_block::{generate_block_lua_with, generate_init_lua};
 
     #[test]
@@ -144,6 +155,8 @@ mod tests {
         assert!(block.contains(PICTURES));
         // Lua reads the marker that the pane writes.
         let marker = cover::MARKER.replace('\u{1}', "\\1");
+        assert!(block.contains(&format!("\"^{marker} ")));
+        let marker = thumbs::MARKER.replace('\u{1}', "\\1");
         assert!(block.contains(&format!("\"^{marker} ")));
     }
 

@@ -6,6 +6,7 @@
 use crate::{
     api::{About, Found, Page, Playback, Source},
     store::{self, Lock},
+    thumbs,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, fs};
@@ -130,6 +131,11 @@ impl Listing {
                 self.next = page.next;
                 // Only the first page brings it.
                 self.about = page.about.or_else(|| self.about.take());
+                if let (Some(Source::Album { .. }), Some(about)) = (&self.source, &self.about) {
+                    for row in self.rows.iter_mut().filter(|row| row.image.is_empty()) {
+                        row.image.clone_from(&about.image);
+                    }
+                }
                 self.problem = None;
             }
             Err(problem) => self.problem = Some(problem),
@@ -221,6 +227,7 @@ pub(crate) fn forget() {
     ] {
         let _ = fs::remove_file(store::path(name));
     }
+    thumbs::forget();
     store::remove_partial();
 }
 
@@ -236,6 +243,30 @@ mod tests {
         }
         let kept: Vec<&str> = queue.0.iter().map(|words| words[1].as_str()).collect();
         assert_eq!(kept, ["2", "3", "4"]);
+    }
+
+    #[test]
+    fn songs_of_an_album_get_its_picture_on_every_page() {
+        let mut listing = Listing {
+            source: Some(Source::Album {
+                uri: "a".to_owned(),
+                name: "A".to_owned(),
+            }),
+            ..Listing::default()
+        };
+        let page = |about| Page {
+            rows: vec![Found::default()],
+            about,
+            next: None,
+        };
+        let about = About {
+            image: "picture".to_owned(),
+            ..About::default()
+        };
+        listing.add(Ok(page(Some(about))));
+        listing.add(Ok(page(None)));
+        let images: Vec<_> = listing.rows.iter().map(|row| row.image.as_str()).collect();
+        assert_eq!(images, ["picture", "picture"]);
     }
 
     #[test]

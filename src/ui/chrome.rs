@@ -198,6 +198,13 @@ impl Spotify {
         }
     }
 
+    /// The address of the small cover in the bar, where it has room for one.
+    pub(super) fn bar_thumb(&self) -> Option<&str> {
+        let wide = self.size.0 >= NARROW && self.bar_rows(self.size) > 0;
+        let playback = self.report.playback.as_ref().filter(|_| wide)?;
+        Some(playback.thumb.as_str()).filter(|url| !url.is_empty())
+    }
+
     /// The buttons of the bar. They are on its first row.
     fn bar_buttons(&self, pane: u16) -> [(u16, &'static str, &'static str); 3] {
         transport(pane.saturating_sub(15), self.playing(), true)
@@ -238,7 +245,13 @@ impl Spotify {
         print_to(frame, (text_from, y + 1), end, &playback.artist, dim);
         let spans = progress_spans(progress, playback.duration_ms, length);
         frame.print(from, y + 1, spans);
-        if !playback.image.is_empty() {
+        let thumb = &playback.thumb;
+        let drawn = !thumb.is_empty()
+            && self
+                .thumbs()
+                .draw(frame, 3, y, thumb, self.marks_pictures());
+        // Until then, the big cover made small.
+        if !drawn && !playback.image.is_empty() {
             let cover = Cover::load();
             if cover.url == playback.image {
                 cover.draw_tiny(frame, 3, y);
@@ -266,7 +279,10 @@ impl Spotify {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{api::Found, soloist::Player, state::Listing, state::Report, testing};
+    use crate::{
+        api::Found, soloist::Player, state::Listing, state::Report, testing,
+        thumbs::tests as thumbs,
+    };
     use rexkit_block::{DrawOp, RexBlock};
 
     const SIZES: [u16; 5] = [100, 80, 60, 44, 30];
@@ -417,7 +433,7 @@ mod tests {
         ] {
             assert!(player.contains(says), "{says}");
         }
-        assert!(list.contains("▸ song") && list.contains("1:01 "));
+        assert!(list.contains("▸ ░░░░ Track 1") && list.contains("1:01 "));
     }
 
     #[test]
@@ -495,21 +511,174 @@ mod tests {
     fn the_list_pages_above_the_bar() {
         let mut pane = listed("b");
         pane.on_resize(80, 24);
-        // Rows 5 to 19 have songs, then an empty row, the bar, and the link.
-        assert_eq!(pane.page(), 15);
+        // Lines 5 to 19 have songs of two lines, then an empty row, the bar, and the link.
+        assert_eq!(pane.page(), 7);
         let text = dump(&frame(&pane, 80, 24));
         assert!(
-            text.contains("Track 14") && !text.contains("Track 15"),
+            text.contains("Track 6") && !text.contains("Track 7"),
             "{text}"
         );
         pane.on_key(testing::key("Pagedown"));
-        assert_eq!(pane.screen.list.selected, 15);
+        assert_eq!(pane.screen.list.selected, 7);
         // A click on the empty row or the bar chooses no song.
         let before = testing::started().len();
         for y in 20..23 {
             pane.on_mouse(testing::mouse(MouseKind::Down, 10, y));
         }
         assert_eq!(testing::started().len(), before);
+    }
+
+    /// The same list, with a small cover for each row and for what plays, the first ones kept.
+    fn covered(kept: usize) -> Spotify {
+        let mut pane = listed("b");
+        Listing::update(|listing| {
+            for (number, row) in listing.rows.iter_mut().enumerate() {
+                row.image = thumbs::url(number);
+                row.by = "Some Band".to_owned();
+                row.album = "Some Album".to_owned();
+                row.year = Some(1999);
+                row.duration_ms = 200_000;
+            }
+        });
+        Report::update(|report| {
+            if let Some(playback) = &mut report.playback {
+                playback.thumb = thumbs::url(1);
+            }
+        });
+        pane.report = Report::load();
+        for number in 0..kept {
+            thumbs::kept(&thumbs::url(number), true);
+        }
+        pane
+    }
+
+    fn asked() -> Vec<Vec<String>> {
+        let started = testing::started().into_iter();
+        started.filter(|words| words[0] == "thumbs").collect()
+    }
+
+    #[test]
+    fn asks_only_for_the_covers_on_screen_and_only_once() {
+        let mut pane = covered(2);
+        for _ in 0..3 {
+            pane.on_resize(100, 30);
+        }
+        // Ten rows and the bar, of which the first two and the bar's are kept.
+        let wanted: Vec<String> = (2..10).map(thumbs::url).collect();
+        assert_eq!(asked().len(), 1);
+        assert_eq!(asked()[0][1..], wanted);
+        // Scrolling asks for the new rows only.
+        pane.on_key(testing::key("Pagedown"));
+        pane.on_key(testing::key("Down"));
+        pane.on_resize(100, 30);
+        assert_eq!(asked()[1][1..], [thumbs::url(10), thumbs::url(11)]);
+        // Another list asks again for what failed.
+        Listing::update(|listing| listing.generation += 1);
+        pane.on_resize(100, 30);
+        assert_eq!(asked().len(), 3);
+        // A narrow pane shows none, and help covers them.
+        pane.on_resize(50, 30);
+        pane.on_key(testing::key("?"));
+        pane.on_resize(100, 30);
+        assert_eq!(asked().len(), 3);
+    }
+
+    #[test]
+    fn a_short_wide_pane_only_wants_the_cover_of_the_bar() {
+        let mut pane = covered(0);
+        pane.on_resize(80, 16);
+        assert_eq!(pane.page(), 7);
+        assert_eq!(asked()[0][1..], [thumbs::url(1)]);
+    }
+
+    #[test]
+    fn asks_for_the_covers_of_up_next() {
+        let mut pane = playing();
+        let rows = (0..5)
+            .map(|number| Found {
+                kind: "song".to_owned(),
+                image: thumbs::url(number),
+                ..Found::default()
+            })
+            .collect();
+        let after = "spotify:track:1".to_owned();
+        crate::state::UpNext { after, rows }.save();
+        pane.on_resize(100, 30);
+        pane.on_resize(100, 30);
+        assert_eq!(asked().len(), 1);
+        assert_eq!(asked()[0].len(), 4);
+        // One line each in a narrow pane.
+        pane.on_resize(50, 30);
+        assert_eq!(asked().len(), 1);
+    }
+
+    #[test]
+    fn prints_a_list_with_covers() {
+        let mut pane = covered(10);
+        pane.shows_pictures = true;
+        pane.on_resize(100, 30);
+        let drawn = frame(&pane, 100, 30);
+        let marks = drawn
+            .ops
+            .iter()
+            .filter(|op| text(op).starts_with(crate::thumbs::MARKER));
+        // Ten rows and the bar.
+        assert_eq!(marks.count(), 11);
+        // Without pictures there are only the characters, and no mark shows.
+        pane.shows_pictures = false;
+        let drawn = frame(&pane, 100, 30);
+        assert!(!drawn.ops.iter().any(|op| text(op).starts_with('\u{1}')));
+        assert_fits(&drawn);
+        let dumped = dump(&drawn);
+        println!("{dumped}");
+        assert!(dumped.contains("▀▀▀▀ Track 0"), "{dumped}");
+        assert!(dumped.contains("Some Band · Some Album · 1999"), "{dumped}");
+        assert!(!dumped.contains('░'), "{dumped}");
+    }
+
+    #[test]
+    fn a_click_on_either_line_chooses_the_row() {
+        for (y, chosen) in [(5, 0), (6, 0), (7, 1), (8, 1), (23, 9), (24, 9)] {
+            let mut pane = covered(0);
+            pane.on_resize(100, 30);
+            pane.on_mouse(testing::mouse(MouseKind::Down, 4, y));
+            // A click plays the row.
+            let played = testing::started().pop().unwrap_or_default();
+            let uri = format!("spotify:track:{chosen}");
+            assert_eq!(played.get(..2), Some(&["start".to_owned(), uri][..]), "{y}");
+        }
+        // The empty row above the bar is no song.
+        let mut pane = covered(0);
+        pane.on_resize(100, 31);
+        let before = testing::started().len();
+        pane.on_mouse(testing::mouse(MouseKind::Down, 4, 27));
+        assert_eq!(testing::started().len(), before);
+    }
+
+    #[test]
+    fn rows_of_two_lines_fit_and_select_both_lines() {
+        let mut pane = covered(3);
+        pane.shows_pictures = true;
+        for columns in [100, 80, 60] {
+            for height in 16..=34 {
+                pane.on_resize(columns, height);
+                let mut drawn = frame(&pane, columns, height);
+                drawn.ops.retain(|op| !text(op).starts_with('\u{1}'));
+                assert_fits(&drawn);
+            }
+        }
+        pane.on_resize(100, 30);
+        let filled: Vec<u16> = frame(&pane, 100, 30)
+            .ops
+            .iter()
+            .filter(|op| op.x == 8 && op.y >= 5)
+            .filter(|op| {
+                let style = op.spans[0].style.as_ref();
+                style.and_then(|style| style.bg.as_deref()) == Some(ACCENT)
+            })
+            .map(|op| op.y)
+            .collect();
+        assert_eq!(filled, [5, 6]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Lists of things to play (search results, the library, the queue).
 
-use super::{clean, player, send, Error, API};
+use super::{clean, player, send, thumb_url, Error, API};
 use crate::auth;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -98,6 +98,9 @@ pub(crate) struct About {
     pub(crate) year: Option<u16>,
     pub(crate) description: String,
     pub(crate) public: Option<bool>,
+    /// The album's smallest picture, which its songs don't come with.
+    #[serde(default)]
+    pub(crate) image: String,
 }
 
 /// A row of a list.
@@ -137,6 +140,9 @@ pub(crate) struct Found {
     /// Their name, which may have a comma in it, so it can't be cut out of `by`.
     #[serde(default)]
     pub(crate) artist_name: String,
+    /// The smallest picture: of the album, show or artist.
+    #[serde(default)]
+    pub(crate) image: String,
 }
 
 /// The rows above the playlists.
@@ -226,6 +232,11 @@ fn row(item: &Value) -> Option<Found> {
         album_uri: text(&album["uri"]),
         artist_uri: text(&item["artists"][0]["uri"]),
         artist_name: text(&item["artists"][0]["name"]),
+        image: thumb_url(if item["album"]["images"].is_array() {
+            &item["album"]["images"]
+        } else {
+            &item["images"]
+        }),
     })
 }
 
@@ -357,6 +368,7 @@ fn about(source: &Source) -> Option<About> {
         year: year(&body),
         description: text(&body["description"]),
         public: body["public"].as_bool(),
+        image: thumb_url(&body["images"]),
     })
 }
 
@@ -495,6 +507,32 @@ mod tests {
     use super::*;
     use crate::testing;
     use serde_json::json;
+
+    #[test]
+    fn each_row_has_the_smallest_picture_of_spotifys_own() {
+        let images = json!([
+            { "url": "https://i.scdn.co/image/large", "width": 640 },
+            { "url": "https://i.scdn.co/image/small", "width": 64 },
+            { "url": "https://mosaic.scdn.co/64/a", "width": 10 },
+        ]);
+        let unsized_ones = json!([
+            { "url": "https://i.scdn.co/image/large" },
+            { "url": "https://i.scdn.co/image/small" },
+        ]);
+        for item in [
+            json!({ "uri": "u", "type": "track", "album": { "images": images } }),
+            json!({ "uri": "u", "type": "album", "images": images }),
+            json!({ "uri": "u", "type": "show", "images": unsized_ones }),
+        ] {
+            let found = row(&item);
+            assert_eq!(
+                found.map(|found| found.image).as_deref(),
+                Some("https://i.scdn.co/image/small")
+            );
+        }
+        let none = row(&json!({ "uri": "u", "type": "device" }));
+        assert_eq!(none.map(|found| found.image).as_deref(), Some(""));
+    }
 
     #[test]
     fn an_album_tells_its_year_and_names_its_songs() {
