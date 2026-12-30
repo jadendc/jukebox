@@ -77,7 +77,7 @@ impl Spotify {
     }
 
     /// Plays the row, whatever it is.
-    fn play_selected(&mut self) {
+    pub(super) fn play_selected(&mut self) {
         let listing = self.listing();
         if matches!(listing.source, Some(Source::AddTo { .. })) {
             return self.choose();
@@ -119,7 +119,8 @@ impl Spotify {
                 .collect();
             let uris = uris.join(",");
             let from = found.resume_ms.to_string();
-            self.show_picked(found);
+            // Sent without their albums, so those are not what plays.
+            self.show_within(found);
             match listing.source {
                 // Has a context of its own, in Spotify's order only.
                 Some(Source::Liked) if !self.screen.reordered() => {
@@ -471,6 +472,21 @@ mod tests {
         let mut pane = showing(playlist(), vec![within]);
         press(&mut pane, &["p"]);
         assert!(done()[1].starts_with("start spotify:track:3 spotify:playlist:p 7"));
+    }
+
+    #[test]
+    fn play_in_the_menu_of_a_row_plays_as_a_click_on_it_does() {
+        let in_album = Found {
+            context: Some("spotify:album:a".to_owned()),
+            ..song("1")
+        };
+        let mut pane = showing(Source::Liked, vec![in_album]);
+        press(&mut pane, &[".", "Enter"]);
+        assert!(
+            done()[0].starts_with("liked spotify:track:1"),
+            "{:?}",
+            done()
+        );
     }
 
     #[test]

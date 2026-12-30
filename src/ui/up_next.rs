@@ -405,7 +405,12 @@ impl Spotify {
             let next = self.up_next.get(self.one_shot, UpNext::load);
             let rows = next.window.rows.iter().chain(&next.rows);
             let row = rows.into_iter().find(|row| row.uri == clicked.uri);
-            self.show_picked(row.unwrap_or(clicked));
+            let row = row.unwrap_or(clicked);
+            if matches!(place, Place::Beyond) {
+                self.show_picked(row);
+            } else {
+                self.show_within(row);
+            }
         }
         match place {
             Place::Now => {}
@@ -692,6 +697,28 @@ mod tests {
                 assert!(Listing::load().loading);
             }
         }
+    }
+
+    #[test]
+    fn a_jump_to_a_song_of_liked_songs_stays_in_them() {
+        let liked = "spotify:user:me:collection";
+        let mut pane = playing(100, 30);
+        report(|report| {
+            if let Some(now) = &mut report.playback {
+                liked.clone_into(&mut now.context);
+            }
+        });
+        pane.report = Report::load();
+        queued("spotify:track:1", 3);
+        let mut next = UpNext::load();
+        liked.clone_into(&mut next.context);
+        for row in &mut next.rows {
+            row.context = Some("spotify:album:a".to_owned());
+        }
+        assert!(store::write(&store::path("upnext.json"), &next).is_ok());
+        pane.on_mouse(testing::mouse(MouseKind::Down, 10, 23));
+        let context = Report::load().playback.map(|now| now.context);
+        assert_eq!(context.as_deref(), Some(liked));
     }
 
     #[test]

@@ -127,6 +127,17 @@ impl Spotify {
         })
     }
 
+    /// Whether `uri` is the selected row of the list that shows.
+    fn is_selected(&self, uri: &str) -> bool {
+        if self.screen.view != View::List {
+            return false;
+        }
+        let listing = self.listing();
+        let shown = super::view::visible(&listing, &self.screen);
+        let at = shown.get(self.screen.list.selected);
+        at.is_some_and(|&at| listing.rows[at].uri == uri)
+    }
+
     /// Opens the menu of `item`.
     pub(super) fn menu_of(&mut self, item: Found, playlist: String) {
         if !item.uri.starts_with("spotify:") {
@@ -235,6 +246,10 @@ impl Spotify {
         let link = desktop::link(&item.uri).unwrap_or_default();
         let podcast = item.album_uri.starts_with("spotify:show:");
         match act {
+            // The song that plays starts over where it is, and the selected row plays as a click
+            // on it does: both stay in their list, not the song's album.
+            Act::Play if item.uri == self.uri() => self.jump_to(&[&item.uri]),
+            Act::Play if self.is_selected(&item.uri) => self.play_selected(),
             Act::Play => {
                 if matches!(item.kind.as_str(), "song" | "episode") {
                     self.show_picked(&item);
@@ -484,7 +499,7 @@ mod tests {
         assert!(testing::screen(&pane).contains("Open in browser"));
         click_on(&mut pane, "Open in browser");
         let done = started().join("\n");
-        for words in ["start spotify:track:t", "save ", "queue ", "open-url "] {
+        for words in ["jump spotify:track:t", "save ", "queue ", "open-url "] {
             assert!(done.contains(words), "{words}: {done}");
         }
         // A show's episode goes to the show, and a playlist is followed only on a second choice.

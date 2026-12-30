@@ -515,6 +515,15 @@ impl Spotify {
         self.report = Report::update(|report| report.pick(song, now));
     }
 
+    /// `show_picked` for a song of what plays, which stays what it plays within. A row names its
+    /// album, and `jump` would take that for what plays and leave the list.
+    fn show_within(&mut self, row: &Found) {
+        self.show_picked(&Found {
+            context: None,
+            ..row.clone()
+        });
+    }
+
     /// Plays the first of `uris`, songs of what plays next, with the others after it.
     fn jump_to(&mut self, uris: &[&str]) {
         self.start(&["jump", &uris.join(",")]);
