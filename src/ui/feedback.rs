@@ -56,11 +56,27 @@ impl Spotify {
         self.say(says);
     }
 
+    /// How long Spotify has asked to be left alone, when that is long enough to tell.
+    pub(super) fn limited(&self) -> Option<String> {
+        let left = self.report.wait_until_ms.saturating_sub(now_ms()) / 60_000;
+        let time = match (left / 60, left % 60) {
+            (0, 0) => return None,
+            (0, minutes) => format!("{minutes} min"),
+            (hours, minutes) => format!("{hours} h {minutes} min"),
+        };
+        Some(format!(
+            "Spotify limits requests: queue and lists back in {time}."
+        ))
+    }
+
     /// What just happened, or else what went wrong, with what can be done about that.
     pub(super) fn said(&self) -> Option<String> {
         let report = &self.report;
         if let Some(note) = &report.note {
             return Some(note.clone());
+        }
+        if let Some(limited) = self.limited() {
+            return Some(limited);
         }
         let problem = report.problem.as_ref()?;
         if report.failures == 0 {
@@ -186,6 +202,19 @@ mod tests {
         let y = frame.ops.iter().find(says).map_or(0, |op| op.y);
         pane.on_mouse(testing::mouse(MouseKind::Down, 40, y));
         assert_eq!(testing::started(), [["poll"]]);
+    }
+
+    #[test]
+    fn says_how_long_spotify_asked_to_wait() {
+        let mut pane = testing::pane();
+        pane.report.wait_until_ms = now_ms() + 30_000;
+        assert_eq!(pane.limited(), None);
+        pane.report.wait_until_ms = now_ms() + 5 * 60_000 + 500;
+        assert!(pane.said().is_some_and(|s| s.contains("back in 5 min")));
+        pane.report.wait_until_ms = now_ms() + 330 * 60_000 + 500;
+        assert!(pane
+            .said()
+            .is_some_and(|s| s.contains("back in 5 h 30 min")));
     }
 
     #[test]

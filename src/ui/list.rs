@@ -395,12 +395,11 @@ impl Spotify {
         }
         // Where the rows would be. The type tabs of a search stay, to look for another.
         if empty && listing.source.is_some() && !listing.loading && listing.problem.is_none() {
-            let says = if search {
-                "Nothing here."
-            } else {
-                "Nothing here. / searches."
-            };
-            line(frame, 3, rows_from, says, dim.clone());
+            let says = self.limited().unwrap_or_else(|| {
+                let hint = if search { "" } else { " / searches." };
+                format!("Nothing here.{hint}")
+            });
+            line(frame, 3, rows_from, &says, dim.clone());
         }
 
         let page = self.page_of(&listing, &rows);
