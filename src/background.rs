@@ -6,7 +6,7 @@
 use crate::{
     api::{self, Error, Playback, Source},
     cover, desktop, live, lyrics, sleep, soloist,
-    state::{Listing, Queue, Report},
+    state::{Listing, Queue, Report, ALL},
     store::{now_ms, Lock},
     sys,
 };
@@ -314,14 +314,22 @@ fn reload(before: &Listing) {
     });
 }
 
+/// Loads the rows from `offset`, and the pages after them while the pane wants them all.
 fn list(source: &Source, offset: u32) {
-    let answer = api::list(source, offset).map_err(|err| err.to_string());
-    Listing::update(|listing| {
-        // Another list may have been opened meanwhile.
-        if listing.source.as_ref() == Some(source) {
-            listing.add(answer);
-        }
-    });
+    let mut from = Some(offset);
+    while let Some(offset) = from.take() {
+        let answer = api::list(source, offset).map_err(|err| err.to_string());
+        Listing::update(|listing| {
+            // Another list may have been opened meanwhile.
+            if listing.source.as_ref() == Some(source) {
+                listing.add(answer);
+                if listing.all && listing.problem.is_none() && listing.rows.len() < ALL {
+                    from = listing.next;
+                    listing.loading = from.is_some();
+                }
+            }
+        });
+    }
 }
 
 #[cfg(test)]

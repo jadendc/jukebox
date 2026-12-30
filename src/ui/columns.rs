@@ -1,15 +1,120 @@
-//! The columns of a row.
+//! The columns of a row: kind, title, by, year and time, as many as the pane's width allows.
 
 use crate::api::Found;
+use rexkit_block::widgets::{truncate, width};
 
-/// The text of a row, to be cut to the pane's width.
-pub(super) fn row(found: &Found) -> String {
+/// The pane widths from which there is room for more columns.
+pub(super) const NARROW: u16 = 44;
+const MEDIUM: u16 = 60;
+const WIDE: u16 = 80;
+
+const KIND: usize = 9;
+const YEAR: usize = 4;
+/// As in `1:02:03`.
+const TIME: usize = 7;
+
+/// `text` cut or filled to `cells` as a terminal shows them.
+fn pad(text: &str, cells: usize) -> String {
+    let mut out = truncate(text, cells);
+    let room = cells.saturating_sub(width(&out));
+    out.extend(std::iter::repeat_n(' ', room));
+    out
+}
+
+fn time(ms: u64) -> String {
+    let seconds = ms / 1000;
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    match (ms, hours) {
+        (0, _) => String::new(),
+        (_, 0) => format!("{minutes}:{seconds:02}"),
+        _ => format!("{hours}:{minutes:02}:{seconds:02}"),
+    }
+}
+
+/// The text of a row in a pane this wide.
+pub(super) fn row(found: &Found, pane: u16) -> String {
+    // As much as the list leaves at both sides.
+    let cells = usize::from(pane.saturating_sub(4));
     let Found { kind, name, by, .. } = found;
     if kind.is_empty() {
-        format!("▸ {name}")
-    } else if by.is_empty() {
-        format!("{kind:<9}{name}")
+        return pad(&format!("▸ {name}"), cells);
+    }
+    if pane < NARROW {
+        return pad(name, cells);
+    }
+    let time = format!("{:>TIME$}", time(found.duration_ms));
+    if pane < MEDIUM {
+        let text = if by.is_empty() {
+            name.clone()
+        } else {
+            format!("{name} · {by}")
+        };
+        return format!("{} {time}", pad(&text, cells.saturating_sub(TIME + 1)));
+    }
+    let year = if pane < WIDE {
+        String::new()
     } else {
-        format!("{kind:<9}{name} · {by}")
+        let year = found.year.map_or_else(String::new, |year| year.to_string());
+        format!("  {year:<YEAR$}")
+    };
+    // The title and who it is by share what the others leave, with two spaces between.
+    let shared = cells.saturating_sub(KIND + 2 + year.len() + 1 + TIME);
+    let by_cells = shared * 2 / 5;
+    format!(
+        "{}{}  {}{year} {time}",
+        pad(kind, KIND),
+        pad(name, shared - by_cells),
+        pad(by, by_cells),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song() -> Found {
+        Found {
+            kind: "song".to_owned(),
+            name: "日本語の歌".to_owned(),
+            by: "Band".to_owned(),
+            year: Some(1997),
+            duration_ms: 65_000,
+            ..Found::default()
+        }
+    }
+
+    #[test]
+    fn narrower_panes_drop_columns() {
+        for pane in [100, 80, 79, 60, 59, 44, 43, 20] {
+            let text = row(&song(), pane);
+            assert_eq!(width(&text), usize::from(pane) - 4, "{pane}: {text:?}");
+            assert_eq!(text.starts_with("song "), pane >= 60, "{pane}");
+            assert_eq!(text.contains("1997"), pane >= 80, "{pane}");
+            assert_eq!(text.ends_with("1:05"), pane >= 44, "{pane}");
+            assert_eq!(text.contains(" · Band"), (44..60).contains(&pane), "{pane}");
+        }
+    }
+
+    #[test]
+    fn long_and_missing_values_keep_the_columns_in_place() {
+        let long = Found {
+            name: "語".repeat(80),
+            duration_ms: 3_723_000,
+            ..song()
+        };
+        let text = row(&long, 80);
+        assert_eq!(width(&text), 76);
+        assert!(text.contains('…') && text.ends_with("1997 1:02:03"));
+        let bare = Found {
+            kind: "artist".to_owned(),
+            name: "A".to_owned(),
+            ..Found::default()
+        };
+        assert_eq!(row(&bare, 50).trim_end(), "A");
+        let part = Found {
+            name: "Liked".to_owned(),
+            ..Found::default()
+        };
+        assert_eq!(row(&part, 80).trim_end(), "▸ Liked");
     }
 }

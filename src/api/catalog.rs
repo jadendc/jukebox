@@ -557,4 +557,131 @@ mod tests {
             ("playlist", "O")
         );
     }
+
+    fn asked(at: usize) -> String {
+        testing::requests()[at].url.replace(API, "")
+    }
+
+    #[test]
+    fn each_list_asks_its_own_address() {
+        testing::login();
+        let uri = || "spotify:x:i".to_owned();
+        let lists = [
+            (Source::SavedAlbums, "/me/albums?limit=50&offset=5"),
+            (Source::TopSongs, "/me/top/tracks?limit=50&offset=5"),
+            (Source::TopArtists, "/me/top/artists?limit=50&offset=5"),
+            (Source::Episodes, "/me/episodes?limit=50&offset=5"),
+            (Source::Podcasts, "/me/shows?limit=50&offset=5"),
+            (Source::Audiobooks, "/me/audiobooks?limit=50&offset=5"),
+            (
+                Source::AddTo { uri: uri() },
+                "/me/playlists?limit=50&offset=5",
+            ),
+            (Source::Liked, "/me/tracks?limit=50&offset=5"),
+            (Source::Library, "/me/playlists?limit=50&offset=5"),
+            (Source::Queue, "/me/player/queue"),
+            (Source::Recent, "/me/player/recently-played?limit=50"),
+            (
+                Source::Search {
+                    query: "a b".to_owned(),
+                    tab: Tab::Songs,
+                },
+                "/search?type=track&limit=10&offset=5&q=a%20b",
+            ),
+        ];
+        for (at, (source, url)) in lists.into_iter().enumerate() {
+            testing::reply(200, "{}");
+            assert!(list(&source, 5).is_ok());
+            assert_eq!(asked(at), url);
+        }
+        assert!(list(&Source::Liked, 0).is_err());
+    }
+
+    #[test]
+    fn each_tab_asks_for_one_type() {
+        for (tab, types) in [
+            (Tab::Albums, "album"),
+            (Tab::Artists, "artist"),
+            (Tab::Playlists, "playlist"),
+            (Tab::Podcasts, "show"),
+            (Tab::Episodes, "episode"),
+            (Tab::Audiobooks, "audiobook"),
+        ] {
+            assert_eq!(tab.types(), types);
+        }
+        assert_eq!(Tab::All.types().split(',').count(), 7);
+    }
+
+    #[test]
+    fn the_first_pages_bring_what_spotify_leaves_out() {
+        testing::login();
+        let episode = r#"{"items":[{"type":"episode","uri":"spotify:episode:1"}]}"#;
+        testing::reply(200, episode);
+        let source = Source::Podcast {
+            uri: "spotify:show:s".to_owned(),
+            name: "Show".to_owned(),
+        };
+        let page = list(&source, 0).unwrap_or_default();
+        assert_eq!(page.rows[0].album, "Show");
+
+        testing::reply(
+            200,
+            r#"{"items":[{"type":"chapter","uri":"spotify:chapter:1"}]}"#,
+        );
+        let source = Source::Audiobook {
+            uri: "spotify:audiobook:b".to_owned(),
+            name: "Book".to_owned(),
+        };
+        let page = list(&source, 0).unwrap_or_default();
+        assert_eq!(page.rows[0].context.as_deref(), Some("spotify:audiobook:b"));
+
+        testing::reply(
+            200,
+            r#"{"items":[{"item":{"type":"track","uri":"spotify:track:1"}}]}"#,
+        );
+        testing::reply(200, r#"{"description":"D","public":true}"#);
+        let source = Source::Playlist {
+            uri: "spotify:playlist:p".to_owned(),
+            name: "P".to_owned(),
+        };
+        let page = list(&source, 0).unwrap_or_default();
+        let told = page.about.unwrap_or_default();
+        assert_eq!((told.description.as_str(), told.public), ("D", Some(true)));
+        assert_eq!(page.rows[0].context.as_deref(), Some("spotify:playlist:p"));
+
+        testing::reply(200, r#"{"items":[]}"#);
+        let source = Source::Artist {
+            uri: "spotify:artist:a".to_owned(),
+            name: "Who".to_owned(),
+        };
+        let page = list(&source, 0).unwrap_or_default();
+        assert_eq!(page.rows[0].name, "Who");
+        assert_eq!(about(&source), None);
+    }
+
+    #[test]
+    fn follows_the_cursor_to_every_followed_artist() {
+        testing::login();
+        let artist = r#"{"type":"artist","uri":"spotify:artist:a"}"#;
+        testing::reply(
+            200,
+            &format!(r#"{{"artists":{{"items":[{artist}],"cursors":{{"after":"a"}}}}}}"#),
+        );
+        testing::reply(200, &format!(r#"{{"artists":{{"items":[{artist}]}}}}"#));
+        let page = list(&Source::FollowedArtists, 0).unwrap_or_default();
+        assert_eq!(page.rows.len(), 2);
+        assert!(asked(1).ends_with("&after=a"));
+    }
+
+    #[test]
+    fn devices_are_rows_with_their_ids() {
+        testing::login();
+        testing::reply(
+            200,
+            r#"{"devices":[{"id":"d","name":"Desk","is_active":true}]}"#,
+        );
+        let page = list(&Source::Devices, 0).unwrap_or_default();
+        let row = &page.rows[0];
+        assert_eq!((row.uri.as_str(), row.by.as_str()), ("d", "playing here"));
+    }
 }

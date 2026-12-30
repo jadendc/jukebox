@@ -15,7 +15,7 @@ mod tabs;
 mod view;
 
 use crate::{
-    api::{Playback, Source},
+    api::{Playback, Source, Tab},
     auth, background, sleep,
     soloist::Player,
     state::{Listing, Queue, Report},
@@ -77,6 +77,9 @@ struct Screen {
     /// Only rows with this text show.
     #[serde(default)]
     filter: TextInput,
+    /// The type of search result asked for.
+    #[serde(default)]
+    tab: Tab,
     /// Whether the help screen is over the view.
     #[serde(default)]
     help: bool,

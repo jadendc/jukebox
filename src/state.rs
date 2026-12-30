@@ -67,6 +67,9 @@ impl Report {
     }
 }
 
+/// The most rows loaded to sort or filter a list.
+pub(crate) const ALL: usize = 500;
+
 /// The list on screen.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Listing {
@@ -83,6 +86,9 @@ pub(crate) struct Listing {
     /// About the album or playlist that the rows are of.
     #[serde(default)]
     pub(crate) about: Option<About>,
+    /// Every page is wanted, to sort or filter them.
+    #[serde(default)]
+    pub(crate) all: bool,
 }
 
 impl Listing {

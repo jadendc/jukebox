@@ -1,12 +1,17 @@
 //! Lists of things to play, and the search box above search results.
 
-use super::{columns, line, view::visible, Mode, Spotify, View, ACCENT};
+use super::{
+    columns, line,
+    view::{count, visible},
+    Mode, Spotify, View, ACCENT,
+};
 use crate::{
-    api::{Source, Tab},
-    state::Listing,
+    api::{About, Source, Tab},
+    desktop,
+    state::{Listing, ALL},
 };
 use rexkit_block::{
-    widgets::{truncate, List},
+    widgets::{truncate, width, List},
     Frame, KeyEvent, MouseEvent, Span, Style,
 };
 
@@ -24,6 +29,8 @@ impl Spotify {
         self.show(View::List);
         self.screen.mode = Mode::Search;
         self.screen.trail.clear();
+        self.screen.tab = Tab::default();
+        self.unsorted();
         Listing::default().save();
     }
 
@@ -41,8 +48,10 @@ impl Spotify {
         };
         self.screen.list = List::default();
         self.screen.added.clear();
-        if let Source::Search { query, .. } = &source {
+        self.unsorted();
+        if let Source::Search { query, tab } = &source {
             self.screen.input.set(query.clone());
+            self.screen.tab = *tab;
         }
         Listing {
             source: Some(source.clone()),
@@ -62,7 +71,7 @@ impl Spotify {
         }
     }
 
-    fn load_rows(&mut self, source: &Source, offset: u32) {
+    pub(super) fn load_rows(&mut self, source: &Source, offset: u32) {
         // Saved first, so that a second key doesn't ask again.
         Listing::update(|listing| listing.loading = true);
         if let Ok(source) = serde_json::to_string(source) {
@@ -72,6 +81,9 @@ impl Spotify {
 
     /// Asks for more rows once the last one is selected.
     fn load_more(&mut self, listing: &Listing) {
+        if self.screen.reordered() && listing.rows.len() >= ALL {
+            return;
+        }
         let at_end = self.screen.list.selected + 1 >= visible(listing, &self.screen).len();
         if let (true, false, Some(source), Some(next)) =
             (at_end, listing.loading, &listing.source, listing.next)
@@ -91,42 +103,27 @@ impl Spotify {
         let listing = Listing::load();
 
         let typing = !matches!(self.screen.mode, Mode::Browse);
-        let help = if matches!(self.screen.mode, Mode::Search) {
-            "enter to search · esc to go back"
-        } else if listing.source == Some(Source::Devices) {
-            "enter plays there · esc back"
-        } else {
-            match listing.source {
-                Some(Source::Library) => {
-                    "enter opens · c new playlist · m rename · f remove · esc back"
-                }
-                Some(Source::Playlist { .. }) => {
-                    "enter plays · i add to · x remove · [ ] move · f save"
-                }
-                Some(Source::AddTo { .. }) => "enter adds it there · esc back",
-                _ => "enter opens · p plays · e queues · f saves · i add to · esc back",
-            }
-        };
-        let (title, help) = heading.unwrap_or_else(|| (self.title(&listing, cells), help));
+        let (title, help) = heading.unwrap_or_else(|| {
+            let help = self.hints(listing.source.as_ref());
+            (self.title(&listing, cells), help)
+        });
         frame.print(3, 1, title);
         line(frame, 3, 2, help, dim.clone());
 
-        let status = match &listing {
-            Listing { source: None, .. } => "",
-            Listing { loading: true, .. } => "loading…",
-            Listing {
-                problem: Some(problem),
-                ..
-            } => problem,
-            Listing { rows, .. } if rows.is_empty() => "Nothing here.",
-            Listing {
-                note: Some(note), ..
-            } => note,
-            _ => "from Spotify",
-        };
-        line(frame, 3, 3, status, dim);
-
         let rows = visible(&listing, &self.screen);
+        let search = matches!(listing.source, None | Some(Source::Search { .. }));
+        let empty = listing.rows.is_empty();
+        match self.status(&listing, rows.len()) {
+            Some(status) => frame.print(3, 3, status),
+            None if search => frame.print(3, 3, self.tab_bar(cells)),
+            None if empty => line(frame, 3, 3, "Nothing here.", dim.clone()),
+            None => {}
+        }
+        // The tabs stay, to look for another type.
+        if search && empty && listing.source.is_some() && !listing.loading {
+            line(frame, 3, ROWS_FROM, "Nothing here.", dim.clone());
+        }
+
         let shown = self.screen.list.visible(rows.len(), self.page());
         // The list may have become shorter.
         let selected = self.screen.list.selected.min(rows.len().saturating_sub(1));
@@ -136,8 +133,71 @@ impl Spotify {
             } else {
                 Style::plain()
             };
-            let text = columns::row(&listing.rows[rows[at]]);
+            let text = columns::row(&listing.rows[rows[at]], frame.width);
             frame.print_styled(3, row, truncate(&text, cells), style);
+        }
+
+        let footer = if frame.width < columns::NARROW {
+            "Spotify".to_owned()
+        } else {
+            let link = format!("[{}]", desktop::label());
+            let full = format!("Content from Spotify   {link}");
+            if width(&full) <= cells {
+                full
+            } else {
+                link
+            }
+        };
+        line(frame, 3, frame.height.saturating_sub(1), &footer, dim);
+    }
+
+    /// The keys that work here.
+    const fn hints(&self, source: Option<&Source>) -> &'static str {
+        match (&self.screen.mode, source) {
+            (Mode::Search, _) => "enter to search · tab type · esc to go back",
+            (Mode::Filter, _) => "enter keeps the filter · esc clears it",
+            (_, Some(Source::Devices)) => "enter plays there · esc back",
+            (_, Some(Source::AddTo { .. })) => "enter adds it there · v filter · esc back",
+            (_, Some(Source::Library)) => {
+                "enter opens · c new playlist · m edit · f remove · s sort · v filter"
+            }
+            (_, Some(Source::Playlist { .. })) => {
+                "enter plays · i add to · x remove · [ ] move · f save · s sort · v filter"
+            }
+            _ => "enter opens · p plays · e queues · f saves · a album · t artist · ? more",
+        }
+    }
+
+    /// What goes above the rows. `None` when there is nothing to say.
+    fn status(&self, listing: &Listing, shown: usize) -> Option<Vec<Span>> {
+        let dim = Style::plain().dim();
+        let text = |text: &str| Some(vec![Span::styled(text, dim.clone())]);
+        if matches!(self.screen.mode, Mode::Filter) {
+            let mut spans = vec![Span::styled("filter: ", Style::plain().fg(ACCENT))];
+            let (rows, at) = self.screen.filter.rows(usize::MAX);
+            spans.extend(rows.into_iter().nth(at).unwrap_or_default());
+            let loading = if listing.loading {
+                " · loading…"
+            } else {
+                ""
+            };
+            let count = format!(" · {}{loading}", count(listing, shown));
+            spans.push(Span::styled(count, dim));
+            return Some(spans);
+        }
+        match listing {
+            Listing { source: None, .. } => None,
+            Listing { loading: true, .. } => text("loading…"),
+            Listing {
+                problem: Some(problem),
+                ..
+            } => text(problem),
+            Listing { rows, .. } if rows.is_empty() => None,
+            Listing {
+                note: Some(note), ..
+            } => text(note),
+            _ if self.screen.reordered() => text(&self.summary(listing, shown)),
+            _ => None,
         }
     }
 
@@ -177,7 +237,17 @@ impl Spotify {
                 return title;
             }
         };
-        vec![Span::styled(truncate(name, cells), green)]
+        let year = match (&listing.source, &listing.about) {
+            (
+                Some(Source::Album { .. }),
+                Some(About {
+                    year: Some(year), ..
+                }),
+            ) => format!(" · {year}"),
+            _ => String::new(),
+        };
+        let name = truncate(name, cells.saturating_sub(width(&year)));
+        vec![Span::styled(name + &year, green)]
     }
 
     /// Whether `what` was asked for twice in a row. The first time, says so.
@@ -240,22 +310,22 @@ impl Spotify {
     }
 
     fn submit_search(&mut self) {
+        if !self.screen.input.text().trim().is_empty() {
+            self.screen.mode = Mode::Browse;
+            self.load_search();
+        }
+    }
+
+    /// Loads what was typed, for the type of the tab. It goes on the trail, so that Esc comes back
+    /// to it from what is opened there.
+    pub(super) fn load_search(&mut self) {
         let query = self.screen.input.text().trim().to_owned();
         if query.is_empty() {
             return;
         }
-        self.screen.mode = Mode::Browse;
-        self.screen.list = List::default();
-        let source = Source::Search {
-            query,
-            tab: Tab::default(),
-        };
-        Listing {
-            source: Some(source.clone()),
-            ..Listing::default()
-        }
-        .save();
-        self.load_rows(&source, 0);
+        let tab = self.screen.tab;
+        self.screen.trail = vec![Source::Search { query, tab }];
+        self.load_top();
     }
 }
 
@@ -263,7 +333,7 @@ impl Spotify {
 mod tests {
     use super::*;
     use crate::{api::Found, testing};
-    use rexkit_block::RexBlock;
+    use rexkit_block::{MouseKind, RexBlock};
 
     fn open_with(pane: &mut Spotify, source: Source, names: &[&str]) {
         pane.open(source);
@@ -336,5 +406,134 @@ mod tests {
         again.on_init(block.save_state());
         assert_eq!(again.screen.input.text(), "np d");
         assert!(matches!(again.screen.mode, Mode::Search));
+    }
+
+    fn press(pane: &mut Spotify, keys: &[&str]) {
+        for key in keys {
+            pane.on_key(testing::key(key));
+        }
+    }
+
+    fn drawn(pane: &Spotify, columns: u16) -> String {
+        let mut frame = Frame::new(columns, 24);
+        pane.render(&mut frame);
+        frame
+            .ops
+            .iter()
+            .flat_map(|op| op.spans.iter().map(|span| span.text.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn an_album_shows_its_year_and_credits_spotify() {
+        let mut pane = testing::pane();
+        let source = Source::Album {
+            uri: "spotify:album:a".to_owned(),
+            name: "Name".to_owned(),
+        };
+        open_with(&mut pane, source, &["x"]);
+        Listing::update(|listing| {
+            listing.about = Some(About {
+                year: Some(1997),
+                ..About::default()
+            });
+        });
+        let text = testing::screen(&pane);
+        assert!(text.contains("Name · 1997"));
+        assert!(text.contains("Content from Spotify   [GET SPOTIFY FREE]"));
+        assert!(drawn(&pane, 44).contains("[GET SPOTIFY FREE]"));
+        assert!(!drawn(&pane, 44).contains("Content from"));
+        let narrow = drawn(&pane, 40);
+        assert!(narrow.ends_with("Spotify") && !narrow.contains("[GET"));
+    }
+
+    #[test]
+    fn each_list_has_its_name_and_hints() {
+        let mut pane = testing::pane();
+        let named = |name: &str| (format!("spotify:x:{name}"), name.to_owned());
+        let (uri, name) = named("Mine");
+        for (source, title, hint) in [
+            (Source::Library, "Your library", "c new playlist"),
+            (Source::Liked, "Liked Songs", "a album"),
+            (Source::SavedAlbums, "Saved albums", "p plays"),
+            (Source::FollowedArtists, "Followed artists", "p plays"),
+            (Source::Recent, "Recently played", "p plays"),
+            (Source::TopSongs, "Your top songs", "p plays"),
+            (Source::TopArtists, "Your top artists", "p plays"),
+            (Source::Episodes, "Saved episodes", "p plays"),
+            (Source::Podcasts, "Podcasts", "p plays"),
+            (Source::Audiobooks, "Audiobooks", "p plays"),
+            (Source::Queue, "Up next", "p plays"),
+            (Source::Devices, "Devices", "enter plays there"),
+            (
+                Source::AddTo { uri: uri.clone() },
+                "Add to which playlist?",
+                "adds it",
+            ),
+            (Source::Playlist { uri, name }, "Mine", "[ ] move"),
+        ] {
+            pane.open(source);
+            let text = testing::screen(&pane);
+            assert!(text.contains(title) && text.contains(hint), "{text}");
+        }
+    }
+
+    #[test]
+    fn says_what_the_list_is_doing() {
+        let mut pane = testing::pane();
+        open_with(&mut pane, Source::Liked, &[]);
+        assert!(testing::screen(&pane).contains("Nothing here."));
+        Listing::update(|listing| listing.problem = Some("broken".to_owned()));
+        assert!(testing::screen(&pane).contains("broken"));
+        Listing::update(|listing| listing.loading = true);
+        assert!(testing::screen(&pane).contains("loading…"));
+        open_with(&mut pane, Source::Liked, &["a"]);
+        Listing::update(|listing| listing.note = Some("Saved.".to_owned()));
+        assert!(testing::screen(&pane).contains("Saved."));
+    }
+
+    #[test]
+    fn the_wheel_and_clicks_reach_the_rows() {
+        let mut pane = testing::pane();
+        open_with(&mut pane, Source::Library, &["a", "b"]);
+        pane.on_mouse(testing::mouse(MouseKind::ScrollDown, 3, ROWS_FROM));
+        assert_eq!(pane.screen.list.selected, 1);
+        pane.on_mouse(testing::mouse(MouseKind::Down, 3, ROWS_FROM));
+        assert!(testing::screen(&pane).contains('a'));
+        assert!(matches!(
+            pane.screen.trail.last(),
+            Some(Source::Playlist { .. })
+        ));
+    }
+
+    #[test]
+    fn the_last_row_asks_for_more() {
+        let mut pane = testing::pane();
+        open_with(&mut pane, Source::Liked, &["a"]);
+        Listing::update(|listing| listing.next = Some(50));
+        press(&mut pane, &["Down"]);
+        assert_eq!(testing::started().len(), 2);
+        assert_eq!(testing::started()[1][2], "50");
+    }
+
+    #[test]
+    fn esc_returns_from_an_album_to_the_search_that_found_it() {
+        let mut pane = testing::pane();
+        press(&mut pane, &["/", "Enter", "q", "Enter"]);
+        Listing::update(|listing| {
+            listing.loading = false;
+            listing.rows = vec![Found {
+                kind: "album".to_owned(),
+                uri: "spotify:album:a".to_owned(),
+                ..Found::default()
+            }];
+        });
+        press(&mut pane, &["Enter", "Esc"]);
+        assert!(matches!(
+            Listing::load().source,
+            Some(Source::Search { .. })
+        ));
+        press(&mut pane, &["Esc"]);
+        assert_eq!(pane.screen.view, View::Player);
     }
 }
