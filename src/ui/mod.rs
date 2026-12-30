@@ -17,6 +17,7 @@ mod info;
 mod kept_tests;
 mod layout;
 mod list;
+mod look;
 mod lyric_settings;
 mod lyrics;
 mod menu;
@@ -172,6 +173,9 @@ struct Screen {
     retries: u8,
     #[serde(default)]
     setting: usize,
+    /// The part of the settings that shows.
+    #[serde(default)]
+    section: settings::Section,
     #[serde(default)]
     hex: String,
     #[serde(default)]
@@ -759,7 +763,7 @@ impl RexBlock for Spotify {
             return;
         }
         self.draw(frame);
-        settings::adapt(frame);
+        look::adapt(frame);
     }
 
     fn on_tick(&mut self, _elapsed_ms: u64) {
@@ -812,7 +816,7 @@ impl RexBlock for Spotify {
             _ if event.ctrl || event.alt => {}
             View::Player => self.player_key(&event.key),
             View::Info => self.info_key(&event.key),
-            View::Settings => self.settings_key(&event.key),
+            View::Settings => self.settings_key(&event),
         }
     }
 

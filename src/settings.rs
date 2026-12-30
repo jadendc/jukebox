@@ -9,12 +9,12 @@
 use crate::{
     soloist::Player,
     store::{self, Lock},
+    theme::{self, Palette, Theme},
 };
 use serde::{Deserialize, Serialize};
 use std::{cell::RefCell, io, rc::Rc};
 
-/// The accent color when none is chosen.
-pub(crate) const ACCENT: &str = "#f5a623";
+pub(crate) use crate::theme::ACCENT;
 const VOLUME_STEP: i8 = 5;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,7 +28,25 @@ pub(crate) struct Settings {
     pub(crate) lyrics: bool,
     /// `#rrggbb`, or empty.
     accent: String,
+    /// The accent color follows the cover of what plays.
+    pub(crate) accent_from_cover: bool,
+    theme: Theme,
+    /// No colors of Jukebox's own, so that the terminal's show.
+    pub(crate) terminal_colors: bool,
     pub(crate) high_contrast: bool,
+    /// Rows with room between them, and buttons that take a click beside them.
+    pub(crate) big_targets: bool,
+    pub(crate) low_power: bool,
+    /// A notification when the song changes.
+    pub(crate) song_popup: bool,
+    /// The song in the title of the pane.
+    pub(crate) pane_title: bool,
+    pub(crate) fade_on_sleep: bool,
+    /// The last screen comes back unless this is on.
+    pub(crate) reopen_off: bool,
+    /// The first-run tour was shown.
+    #[allow(dead_code)] // Until the tour reads it.
+    pub(crate) tour_seen: bool,
     pub(crate) plain: bool,
     pub(crate) labels: bool,
     pub(crate) compact: bool,
@@ -183,7 +201,31 @@ pub(crate) fn color(text: &str) -> Option<String> {
 
 impl Settings {
     pub(crate) fn accent(&self) -> String {
-        color(&self.accent).unwrap_or_else(|| ACCENT.to_owned())
+        color(&self.accent).unwrap_or_else(|| self.theme.palette().accent.to_owned())
+    }
+
+    /// Whether the accent color is the user's own, and not the theme's.
+    pub(crate) fn chose_accent(&self) -> bool {
+        color(&self.accent).is_some()
+    }
+
+    pub(crate) const fn theme(&self) -> Theme {
+        self.theme
+    }
+
+    /// Takes the theme's accent color with it.
+    pub(crate) fn set_theme(&mut self, theme: Theme) {
+        self.theme = theme;
+        self.accent.clear();
+    }
+
+    /// The colors to draw in.
+    pub(crate) const fn palette(&self) -> Palette {
+        if self.high_contrast {
+            theme::high_contrast(self.theme.palette().accent)
+        } else {
+            self.theme.palette()
+        }
     }
 
     pub(crate) fn set_accent(&mut self, text: &str) {
@@ -296,6 +338,28 @@ mod tests {
         );
         look.set_current_color("");
         assert_eq!(look.current_color(), None);
+    }
+
+    #[test]
+    fn an_older_file_keeps_the_defaults_of_what_is_new() {
+        let read: Result<Settings, _> = serde_json::from_str(r#"{"lyrics":true,"plain":true}"#);
+        let read = read.unwrap_or_default();
+        assert!(read.lyrics && read.plain && !read.reopen_off && !read.tour_seen);
+        assert_eq!(read.theme(), Theme::Default);
+        assert_eq!(read.palette(), Theme::Default.palette());
+    }
+
+    #[test]
+    fn a_theme_brings_its_accent_until_one_is_chosen() {
+        let mut settings = Settings::default();
+        settings.set_accent("#102030");
+        settings.set_theme(Theme::Nord);
+        assert!(!settings.chose_accent());
+        assert_eq!(settings.accent(), "#88c0d0");
+        settings.set_accent("#102030");
+        assert_eq!(settings.accent(), "#102030");
+        settings.high_contrast = true;
+        assert_eq!(settings.palette().background, Some("#000000"));
     }
 
     #[test]

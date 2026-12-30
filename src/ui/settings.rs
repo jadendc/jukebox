@@ -1,7 +1,10 @@
-//! The settings page, and what the look that it chooses does to a finished frame.
+//! The settings page, in sections with a tab for each, so that little has to be scrolled.
+//!
+//! A section has its rows in `rows_of`. A setting's note shows only while it is chosen, except where
+//! it says what an outside service gets.
 
 use super::{
-    chrome::accent_fill,
+    chrome::{accent_fill, clicked},
     lyric_settings::{self, Lyric},
     nav::{draw_page_header, over_back},
     recent, Spotify, View,
@@ -12,6 +15,7 @@ use crate::{
     sleep,
     soloist::Player,
     store::now_ms,
+    theme::THEMES,
 };
 use crate::{
     kept_lists,
@@ -20,14 +24,82 @@ use crate::{
 };
 use rexkit_block::{
     widgets::{truncate, width},
-    Frame, MouseEvent, MouseKind, Style,
+    Frame, KeyEvent, MouseEvent, MouseKind, Style,
 };
+use serde::{Deserialize, Serialize};
 use std::fs;
 
-/// The first row under the title and the keys.
-const TOP: u16 = 3;
+/// From this height, the page has the keys under its title and room around the tabs.
+const ROOMY: u16 = 10;
 /// Where the values start.
 const VALUE: u16 = 24;
+
+/// Rows whose feature is still to be built. Take one out to show it.
+const NOT_YET: &[Key] = &[
+    Key::FromCover,
+    Key::Fade,
+    Key::Reopen,
+    Key::LowPower,
+    Key::Popup,
+    Key::PaneTitle,
+];
+
+/// A part of the settings.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Section {
+    #[default]
+    Looks,
+    Playing,
+    Lyrics,
+    Online,
+    More,
+}
+
+/// Each section, with its name in a wide pane and in a narrow one.
+const SECTIONS: [(Section, &str, &str); 5] = [
+    (Section::Looks, " Looks ", "Looks"),
+    (Section::Playing, " Playing ", "Play"),
+    (Section::Lyrics, " Lyrics ", "Lyrics"),
+    (Section::Online, " Online ", "Online"),
+    (Section::More, " More ", "More"),
+];
+/// From this width, the wide names all fit.
+const WIDE_TABS: u16 = 46;
+
+/// The rows of the tabs and of the first line under them.
+const fn places(height: u16) -> (u16, u16) {
+    if height >= ROOMY {
+        (3, 5)
+    } else {
+        (2, 3)
+    }
+}
+
+/// The tabs that show, each with its column. In a very narrow pane, starts late enough to show the
+/// one that is on.
+fn section_tabs(columns: u16, on: Section) -> Vec<(u16, &'static str, Section)> {
+    let name = |&(section, wide, short): &(Section, &'static str, &'static str)| {
+        (section, if columns < WIDE_TABS { short } else { wide })
+    };
+    let cells = |label: &str| u16::try_from(width(label)).unwrap_or(0);
+    let start = if columns < WIDE_TABS { 1 } else { 3 };
+    let at = SECTIONS.iter().position(|one| one.0 == on).unwrap_or(0);
+    let fits = |from: usize| {
+        let names = SECTIONS[from..=at].iter().map(|one| cells(name(one).1) + 1);
+        start + names.sum::<u16>() <= columns + 1
+    };
+    let first = (0..at).find(|&from| fits(from)).unwrap_or(at);
+    let mut x = start;
+    let mut tabs = Vec::new();
+    for (section, label) in SECTIONS.iter().skip(first).map(name) {
+        if x + cells(label) > columns + 1 {
+            break;
+        }
+        tabs.push((x, label, section));
+        x += cells(label) + 1;
+    }
+    tabs
+}
 
 pub(super) const COLORS: [(&str, &str); 7] = [
     ("amber", settings::ACCENT),
@@ -48,9 +120,13 @@ pub(super) enum Key {
     MusicBrainz,
     Wikipedia,
     Lyrics,
+    Theme,
     Accent,
     Custom,
+    FromCover,
+    Terminal,
     Contrast,
+    BigTargets,
     Plain,
     Labels,
     Compact,
@@ -62,6 +138,11 @@ pub(super) enum Key {
     Player,
     Loudness,
     Sleep,
+    Fade,
+    Reopen,
+    LowPower,
+    Popup,
+    PaneTitle,
     Defaults,
 }
 
@@ -119,6 +200,15 @@ fn change(settings: &mut Settings, key: Key, by: isize) {
         Key::Wikipedia => flip(&mut settings.wikipedia),
         Key::Lyrics => flip(&mut settings.lyrics),
         Key::Contrast => flip(&mut settings.high_contrast),
+        Key::Terminal => flip(&mut settings.terminal_colors),
+        Key::BigTargets => flip(&mut settings.big_targets),
+        Key::FromCover => flip(&mut settings.accent_from_cover),
+        Key::Fade => flip(&mut settings.fade_on_sleep),
+        Key::Reopen => flip(&mut settings.reopen_off),
+        Key::LowPower => flip(&mut settings.low_power),
+        Key::Popup => flip(&mut settings.song_popup),
+        Key::PaneTitle => flip(&mut settings.pane_title),
+        Key::Theme => settings.set_theme(turn(&THEMES, settings.theme(), by)),
         Key::Plain => flip(&mut settings.plain),
         Key::Labels => flip(&mut settings.labels),
         Key::Compact => flip(&mut settings.compact),
@@ -152,15 +242,37 @@ fn forget_lists() {
 }
 
 impl Spotify {
-    fn setting_rows(&self) -> Vec<Row> {
+    fn looks_rows(&self) -> Vec<Row> {
         let now = settings::get();
         let accent = now.accent();
         let color = COLORS.iter().find(|(_, color)| *color == accent);
+        let color = color.map_or("custom", |(name, _)| name);
+        // A theme's own has no name among the presets.
+        let color = if now.chose_accent() || color != "custom" {
+            color
+        } else {
+            "the theme's"
+        };
         let typed = &self.screen.hex;
         let custom = if typed.is_empty() { &accent } else { typed };
+        vec![
+            row(Key::Theme, "Theme", now.theme().name(), &["All but default paint the whole pane."]),
+            row(Key::Accent, "Accent color", color, &[]),
+            row(Key::Custom, "Custom color", custom.as_str(), &["Type six hex digits."]),
+            row(Key::FromCover, "Color from cover", switch(now.accent_from_cover), &["The accent color follows what plays."]),
+            row(Key::Terminal, "Terminal colors", switch(now.terminal_colors), &["No colors but your terminal's, and the covers'. Theme and accent are left out."]),
+            row(Key::Contrast, "High contrast", switch(now.high_contrast), &["White on black, and no dim text."]),
+            row(Key::Plain, "Plain symbols", switch(now.plain), &["ASCII in place of special glyphs."]),
+            row(Key::Labels, "Words on buttons", switch(now.labels), &[]),
+            row(Key::Compact, "Compact rows", switch(now.compact), &["One line each, without covers."]),
+            row(Key::BigTargets, "Bigger click targets", switch(now.big_targets), &["Room between rows, and a click beside or below a button counts."]),
+            row(Key::Pictures, "Pictures", switch(cover::pictures()), &["Real pictures where Rex can show them."]),
+        ]
+    }
+
+    fn playing_rows(&self) -> Vec<Row> {
+        let now = settings::get();
         let sleeps = sleep::minutes_left(now_ms());
-        let playing = self.report.playback.as_ref();
-        let quality = playing.and_then(super::player::quality);
         let player = match now.player {
             Player::App => "Spotify app",
             Player::Soloist => "Soloist",
@@ -176,12 +288,38 @@ impl Spotify {
         } else {
             &now.normalize
         };
-        let restore = if self.screen.restoring {
-            "press again to restore"
-        } else {
-            ""
-        };
-        let mut rows = vec![
+        let playing = self.report.playback.as_ref();
+        let mut about = heading("Not set here");
+        about.notes = vec![
+            "Audio quality: Soloist has no setting for it. Choose it in a Spotify app, under the device's quality settings.".to_owned(),
+        ];
+        if let Some(quality) = playing.and_then(super::player::quality) {
+            about.notes.push(format!("Playing now: {quality}."));
+        }
+        vec![
+            row(Key::Step, "Volume step", format!("{}%", now.volume_step()), &[]),
+            row(
+                Key::Explicit,
+                "Hide explicit songs",
+                switch(now.hide_explicit),
+                &["Left out of lists, and skipped while Jukebox is open: a second or two may be heard, up to ten if started elsewhere. Spotify's own explicit filter, in its app, is the reliable block."],
+            ),
+            row(Key::Player, "Plays on", player, &overridden),
+            row(Key::Loudness, "Soloist loudness", loudness, &["From the next Soloist start."]),
+            row(
+                Key::Sleep,
+                "Sleep timer",
+                sleeps.map_or_else(|| "off".to_owned(), |minutes| format!("{minutes} min left")),
+                &[],
+            ),
+            row(Key::Fade, "Fade out on sleep", switch(now.fade_on_sleep), &[]),
+            about,
+        ]
+    }
+
+    fn online_rows() -> Vec<Row> {
+        let now = settings::get();
+        vec![
             heading("Outside Spotify, off unless you turn them on"),
             row(
                 Key::MusicBrainz,
@@ -201,64 +339,80 @@ impl Spotify {
                 switch(now.lyrics),
                 &["Gets title, artist, album and length. Spotify's Developer Policy doesn't allow it and may end your app's access."],
             ),
-            heading("Looks"),
-            row(
-                Key::Accent,
-                "Accent color",
-                color.map_or("custom", |(name, _)| name),
-                &[],
-            ),
-            row(Key::Custom, "Custom color", custom.as_str(), &["Type six hex digits."]),
-            row(Key::Contrast, "High contrast", switch(now.high_contrast), &["No dim text."]),
-            row(Key::Plain, "Plain symbols", switch(now.plain), &["ASCII in place of special glyphs."]),
-            row(Key::Labels, "Words on buttons", switch(now.labels), &[]),
-            row(Key::Compact, "Compact rows", switch(now.compact), &["One line each, without covers."]),
-            row(Key::Pictures, "Pictures", switch(cover::pictures()), &["Real pictures where Rex can show them."]),
-            heading("Playing"),
-            row(Key::Step, "Volume step", format!("{}%", now.volume_step()), &[]),
-            row(
-                Key::Explicit,
-                "Hide explicit songs",
-                switch(now.hide_explicit),
-                &["Left out of lists, and skipped while Jukebox is open: a second or two may be heard, up to ten if started elsewhere. Spotify's own explicit filter, in its app, is the reliable block."],
-            ),
+        ]
+    }
+
+    fn more_rows(&self) -> Vec<Row> {
+        let now = settings::get();
+        let restore = if self.screen.restoring {
+            "press again to restore"
+        } else {
+            ""
+        };
+        let mut about = heading("Not set here");
+        about.notes = vec![
+            "Font size and screen readers are your terminal's: a pane can't set them.".to_owned(),
+        ];
+        vec![
             row(
                 Key::Recent,
                 "Recent searches",
                 switch(!now.recent_off),
                 &["The last ten, kept on this computer only."],
             ),
-            row(Key::Forget, "Clear searches", format!("{} kept", recent::stored().len()), &[]),
-            row(Key::Player, "Plays on", player, &overridden),
-            row(Key::Loudness, "Soloist loudness", loudness, &["From the next Soloist start."]),
             row(
-                Key::Sleep,
-                "Sleep timer",
-                sleeps.map_or_else(|| "off".to_owned(), |minutes| format!("{minutes} min left")),
+                Key::Forget,
+                "Clear searches",
+                format!("{} kept", recent::stored().len()),
                 &[],
             ),
-            row(Key::Defaults, "Restore defaults", restore, &["You stay logged in."]),
-        ];
-        // With the other looks, before what is about playing.
-        let playing_at = rows.iter().position(|row| row.label == "Playing");
-        let at = playing_at.unwrap_or(rows.len());
-        rows.splice(at..at, Self::lyric_rows());
-        let mut about = heading("Not set here");
-        about.notes = vec![
-            "Audio quality: Soloist has no setting for it. Choose it in a Spotify app, under the device's quality settings.".to_owned(),
-            "Font size and screen readers are your terminal's: a pane can't set them.".to_owned(),
-        ];
-        if let Some(quality) = quality {
-            about.notes.insert(1, format!("Playing now: {quality}."));
-        }
-        rows.push(about);
+            row(
+                Key::Reopen,
+                "Reopen last screen",
+                switch(!now.reopen_off),
+                &[],
+            ),
+            row(Key::LowPower, "Low power mode", switch(now.low_power), &[]),
+            row(Key::Popup, "Song change popup", switch(now.song_popup), &[]),
+            row(
+                Key::PaneTitle,
+                "Song in pane title",
+                switch(now.pane_title),
+                &[],
+            ),
+            row(
+                Key::Defaults,
+                "Restore defaults",
+                restore,
+                &["You stay logged in."],
+            ),
+            about,
+        ]
+    }
+
+    fn rows_of(&self, section: Section) -> Vec<Row> {
+        let mut rows = match section {
+            Section::Looks => self.looks_rows(),
+            Section::Playing => self.playing_rows(),
+            Section::Lyrics => Self::lyric_rows(),
+            Section::Online => Self::online_rows(),
+            Section::More => self.more_rows(),
+        };
+        rows.retain(|row| row.key.is_none_or(|key| !NOT_YET.contains(&key)));
         rows
+    }
+
+    fn setting_rows(&self) -> Vec<Row> {
+        self.rows_of(self.screen.section)
     }
 
     /// The lines of the page, each with its column, text, style and row, and the chosen row's lines.
     fn setting_lines(&self, columns: u16) -> (Vec<Line>, (usize, usize)) {
         let dim = Style::plain().dim();
         let room = usize::from(columns.saturating_sub(6)).max(1);
+        let big = settings::get().big_targets;
+        // What an outside service gets is said before it is chosen.
+        let all_notes = self.screen.section == Section::Online;
         let mut lines = Vec::new();
         let mut chosen = (0, 0);
         for (at, one) in self.setting_rows().into_iter().enumerate() {
@@ -313,7 +467,8 @@ impl Spotify {
                 }
             }
             let indent = if one.key.is_some() { 7 } else { 3 };
-            for note in &one.notes {
+            let noted = picked || all_notes || one.key.is_none();
+            for note in one.notes.iter().filter(|_| noted) {
                 for part in super::info::lines(note, room.saturating_sub(indent - 3)) {
                     let x = u16::try_from(indent).unwrap_or(3);
                     lines.push(vec![(x, part, dim.clone(), at)]);
@@ -321,6 +476,10 @@ impl Spotify {
             }
             if picked {
                 chosen = (from, lines.len());
+            }
+            if big && one.key.is_some() {
+                // Its own, so that a click on it counts.
+                lines.push(vec![(1, String::new(), Style::plain(), at)]);
             }
         }
         (lines, chosen)
@@ -333,7 +492,7 @@ impl Spotify {
 
     /// The first line that shows, so that the chosen setting does.
     fn settings_top(height: u16, (from, to): (usize, usize)) -> usize {
-        let room = usize::from(height.saturating_sub(TOP));
+        let room = usize::from((height + 1).saturating_sub(places(height).1));
         // The first one keeps its heading.
         to.saturating_sub(room).min(from)
     }
@@ -363,6 +522,18 @@ impl Spotify {
         self.screen.restoring = false;
     }
 
+    fn show_section(&mut self, section: Section) {
+        self.screen.section = section;
+        self.screen.setting = 0;
+        self.move_setting(0);
+    }
+
+    /// The section `by` places on, going around.
+    fn turn_section(&mut self, by: isize) {
+        let all = SECTIONS.map(|one| one.0);
+        self.show_section(turn(&all, self.screen.section, by));
+    }
+
     fn save(&mut self, change: impl FnOnce(&mut Settings)) {
         if let Err(err) = settings::update(change) {
             self.report.problem = Some(err.to_string());
@@ -381,7 +552,12 @@ impl Spotify {
                 let armed = self.screen.restoring;
                 self.screen.restoring = !armed;
                 if armed {
-                    self.save(|settings| *settings = Settings::default());
+                    self.save(|settings| {
+                        // The tour has been seen, whatever else is restored.
+                        let tour_seen = settings.tour_seen;
+                        *settings = Settings::default();
+                        settings.tour_seen = tour_seen;
+                    });
                     self.screen.hex.clear();
                 }
             }
@@ -433,10 +609,14 @@ impl Spotify {
         });
     }
 
-    pub(super) fn settings_key(&mut self, key: &str) {
+    pub(super) fn settings_key(&mut self, event: &KeyEvent) {
         self.forget_note();
+        let key = event.key.as_str();
         match key {
             "Esc" | "," => self.go_back(),
+            "Tab" if event.shift => self.turn_section(-1),
+            "Tab" => self.turn_section(1),
+            "BackTab" => self.turn_section(-1),
             "Up" | "k" => self.move_setting(-1),
             "Down" | "j" => self.move_setting(1),
             "Enter" | "Space" | " " | "Right" => self.choose_setting(1),
@@ -449,17 +629,32 @@ impl Spotify {
         }
     }
 
+    /// A click changes what is on its line, the right button the other way.
     pub(super) fn settings_mouse(&mut self, event: &MouseEvent) {
         match event.kind {
             MouseKind::ScrollUp => self.move_setting(-1),
             MouseKind::ScrollDown => self.move_setting(1),
-            MouseKind::Down if over_back(event) => self.go_back(),
+            // In a short pane the tabs are where bigger targets would have the way back.
+            MouseKind::Down if over_back(event) && event.y != places(self.body().1).0 => {
+                self.go_back();
+            }
             MouseKind::Down => {
-                let Some(row) = event.y.checked_sub(TOP) else {
+                let (columns, height) = self.body();
+                let (tabs, top) = places(height);
+                // The empty row under the tabs is theirs with bigger targets.
+                let under = event.y == tabs + 1 && tabs + 1 < top;
+                if event.y == tabs || under && settings::get().big_targets {
+                    let shown = section_tabs(columns, self.screen.section);
+                    if let Some(section) = clicked(&shown, event.x) {
+                        self.show_section(section);
+                    }
+                    return;
+                }
+                let Some(row) = event.y.checked_sub(top) else {
                     return;
                 };
-                let (lines, chosen) = self.setting_lines(self.body().0);
-                let at = Self::settings_top(self.body().1, chosen) + usize::from(row);
+                let (lines, chosen) = self.setting_lines(columns);
+                let at = Self::settings_top(height, chosen) + usize::from(row);
                 let Some(&(.., clicked)) = lines.get(at).and_then(|line| line.first()) else {
                     return;
                 };
@@ -472,21 +667,33 @@ impl Spotify {
                     .filter(|row| row.key.is_some())
                     .count();
                 self.move_setting(0);
-                if self.screen.setting != keys {
-                    self.screen.setting = keys;
-                }
-                self.choose_setting(1);
+                self.screen.setting = keys;
+                let right = event.button.as_deref() == Some("right");
+                self.choose_setting(if right { -1 } else { 1 });
             }
             _ => {}
         }
     }
 
     pub(super) fn draw_settings(&self, frame: &mut Frame) {
-        let keys = "esc back · up down choose · enter or left right change";
+        let (tabs, first) = places(frame.height);
+        let keys = if frame.height >= ROOMY {
+            "esc back · tab section · up down choose · enter or left right change"
+        } else {
+            ""
+        };
         draw_page_header(frame, "Settings", keys);
+        for (x, label, section) in section_tabs(frame.width, self.screen.section) {
+            let style = if section == self.screen.section {
+                accent_fill()
+            } else {
+                Style::plain().dim()
+            };
+            frame.print_styled(x, tabs, label, style);
+        }
         let (lines, chosen) = self.setting_lines(frame.width);
         let top = Self::settings_top(frame.height, chosen);
-        for (y, spans) in (TOP..frame.height).zip(lines.into_iter().skip(top)) {
+        for (y, spans) in (first..=frame.height).zip(lines.into_iter().skip(top)) {
             for (x, text, style, _) in spans {
                 let room = usize::from(frame.width.saturating_sub(x));
                 frame.print_styled(x, y, truncate(&text, room), style);
@@ -495,49 +702,10 @@ impl Spotify {
     }
 }
 
-/// A special glyph in ASCII, as wide as it was.
-const fn ascii(glyph: char) -> char {
-    match glyph {
-        '▸' | '›' | '→' => '>',
-        '◂' | '‹' => '<',
-        '▮' => '|',
-        '━' | '╾' => '=',
-        '─' | '·' | '−' => '-',
-        '●' => 'O',
-        '♪' => 'V',
-        '♥' => '*',
-        '♡' => '+',
-        '⋯' => ':',
-        '░' | '…' => '.',
-        '↓' => 'v',
-        '↑' => '^',
-        '⇄' => 'x',
-        '↻' => '@',
-        other => other,
-    }
-}
-
-/// Makes a finished frame as plain as asked. In one place, so that no view can miss it.
-pub(super) fn adapt(frame: &mut Frame) {
-    let now = settings::get();
-    if !now.plain && !now.high_contrast {
-        return;
-    }
-    for span in frame.ops.iter_mut().flat_map(|op| &mut op.spans) {
-        if let Some(style) = &mut span.style {
-            style.dim &= !now.high_contrast;
-        }
-        // A picture's marker has a path in it.
-        if now.plain && !span.text.starts_with(cover::MARKER) {
-            span.text = span.text.chars().map(ascii).collect();
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{api::Playback, lyrics, state::Report, testing};
+    use crate::{api::Found, api::Playback, lyrics, state::Report, testing};
     use rexkit_block::{MouseKind, RexBlock};
 
     fn pane() -> Spotify {
@@ -565,13 +733,18 @@ mod tests {
         }
     }
 
-    /// Moves to the setting with `label`.
+    /// Moves to the setting with `label`, in whichever section it is.
     fn choose(pane: &mut Spotify, label: &str) {
-        let rows = pane.setting_rows();
-        let keys = rows.iter().filter(|row| row.key.is_some());
-        let at = keys.map(|row| row.label).position(|one| one == label);
-        assert!(at.is_some(), "{label}");
-        pane.screen.setting = at.unwrap_or(0);
+        let found = SECTIONS.iter().find_map(|&(section, ..)| {
+            let rows = pane.rows_of(section);
+            let mut keys = rows.iter().filter(|row| row.key.is_some());
+            keys.position(|row| row.label == label)
+                .map(|at| (section, at))
+        });
+        assert!(found.is_some(), "{label}");
+        let (section, at) = found.unwrap_or_default();
+        pane.screen.section = section;
+        pane.screen.setting = at;
     }
 
     fn frame(pane: &Spotify) -> Frame {
@@ -645,6 +818,7 @@ mod tests {
         );
         // A click changes what is on its line.
         press(&mut pane, &["Esc", ","]);
+        choose(&mut pane, "MusicBrainz");
         let at = frame(&pane)
             .ops
             .into_iter()
@@ -657,7 +831,7 @@ mod tests {
         pane.on_mouse(testing::mouse(MouseKind::ScrollUp, 6, y));
         assert_eq!(pane.screen.setting, 1);
         // A heading takes no click.
-        pane.on_mouse(testing::mouse(MouseKind::Down, 6, TOP));
+        pane.on_mouse(testing::mouse(MouseKind::Down, 6, places(60).1));
         assert_eq!(pane.screen.setting, 1);
     }
 
@@ -708,12 +882,6 @@ mod tests {
     }
 
     #[test]
-    fn plain_symbols_stay_apart() {
-        assert_eq!(['·', '─', '−', '●'].map(ascii), ['-', '-', '-', 'O']);
-        assert_eq!(['♥', '♡'].map(ascii), ['*', '+']);
-    }
-
-    #[test]
     fn plain_symbols_reach_the_volume_buttons() {
         let pane = pane();
         assert!(settings::update(|now| now.plain = true).is_ok());
@@ -741,7 +909,7 @@ mod tests {
         let pane = pane();
         recent::keep("abc");
         assert!(settings::update(|now| now.recent_off = true).is_ok());
-        let rows = pane.setting_rows();
+        let rows = pane.rows_of(Section::More);
         let row = rows.iter().find(|row| row.label == "Clear searches");
         assert_eq!(row.map(|row| row.value.as_str()), Some("1 kept"));
     }
@@ -766,7 +934,7 @@ mod tests {
                     "{}",
                     span.text
                 );
-                assert!(span.text.chars().all(|c| ascii(c) == c), "{}", span.text);
+                assert!(!span.text.contains(['▮', '━', '‹', '●']), "{}", span.text);
             }
         }
     }
@@ -789,6 +957,7 @@ mod tests {
         let mut pane = pane();
         press(&mut pane, &[","]);
         pane.on_resize(30, 12);
+        choose(&mut pane, "Recent searches");
         for _ in 0..30 {
             press(&mut pane, &["Down"]);
         }
@@ -967,6 +1136,196 @@ mod tests {
         let mut pane = pane();
         pane.on_options(serde_json::json!({ "player": "app" }));
         press(&mut pane, &[","]);
+        choose(&mut pane, "Plays on");
         assert!(testing::screen_of(&pane, 80, 90).contains("this pane was opened with"));
+    }
+
+    /// The column and row of the text `says`.
+    fn at(pane: &Spotify, says: &str) -> (u16, u16) {
+        let found = frame(pane)
+            .ops
+            .into_iter()
+            .find(|op| op.spans.iter().any(|span| span.text == says));
+        assert!(found.is_some(), "{says}: {}", testing::screen(pane));
+        found.map_or((0, 0), |op| (op.x, op.y))
+    }
+
+    #[test]
+    fn each_section_has_a_tab_for_keys_and_clicks() {
+        let mut pane = pane();
+        press(&mut pane, &[",", "Down", "Tab"]);
+        assert_eq!(
+            (pane.screen.section, pane.screen.setting),
+            (Section::Playing, 0)
+        );
+        press(&mut pane, &["BackTab", "BackTab"]);
+        assert_eq!(pane.screen.section, Section::More);
+        pane.on_key(KeyEvent {
+            shift: true,
+            ..testing::key("Tab")
+        });
+        assert_eq!(pane.screen.section, Section::Online);
+        // Its notes say what goes out, whichever row is chosen.
+        let shown = testing::screen_of(&pane, 80, 60);
+        assert!(shown.contains("ISRC") && shown.contains("Developer Policy"));
+        let (x, y) = at(&pane, " Lyrics ");
+        pane.on_mouse(testing::mouse(MouseKind::Down, x + 1, y));
+        assert_eq!(pane.screen.section, Section::Lyrics);
+        // Beside the tabs is nothing.
+        pane.on_mouse(testing::mouse(MouseKind::Down, 70, y));
+        assert_eq!(pane.screen.section, Section::Lyrics);
+        // It comes back to the same one.
+        press(&mut pane, &["Esc", ","]);
+        assert_eq!(pane.screen.section, Section::Lyrics);
+    }
+
+    #[test]
+    fn a_small_pane_keeps_the_tab_that_is_on_and_the_chosen_row() {
+        let mut pane = pane();
+        press(&mut pane, &[","]);
+        pane.on_resize(20, 6);
+        for _ in 0..4 {
+            press(&mut pane, &["Tab"]);
+        }
+        let shown = testing::screen_of(&pane, 20, 6);
+        assert!(
+            shown.contains("More") && shown.contains("Recent"),
+            "{shown}"
+        );
+        assert!(frame(&pane).ops.iter().all(|op| op.y <= 6));
+        assert_eq!(section_tabs(80, Section::Looks).len(), 5);
+        assert_eq!(section_tabs(30, Section::More).len(), 5);
+    }
+
+    #[test]
+    fn only_what_works_is_offered() {
+        let pane = pane();
+        let shown = SECTIONS.iter().flat_map(|one| pane.rows_of(one.0));
+        let keys: Vec<Key> = shown.filter_map(|row| row.key).collect();
+        assert!(NOT_YET.iter().all(|key| !keys.contains(key)));
+        // Each is kept all the same, for when it does.
+        let mut settings = Settings::default();
+        for &key in NOT_YET {
+            change(&mut settings, key, 1);
+        }
+        assert!(settings.accent_from_cover && settings.fade_on_sleep && settings.reopen_off);
+        assert!(settings.low_power && settings.song_popup && settings.pane_title);
+    }
+
+    #[test]
+    fn themes_and_terminal_colors_are_chosen_here() {
+        let mut pane = pane();
+        press(&mut pane, &[","]);
+        choose(&mut pane, "Theme");
+        press(&mut pane, &["Left"]);
+        assert_eq!(settings::get().theme().name(), "paper (light)");
+        let shown = testing::screen_of(&pane, 80, 30);
+        assert!(shown.contains("paper (light)") && shown.contains("the theme's"));
+        choose(&mut pane, "Terminal colors");
+        press(&mut pane, &["Enter"]);
+        assert!(settings::get().terminal_colors);
+        assert!(frame(&pane)
+            .ops
+            .iter()
+            .flat_map(|op| &op.spans)
+            .all(|span| {
+                let style = span.style.clone().unwrap_or_default();
+                style.fg.is_none() && style.bg.is_none()
+            }));
+    }
+
+    #[test]
+    fn bigger_targets_take_a_click_beside_or_below() {
+        let mut pane = pane();
+        press(&mut pane, &[","]);
+        choose(&mut pane, "Bigger click targets");
+        press(&mut pane, &["Enter"]);
+        assert!(settings::get().big_targets);
+        // The empty row under a setting is its own.
+        let (x, y) = at(&pane, "Compact rows");
+        pane.on_mouse(testing::mouse(MouseKind::Down, x, y + 1));
+        assert!(settings::get().compact);
+        // The right button goes the other way, and the row under the tabs is theirs.
+        let (x, y) = at(&pane, " Playing ");
+        pane.on_mouse(testing::mouse(MouseKind::Down, x, y + 1));
+        assert_eq!(pane.screen.section, Section::Playing);
+        let (x, y) = at(&pane, "Volume step");
+        pane.on_mouse(MouseEvent {
+            button: Some("right".to_owned()),
+            ..testing::mouse(MouseKind::Down, x, y)
+        });
+        assert_eq!(settings::get().volume_step(), 2);
+        // Back, from the row under the button.
+        pane.on_mouse(testing::mouse(MouseKind::Down, 4, 2));
+        assert_eq!(pane.screen.view, View::Player);
+        // The row under the tabs, and beside one.
+        let (x, y) = at(&pane, " Library ");
+        pane.on_mouse(testing::mouse(MouseKind::Down, x, y + 1));
+        assert_eq!(pane.screen.view, View::List);
+    }
+
+    #[test]
+    fn restoring_the_defaults_keeps_the_tour_seen() {
+        let mut pane = pane();
+        assert!(settings::update(|now| now.tour_seen = true).is_ok());
+        press(&mut pane, &[","]);
+        choose(&mut pane, "Restore defaults");
+        press(&mut pane, &["Enter", "Enter"]);
+        assert!(settings::get().tour_seen);
+    }
+
+    #[test]
+    fn bigger_targets_reach_rows_menus_and_buttons() {
+        let mut pane = pane();
+        assert!(settings::update(|now| now.big_targets = true).is_ok());
+        // Rows of one line have an empty one between them, which is theirs.
+        pane.on_resize(40, 30);
+        pane.on_key(testing::key("b"));
+        Listing::update(|listing| {
+            listing.loading = false;
+            listing.rows = ["One", "Two"]
+                .map(|name| Found {
+                    kind: "song".to_owned(),
+                    name: name.to_owned(),
+                    uri: format!("spotify:track:{name}"),
+                    ..Found::default()
+                })
+                .to_vec();
+        });
+        let shown = frame(&pane);
+        let row = |says: &str| {
+            let found = shown
+                .ops
+                .iter()
+                .find(|op| op.spans.iter().any(|span| span.text.starts_with(says)));
+            found.map_or(0, |op| op.y)
+        };
+        assert_eq!(row("Two") - row("One"), 2);
+        let under = row("One") + 1;
+        pane.on_mouse(testing::mouse(MouseKind::Down, 6, under));
+        assert!(testing::started().iter().any(|words| words[0] != "list"));
+        // The menu of what plays is spaced too, and a click below a choice takes it.
+        pane.on_key(testing::key("Esc"));
+        pane.on_resize(80, 30);
+        press(&mut pane, &["."]);
+        let (x, y) = at(&pane, "Add to queue");
+        pane.on_mouse(testing::mouse(MouseKind::Down, x, y + 1));
+        assert!(testing::started().iter().any(|words| words[0] == "queue"));
+        // The second row of the player's buttons.
+        press(&mut pane, &["Esc"]);
+        pane.on_resize(80, 30);
+        let (x, y) = at(&pane, "  ▮▮  ");
+        pane.on_mouse(testing::mouse(MouseKind::Down, x + 1, y + 1));
+        assert!(!pane.playing());
+        // In a short pane the row under the tabs is the title's.
+        pane.on_resize(80, 14);
+        pane.on_mouse(testing::mouse(MouseKind::Down, 20, 2));
+        assert_eq!(pane.screen.view, View::Player);
+        // A bar of one line takes a click under it.
+        pane.on_resize(50, 24);
+        pane.on_key(testing::key("b"));
+        let (x, y) = at(&pane, " ▸  ");
+        pane.on_mouse(testing::mouse(MouseKind::Down, x + 1, y + 1));
+        assert!(pane.playing());
     }
 }

@@ -17,6 +17,7 @@ const KEYS: &[(&str, &str)] = &[
     (".", "actions: like, add, album, artist, copy"),
     ("g  w  click name", "about the song, about the artist"),
     (",", "settings"),
+    ("tab", "in settings: next section"),
     ("d", "devices"),
     ("r", "refresh"),
     ("o", "open in the Spotify app, or on the web"),

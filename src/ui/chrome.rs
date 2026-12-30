@@ -100,16 +100,20 @@ pub(super) fn accent_fill() -> Style {
 
 /// A block that doesn't stand out.
 pub(super) fn quiet_fill() -> Style {
-    Style::plain().fg("#ffffff").bg("#4a4d55")
+    let palette = crate::settings::get().palette();
+    Style::plain().fg(palette.on_button).bg(palette.button)
 }
 
-/// Which of the buttons is at `column`.
+/// Which of the buttons is at `column`. With bigger targets, or beside one.
 pub(super) fn clicked<T: Copy>(row: &[(u16, &str, T)], column: u16) -> Option<T> {
-    row.iter()
-        .find(|(x, label, _)| {
-            (usize::from(*x)..usize::from(*x) + width(label)).contains(&usize::from(column))
+    let at = |slack: usize| {
+        row.iter().find(|(x, label, _)| {
+            let from = usize::from(*x).saturating_sub(slack);
+            (from..usize::from(*x) + width(label) + slack).contains(&usize::from(column))
         })
-        .map(|&(_, _, what)| what)
+    };
+    let beside = || at(1).filter(|_| crate::settings::get().big_targets);
+    at(0).or_else(beside).map(|&(_, _, what)| what)
 }
 
 /// Previous, play or pause, and next from column `x`, each with the command that it runs.
@@ -289,9 +293,20 @@ impl Spotify {
         !screen.help && screen.menu.is_none() && tabbed && !edits && !self.is_page()
     }
 
+    /// Whether row `y` is the one of the tabs and the buttons at the top, or with bigger targets
+    /// the one under it, where that has nothing of its own to click.
+    fn on_top_row(&self, y: u16) -> bool {
+        let free = match self.screen.view {
+            View::Player => super::player::title_row(self.body().1) > TAB_ROW + 1,
+            View::Settings => false,
+            View::List | View::Info => true,
+        };
+        y == TAB_ROW || y == TAB_ROW + 1 && free && crate::settings::get().big_targets
+    }
+
     /// The buttons at the top right of every screen. `false` if the click was on neither.
     pub(super) fn click_corner(&mut self, event: &MouseEvent) -> bool {
-        if event.kind != MouseKind::Down || event.y != TAB_ROW {
+        if event.kind != MouseKind::Down || !self.on_top_row(event.y) {
             return false;
         }
         match clicked(&corner(self.body().0), event.x) {
@@ -311,7 +326,7 @@ impl Spotify {
 
     /// Goes where the tab under the click says. `false` if the click was not on the tabs' row.
     pub(super) fn click_tabs(&mut self, event: &MouseEvent) -> bool {
-        if !self.has_tabs() || event.kind != MouseKind::Down || event.y != TAB_ROW {
+        if !self.has_tabs() || event.kind != MouseKind::Down || !self.on_top_row(event.y) {
             return false;
         }
         let pane = self.body().0;
@@ -601,7 +616,11 @@ impl Spotify {
         self.screen.menu = None;
         let pane = self.size.0;
         let narrow = slim(self.size);
-        let line = (event.y < self.size.1).then(|| event.y - top);
+        // With bigger targets, the empty row under a bar of one line is its line too.
+        let below = narrow && crate::settings::get().big_targets;
+        let line = (event.y < self.size.1)
+            .then(|| event.y - top)
+            .or_else(|| below.then_some(0));
         let at = |x: u16, label: &str| {
             (usize::from(x)..usize::from(x) + width(label)).contains(&usize::from(event.x))
         };

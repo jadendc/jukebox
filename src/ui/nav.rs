@@ -87,7 +87,10 @@ pub(super) fn over_back(event: &MouseEvent) -> bool {
 pub(super) fn over_back_in(event: &MouseEvent, (x, y): (u16, u16)) -> bool {
     let left = x + BACK_X - 1;
     let columns = left..left + 8;
-    event.kind == MouseKind::Down && event.y == y && columns.contains(&event.x)
+    // With bigger targets, the row under it too, which only says the keys.
+    let tall = 1 + u16::from(crate::settings::get().big_targets);
+    let rows = y..y + tall;
+    event.kind == MouseKind::Down && rows.contains(&event.y) && columns.contains(&event.x)
 }
 
 impl Spotify {
