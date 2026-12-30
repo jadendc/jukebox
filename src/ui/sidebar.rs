@@ -230,7 +230,8 @@ impl Spotify {
             frame.print_styled(2, places.line(shown.len()), "Loading…", dim.clone());
         }
         let from = self.playing_from();
-        let text = if places.covers { 7 } else { 2 };
+        // From the third column, as the chips are.
+        let text = if places.covers { 8 } else { 3 };
         for (y, row) in shown {
             let plays = Self::plays(&row, &from);
             let name = if plays {
@@ -239,7 +240,8 @@ impl Spotify {
                 Style::plain()
             };
             if places.covers {
-                self.draw_cover(frame, (2, y), &row);
+                let x = if places.folded { 2 } else { 3 };
+                self.draw_cover(frame, (x, y), &row);
             }
             if places.folded {
                 if plays {
