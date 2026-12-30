@@ -149,6 +149,11 @@ pub(crate) fn screen(pane: &Spotify) -> String {
 }
 
 /// The same for a pane of another size.
+pub(crate) fn text_of(op: &rexkit_block::DrawOp) -> String {
+    op.spans.iter().map(|span| span.text.as_str()).collect()
+}
+
+/// What the pane draws, as the lines of a screen.
 pub(crate) fn screen_of(pane: &Spotify, columns: u16, rows: u16) -> String {
     let mut frame = Frame::new(columns, rows);
     pane.render(&mut frame);

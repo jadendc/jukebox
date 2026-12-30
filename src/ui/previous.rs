@@ -9,7 +9,7 @@ use super::Spotify;
 use crate::{
     api::Playback,
     held,
-    state::{Report, UpNext},
+    state::Report,
     store::{self, now_ms},
 };
 
@@ -63,7 +63,7 @@ impl Spotify {
         if noted {
             return;
         }
-        let next = self.up_next.get(self.one_shot, UpNext::load);
+        let next = self.up_next();
         let window = &next.window;
         let at = window.rows.iter().position(|row| row.uri == song.uri);
         if song.context.is_empty() && at.is_some() {
@@ -125,7 +125,7 @@ mod tests {
     use crate::{
         api::{Found, Source},
         soloist::Player,
-        state::{Queue, Report},
+        state::{Queue, Report, UpNext},
         testing,
     };
     use rexkit_block::RexBlock;

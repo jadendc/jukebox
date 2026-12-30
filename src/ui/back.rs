@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use super::{view::visible, Mode, Spotify, View};
 use crate::{
     api::{Found, Source, Window},
-    state::UpNext,
     store::now_ms,
 };
 
@@ -167,7 +166,7 @@ impl Spotify {
 
     /// The same for a song of the list that plays, clicked on the Now page.
     pub(super) fn pick_from_window(&mut self, uri: &str) {
-        let next = self.up_next.get(self.one_shot, UpNext::load);
+        let next = self.up_next();
         let row = next.window.rows.iter().find(|row| row.uri == uri);
         if let (Some(source), Some(row)) = (source_of(&next.window), row) {
             self.note_pick(&source, uri, row.at as usize);
@@ -189,7 +188,7 @@ impl Spotify {
         if let Some(one) = newest {
             return Some((one.source.clone(), aim(&one.uri, one.row)));
         }
-        let next = self.up_next.get(self.one_shot, UpNext::load);
+        let next = self.up_next();
         let window = &next.window;
         let context = if playing.context.is_empty() {
             &window.context
@@ -311,7 +310,7 @@ mod tests {
     use super::*;
     use crate::{
         api::{Found, Playback},
-        state::{Listing, Report},
+        state::{Listing, Report, UpNext},
         testing,
     };
     use rexkit_block::{Frame, MouseKind, RexBlock};

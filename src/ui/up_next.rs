@@ -219,7 +219,7 @@ impl Spotify {
     /// What of the timeline shows. The file is only read when there is room.
     pub(super) fn section(&self, size: (u16, u16)) -> Option<Section> {
         let (top, lines) = self.up_next_room(size)?;
-        let next = self.up_next.get(self.one_shot, UpNext::load);
+        let next = self.up_next();
         let playing = self.report.playback.as_ref()?;
         if next.after != playing.uri {
             return None;
@@ -288,7 +288,7 @@ impl Spotify {
     /// What plays after this song, as far as that is known.
     pub(super) fn following(&self) -> Option<Found> {
         let playing = self.report.playback.as_ref()?;
-        let next = self.up_next.get(self.one_shot, UpNext::load);
+        let next = self.up_next();
         if next.after != playing.uri || playing.repeat == "track" {
             return None;
         }
@@ -327,7 +327,7 @@ impl Spotify {
 
     /// Asks for the songs after the last one kept of the playlist or album, if it has more.
     fn want_more(&mut self) {
-        let next = self.up_next.get(self.one_shot, UpNext::load);
+        let next = self.up_next();
         let playing = self.report.playback.as_ref();
         // A held list gets its pages as the songs go by.
         let held = held::is(&next.window.context);
@@ -365,7 +365,7 @@ impl Spotify {
             return;
         }
         let uri = self.uri().to_owned();
-        let kept = self.up_next.get(self.one_shot, UpNext::load);
+        let kept = self.up_next();
         let playing = self.report.playback.as_ref();
         let context = playing.map(|now| now.context.clone()).unwrap_or_default();
         // Another list may be told for the same song only later.
@@ -440,7 +440,7 @@ impl Spotify {
     /// Sends a held list anew from the song `clicked`, so that as many follow it as a send takes,
     /// and not only those that show. `false` where the song is not of one.
     fn send_held(&mut self, clicked: &Found) -> bool {
-        let next = self.up_next.get(self.one_shot, UpNext::load);
+        let next = self.up_next();
         let window = &next.window;
         let same = |row: &Found| row.at == clicked.at && row.uri == clicked.uri;
         if !held::is(&window.context) || !window.rows.iter().any(same) {
@@ -495,7 +495,7 @@ impl Spotify {
         }
         if !matches!(place, Place::Now) {
             // Without the number in front of its name.
-            let next = self.up_next.get(self.one_shot, UpNext::load);
+            let next = self.up_next();
             let rows = next.window.rows.iter().chain(&next.rows);
             let row = rows.into_iter().find(|row| row.uri == clicked.uri);
             let row = row.unwrap_or(clicked);

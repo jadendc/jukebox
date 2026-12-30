@@ -5,6 +5,7 @@
 // Clippy wants `pub`, which `unreachable_pub` rejects.
 #![allow(clippy::redundant_pub_crate)]
 
+use crate::api::text;
 use crate::explicit;
 use crate::{
     api::{clean, cover_url, thumb_url, Playback, Quality},
@@ -55,10 +56,6 @@ pub(crate) fn listening() -> bool {
 /// Whether this computer plays, and someone listens to it.
 pub(crate) fn active() -> bool {
     last_beat() == Some(true)
-}
-
-fn text(value: &Value) -> String {
-    clean(value.as_str().unwrap_or_default())
 }
 
 fn name_of(entity: &Value) -> String {

@@ -70,7 +70,7 @@ impl Spotify {
             };
             // The last column is at the right edge, so its arrow goes before it.
             if sort == Sort::Time && on {
-                let x = x.saturating_sub(u16::try_from(width(arrow)).unwrap_or(0));
+                let x = x.saturating_sub(super::cells(arrow));
                 frame.print_styled(x, y, format!("{}{name}", arrow.trim_start()), style);
             } else {
                 frame.print_styled(x, y, format!("{name}{arrow}"), style);

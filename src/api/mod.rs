@@ -38,6 +38,11 @@ pub(crate) fn clean(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
+/// The text of a value of another service's answer, without control characters. Empty if none.
+pub(crate) fn text(value: &serde_json::Value) -> String {
+    clean(value.as_str().unwrap_or_default())
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Error {
     /// Too many requests. Wait this many seconds.

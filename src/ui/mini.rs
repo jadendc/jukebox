@@ -21,6 +21,7 @@
 //! Every size credits Spotify: on its own line where there is one to spare, and otherwise at the end
 //! of the line with the title or the buttons.
 
+use super::cells;
 use super::{
     chrome::{clicked, draw_transport, print_to, progress_spans, transport},
     line,
@@ -93,7 +94,7 @@ impl Spotify {
             .playback
             .as_ref()
             .map_or(0, |now| now.duration_ms);
-        let time = u16::try_from(width(&super::player::clock(duration))).unwrap_or(0);
+        let time = super::cells(&super::player::clock(duration));
         // A bar from `x` to the end, between its two times.
         let bar = |x: u16, y: u16| {
             let cells = columns.saturating_sub(x + 2 * time + 2).min(60);
@@ -290,10 +291,6 @@ impl Spotify {
     }
 }
 
-fn cells(text: &str) -> u16 {
-    u16::try_from(width(text)).unwrap_or(u16::MAX)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,7 +299,7 @@ mod tests {
         state::{Queue, Report, UpNext},
         testing,
     };
-    use rexkit_block::{DrawOp, RexBlock};
+    use rexkit_block::RexBlock;
 
     fn pane(columns: u16, height: u16) -> Spotify {
         let mut pane = testing::pane();
@@ -328,10 +325,6 @@ mod tests {
         pane
     }
 
-    fn text(op: &DrawOp) -> String {
-        op.spans.iter().map(|span| span.text.as_str()).collect()
-    }
-
     fn drawn(pane: &Spotify) -> Frame {
         let mut frame = Frame::new(pane.size.0, pane.size.1);
         pane.render(&mut frame);
@@ -342,8 +335,13 @@ mod tests {
     fn assert_fits(frame: &Frame) {
         let mut taken = std::collections::BTreeSet::new();
         for op in &frame.ops {
-            let cells = u16::try_from(width(&text(op))).unwrap_or(u16::MAX);
-            let at = format!("{:?} at {}x{}", text(op), frame.width, frame.height);
+            let cells = super::cells(&testing::text_of(op));
+            let at = format!(
+                "{:?} at {}x{}",
+                testing::text_of(op),
+                frame.width,
+                frame.height
+            );
             assert!(
                 op.y <= frame.height && op.x + cells <= frame.width + 1,
                 "{at}"

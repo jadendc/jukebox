@@ -2,6 +2,7 @@
 //! large cover, which is the same with fewer choices and the picture. Closing it leaves the view
 //! as it was.
 
+use super::cells;
 use rexkit_block::{widgets::width, Frame, MouseEvent, MouseKind, Style};
 use serde::{Deserialize, Serialize};
 
@@ -83,7 +84,6 @@ pub(super) fn after(
         .into_iter()
         .chain([(more, ".")])
         .collect();
-    let cells = |text: &str| u16::try_from(width(text)).unwrap_or(u16::MAX);
     let taken: u16 = marks.iter().map(|mark| cells(mark.0) + 1).sum();
     let Some(room) = end.checked_sub(x + taken) else {
         return Vec::new();

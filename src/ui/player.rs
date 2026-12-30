@@ -204,7 +204,7 @@ fn modes(playback: &Playback) -> Vec<(u16, &'static str, (&'static str, bool))> 
     .map(|(label, what)| {
         let at = x;
         // No label is near the limits of `u16`.
-        x += u16::try_from(width(label)).unwrap_or(0) + 1;
+        x += super::cells(label) + 1;
         (at, label, what)
     })
     .collect()
@@ -589,9 +589,9 @@ impl Spotify {
     pub(super) fn player_slider(&self, size: (u16, u16)) -> Option<Slider> {
         let playback = self.report.playback.as_ref()?;
         let y = rows(size.1).modes;
-        let after = modes(playback).last().map_or(3, |&(x, label, _)| {
-            x + u16::try_from(width(label)).unwrap_or(0) + 1
-        });
+        let after = modes(playback)
+            .last()
+            .map_or(3, |&(x, label, _)| x + super::cells(label) + 1);
         let x = indent(size.0) + after + 1;
         let room = size.0.saturating_sub(x + 1);
         let slider = Slider {

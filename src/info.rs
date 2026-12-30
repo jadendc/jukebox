@@ -11,6 +11,7 @@
 
 mod more;
 
+use crate::api::text;
 use crate::{
     api::{self, clean},
     auth::encode,
@@ -210,10 +211,6 @@ fn remembered(path: &str) -> Result<Option<Value>, String> {
 
 fn spotify(path: &str) -> Result<Value, String> {
     api::get(path).map_err(|err| err.to_string())
-}
-
-fn text(value: &Value) -> String {
-    clean(value.as_str().unwrap_or_default())
 }
 
 fn list(value: &Value) -> impl Iterator<Item = &Value> {

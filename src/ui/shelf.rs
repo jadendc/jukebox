@@ -66,7 +66,7 @@ struct Order {
 fn chips() -> impl Iterator<Item = (u16, Chip)> {
     CHIPS.into_iter().flatten().scan(3, |x, chip| {
         let at = *x;
-        *x += u16::try_from(width(label(chip))).unwrap_or(0) + 1;
+        *x += super::cells(label(chip)) + 1;
         Some((at, chip))
     })
 }
@@ -197,7 +197,7 @@ impl Spotify {
         for (at, (name, _)) in all.iter().enumerate() {
             if at > 0 {
                 line(frame, x, RECENT_ROW, GAP, dim.clone());
-                x += u16::try_from(width(GAP)).unwrap_or(0);
+                x += super::cells(GAP);
             }
             let style = if self.screen.shelf == Some(at) {
                 accent_fill()
@@ -205,7 +205,7 @@ impl Spotify {
                 Style::plain()
             };
             line(frame, x, RECENT_ROW, name, style);
-            x += u16::try_from(width(name)).unwrap_or(0);
+            x += super::cells(name);
         }
     }
 

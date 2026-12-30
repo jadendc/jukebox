@@ -3,6 +3,7 @@
 //! A section has its rows in `rows_of`. A setting's note shows only while it is chosen, except where
 //! it says what an outside service gets.
 
+use super::cells;
 use super::{
     chrome::{accent_fill, clicked},
     lyric_settings::{self, Lyric},
@@ -22,10 +23,7 @@ use crate::{
     state::{Listing, UpNext},
     store,
 };
-use rexkit_block::{
-    widgets::{truncate, width},
-    Frame, KeyEvent, MouseEvent, MouseKind, Style,
-};
+use rexkit_block::{widgets::truncate, Frame, KeyEvent, MouseEvent, MouseKind, Style};
 use serde::{Deserialize, Serialize};
 use std::fs;
 
@@ -71,7 +69,6 @@ fn section_tabs(columns: u16, on: Section) -> Vec<(u16, &'static str, Section)> 
     let name = |&(section, wide, short): &(Section, &'static str, &'static str)| {
         (section, if columns < WIDE_TABS { short } else { wide })
     };
-    let cells = |label: &str| u16::try_from(width(label)).unwrap_or(0);
     let start = if columns < WIDE_TABS { 1 } else { 3 };
     let at = SECTIONS.iter().position(|one| one.0 == on).unwrap_or(0);
     let fits = |from: usize| {
@@ -426,7 +423,7 @@ impl Spotify {
                     } else {
                         Style::plain()
                     };
-                    let after = u16::try_from(width(one.label)).unwrap_or(0) + 7;
+                    let after = super::cells(one.label) + 7;
                     // Never against a label that reaches that far.
                     let x = if columns >= VALUE + 16 {
                         VALUE.max(after - 1)

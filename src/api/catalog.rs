@@ -2,6 +2,7 @@
 
 use super::Playback;
 use super::{clean, is_saved, player, send, thumb_url, Error, API};
+use crate::api::text;
 use crate::auth;
 use crate::explicit;
 use crate::soloist::Player;
@@ -205,10 +206,6 @@ fn left_out<'a>(items: impl Iterator<Item = &'a Value>, field: Option<&str>) -> 
 /// The items of `value`, if it is a list.
 fn each(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
-}
-
-fn text(value: &Value) -> String {
-    clean(value.as_str().unwrap_or_default())
 }
 
 /// The year of a `release_date` such as `1997-05-21`.

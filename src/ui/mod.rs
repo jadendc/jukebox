@@ -276,6 +276,11 @@ impl<T> Kept<T> {
 }
 
 /// Prints text, cut off where the pane ends.
+/// The columns that `text` takes.
+fn cells(text: &str) -> u16 {
+    u16::try_from(width(text)).unwrap_or(u16::MAX)
+}
+
 fn line(frame: &mut Frame, x: u16, y: u16, text: &str, style: Style) {
     let room = usize::from(frame.width.saturating_sub(x + 1));
     frame.print_styled(x, y, truncate(text, room), style);
@@ -370,6 +375,10 @@ impl Spotify {
             hearts: Kept::default(),
             app: Kept::default(),
         }
+    }
+
+    fn up_next(&self) -> Rc<UpNext> {
+        self.up_next.get(self.one_shot, UpNext::load)
     }
 
     fn listing(&self) -> Rc<Listing> {

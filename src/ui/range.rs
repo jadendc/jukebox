@@ -2,7 +2,7 @@
 
 use super::{chrome::accent_fill, Spotify};
 use crate::api::Source;
-use rexkit_block::{widgets::width, KeyEvent, MouseEvent, MouseKind, Span, Style};
+use rexkit_block::{KeyEvent, MouseEvent, MouseKind, Span, Style};
 
 const RANGES: [(Source, &str); 3] = [
     (Source::TopMonth, "4 weeks"),
@@ -66,7 +66,7 @@ impl Spotify {
         }
         let mut x = 3;
         let hit = RANGES.iter().position(|(_, name)| {
-            let cells = u16::try_from(width(name)).unwrap_or(0);
+            let cells = super::cells(name);
             let here = (x..x + cells).contains(&event.x);
             x += cells + GAP;
             here

@@ -7,6 +7,7 @@
 //! narrow  title · artist    time         prev play next
 //! ```
 
+use super::cells;
 use super::menu::after;
 use super::{
     accent,
@@ -196,7 +197,6 @@ pub(super) fn print_to(frame: &mut Frame, (x, y): (u16, u16), end: u16, text: &s
 /// The buttons at the top right of a pane this wide, each with its column, label and key. The same
 /// on every screen, so they go by what clears the tabs.
 pub(super) fn corner(pane: u16) -> Vec<(u16, &'static str, &'static str)> {
-    let cells = |label: &str| u16::try_from(width(label)).unwrap_or(0);
     let forms = if crate::settings::get().plain {
         WORDS
     } else {
@@ -214,14 +214,14 @@ pub(super) fn corner(pane: u16) -> Vec<(u16, &'static str, &'static str)> {
 
 /// The first column after the tabs and a gap.
 fn after_tabs(pane: u16) -> u16 {
-    let end = |(x, label, _): (u16, &str, &str)| x + u16::try_from(width(label)).unwrap_or(0);
+    let end = |(x, label, _): (u16, &str, &str)| x + super::cells(label);
     tabs(pane).last().map_or(1, end) + 1
 }
 
 /// Where the row of the tabs says where all this comes from, if it has room: before the buttons.
 fn credit_column(pane: u16) -> Option<u16> {
     let right = corner(pane).first().map_or(pane, |button| button.0);
-    let x = right.checked_sub(u16::try_from(width(CREDIT)).unwrap_or(0) + 1)?;
+    let x = right.checked_sub(super::cells(CREDIT) + 1)?;
     (x >= after_tabs(pane)).then_some(x)
 }
 
@@ -239,7 +239,7 @@ fn tabs(pane: u16) -> impl Iterator<Item = (u16, &'static str, &'static str)> {
         let label = if pane < 41 { label.trim() } else { label };
         let at = x;
         // No label is near the limits of `u16`.
-        x += u16::try_from(width(label)).unwrap_or(0) + 1;
+        x += super::cells(label) + 1;
         (x <= pane).then_some((at, label, key))
     })
 }
@@ -384,7 +384,7 @@ impl Spotify {
             (_, false) => " ↻ ",
         };
         let middle = self.bar_buttons(pane)[0].0;
-        let before = u16::try_from(width(shuffle)).unwrap_or(0) + 1;
+        let before = super::cells(shuffle) + 1;
         let Some(left) = middle.checked_sub(before) else {
             return Vec::new();
         };
@@ -410,7 +410,7 @@ impl Spotify {
         if rows == 0 || slim((pane, height)) {
             return None;
         }
-        let time = u16::try_from(width(&clock(playback.duration_ms))).unwrap_or(0);
+        let time = super::cells(&clock(playback.duration_ms));
         let around = 2 * (BAR_TEXT + BAR_NAMES + 1) + 2 * time + 2;
         let cells = (pane / 4).min(30).min(pane.saturating_sub(around)).max(5);
         Some(Bar {
@@ -538,7 +538,7 @@ impl Spotify {
             let mut end = start - 1;
             if frame.width >= super::columns::NARROW {
                 let time = clock(progress);
-                end = end.saturating_sub(u16::try_from(width(&time)).unwrap_or(0));
+                end = end.saturating_sub(super::cells(&time));
                 print_to(frame, (end, y), start, &time, dim);
                 end -= 1;
             }
@@ -727,10 +727,6 @@ mod tests {
         frame
     }
 
-    fn text(op: &DrawOp) -> String {
-        op.spans.iter().map(|span| span.text.as_str()).collect()
-    }
-
     /// The pane as a terminal shows it.
     fn dump(frame: &Frame) -> String {
         let mut cells = vec![vec![' '; usize::from(frame.width)]; usize::from(frame.height)];
@@ -739,7 +735,7 @@ mod tests {
             for (cell, c) in row
                 .iter_mut()
                 .skip(usize::from(op.x - 1))
-                .zip(text(op).chars())
+                .zip(testing::text_of(op).chars())
             {
                 *cell = c;
             }
@@ -752,12 +748,20 @@ mod tests {
     fn assert_fits(frame: &Frame) {
         let mut taken = std::collections::BTreeSet::new();
         for op in &frame.ops {
-            let cells = u16::try_from(width(&text(op))).unwrap_or(u16::MAX);
+            let cells = super::cells(&testing::text_of(op));
             let end = op.x.saturating_add(cells);
             let size = format!("{}x{}\n{}", frame.width, frame.height, dump(frame));
-            assert!(end <= frame.width + 1, "{:?} at {size}", text(op));
+            assert!(
+                end <= frame.width + 1,
+                "{:?} at {size}",
+                testing::text_of(op)
+            );
             for x in op.x..end {
-                assert!(taken.insert((x, op.y)), "{:?} at {size}", text(op));
+                assert!(
+                    taken.insert((x, op.y)),
+                    "{:?} at {size}",
+                    testing::text_of(op)
+                );
             }
         }
     }
@@ -773,7 +777,7 @@ mod tests {
                     // Every button is drawn whole.
                     let drawn = frame(&pane, columns, height);
                     for op in &drawn.ops {
-                        let label = text(op);
+                        let label = testing::text_of(op);
                         assert!(!label.contains('◂') || label.ends_with(' '), "{label}");
                     }
                 }
@@ -825,7 +829,7 @@ mod tests {
                 let style = op.spans[0].style.as_ref();
                 style.and_then(|style| style.bg.as_deref()) == Some(ACCENT)
             });
-            filled.map(text).unwrap_or_default()
+            filled.map(testing::text_of).unwrap_or_default()
         };
         for (key, tab) in [
             ("w", " Now "),
@@ -854,7 +858,7 @@ mod tests {
             let mut pane = playing();
             pane.on_resize(columns, 24);
             for (x, label, key) in tabs(columns) {
-                for column in [x, x + u16::try_from(width(label)).unwrap_or(0) - 1] {
+                for column in [x, x + super::cells(label) - 1] {
                     pane.on_mouse(testing::mouse(MouseKind::Down, column, TAB_ROW));
                     assert_eq!(pane.current_tab(), key, "{columns} {label}");
                 }
@@ -941,7 +945,7 @@ mod tests {
                     pane.on_mouse(click(buttons[0].0));
                     assert_eq!(pane.screen.help, !helped, "{at}");
                     let settings = buttons[1];
-                    let end = settings.0 + u16::try_from(width(settings.1)).unwrap_or(0) - 1;
+                    let end = settings.0 + super::cells(settings.1) - 1;
                     pane.on_mouse(click(end));
                     assert_eq!(pane.screen.view, View::Settings, "{at}");
                     assert!(!pane.screen.help && pane.screen.menu.is_none(), "{at}");
@@ -1073,13 +1077,16 @@ mod tests {
         let marks = drawn
             .ops
             .iter()
-            .filter(|op| text(op).starts_with(crate::thumbs::MARKER));
+            .filter(|op| testing::text_of(op).starts_with(crate::thumbs::MARKER));
         // Eleven rows and the bar.
         assert_eq!(marks.count(), 12);
         // Without pictures there are only the characters, and no mark shows.
         pane.shows_pictures = false;
         let drawn = frame(&pane, 100, 30);
-        assert!(!drawn.ops.iter().any(|op| text(op).starts_with('\u{1}')));
+        assert!(!drawn
+            .ops
+            .iter()
+            .any(|op| testing::text_of(op).starts_with('\u{1}')));
         assert_fits(&drawn);
         let dumped = dump(&drawn);
         println!("{dumped}");
@@ -1116,7 +1123,9 @@ mod tests {
             for height in 16..=34 {
                 pane.on_resize(columns, height);
                 let mut drawn = frame(&pane, columns, height);
-                drawn.ops.retain(|op| !text(op).starts_with('\u{1}'));
+                drawn
+                    .ops
+                    .retain(|op| !testing::text_of(op).starts_with('\u{1}'));
                 assert_fits(&drawn);
             }
         }
