@@ -22,12 +22,17 @@ const INIT: [(&str, &str); 1] = [(
 )];
 
 /// The same for `block.lua`.
-const BLOCK: [(&str, &str); 9] = [
+const BLOCK: [(&str, &str); 10] = [
     // What the background processes write shows at the next tick, up to a second later. So after
     // an event that started one, look a few times sooner: as ticks, which also ask for what the
     // answer brings, such as covers. A poll is only sent when it is due, so no request is added.
     // Not after a timed tick, or each poll would cost these looks too. Only on Windows does the
     // Lua see what was started.
+    // Only the Lua knows the block's own ID, which the title of the pane needs.
+    (
+        "      if call.params.session_id == \"rexkit.here\" then",
+        "      if call.params.block_id == \"rexkit.this\" then call.params.block_id = block.id end\n      if call.params.session_id == \"rexkit.here\" then",
+    ),
     (
         "local exchange\n",
         r#"local exchange
@@ -196,6 +201,7 @@ mod tests {
         assert!(block.contains("kit.image("));
         assert!(block.contains("draw_ops(frame, block.cache.ops, block)"));
         assert!(block.contains(PICTURES));
+        assert!(block.contains(crate::ui::THIS_BLOCK));
         // Looks soon after work was started, and `started` is a variable of each event's own.
         assert!(block.contains("look_soon(block, looked)"));
         assert!(block.contains("      started = true\n"));

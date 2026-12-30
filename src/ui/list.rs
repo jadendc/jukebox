@@ -45,7 +45,8 @@ impl Spotify {
     /// The lines of each row: two, with a small cover, where there is room for several.
     pub(super) fn row_height(&self) -> u16 {
         let roomy = self.body().0 >= COVERS_FROM_WIDTH && self.lines() >= COVERS_FROM_LINES;
-        if roomy && !crate::settings::get().compact {
+        let now = crate::settings::get();
+        if roomy && !now.compact && !now.low_power {
             thumbs::ROWS
         } else {
             1

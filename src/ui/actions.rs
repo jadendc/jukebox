@@ -5,6 +5,7 @@ use crate::{
     api::{Found, Source},
     desktop,
     held::{self, SENT},
+    soloist::Player,
 };
 use rexkit_block::KeyEvent;
 
@@ -169,9 +170,28 @@ impl Spotify {
     }
 
     fn move_to(&mut self, device: &str) {
-        self.start(&["transfer", device]);
+        // A row that chooses what Jukebox plays with, and no device.
+        if let Some(player) = device.strip_prefix("player:").and_then(Player::parse) {
+            self.use_player(player);
+        } else {
+            self.start(&["transfer", device]);
+        }
         self.screen.trail.clear();
         self.show(View::Player);
+    }
+
+    /// Plays with `player` from now on. A song that plays moves to Soloist, which is started for
+    /// it; the app's devices have rows of their own to move to.
+    fn use_player(&mut self, player: Player) {
+        if let Err(err) = player.save() {
+            self.report.problem = Some(err);
+            return;
+        }
+        // What the pane was opened with counts over the setting, so that changes too.
+        self.screen.player = self.screen.player.map(|_| player);
+        if player == Player::Soloist && self.playing() {
+            self.start_playing(&["play"]);
+        }
     }
 
     /// Saves or follows the row, or takes that back.

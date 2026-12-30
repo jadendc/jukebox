@@ -35,6 +35,13 @@ pub(crate) enum Player {
 }
 
 impl Player {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Soloist => "soloist",
+        }
+    }
+
     pub(crate) fn parse(name: &str) -> Option<Self> {
         match name {
             "app" => Some(Self::App),
@@ -81,6 +88,16 @@ pub(crate) fn set_program(path: &str) -> Result<(), String> {
 fn program() -> Result<PathBuf, Error> {
     store::read(&store::path("soloist.json"))
         .ok_or_else(|| Error::Other("Run: rexkit-jukebox soloist PATH".to_owned()))
+}
+
+/// Whether the saved program is there. `None` when none was told of.
+pub(crate) fn installed() -> Option<bool> {
+    program().ok().map(|path| path.is_file())
+}
+
+/// Whether Soloist is running.
+pub(crate) fn up() -> bool {
+    program().is_ok_and(|program| running(&program))
 }
 
 /// Whether a copy is running already.

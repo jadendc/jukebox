@@ -182,9 +182,7 @@ pub(crate) fn copy(url: &str) {
     if !safe(url) {
         return;
     }
-    let copied = clipboards(env::consts::OS).iter().any(|&(program, args)| {
-        sys::pipe(Path::new(program), args, url.as_bytes()).is_ok_and(|success| success)
-    });
+    let copied = put(clipboards(env::consts::OS), url);
     // Without a clipboard, the link can still be read off the pane.
     let note = if copied {
         "Link copied.".to_owned()
@@ -194,10 +192,72 @@ pub(crate) fn copy(url: &str) {
     said(note);
 }
 
+/// Whether one of `programs` took `text` for the clipboard.
+fn put(programs: &[(&str, &[&str])], text: &str) -> bool {
+    programs.iter().any(|&(program, args)| {
+        sys::pipe(Path::new(program), args, text.as_bytes()).is_ok_and(|success| success)
+    })
+}
+
+/// The programs for text that may have any letters. Windows' `clip` would garble them.
+fn text_clipboards(os: &str, text: &str) -> &'static [(&'static str, &'static [&'static str])] {
+    const UTF8: &str = "[Console]::InputEncoding=[Text.Encoding]::UTF8; \
+                        Set-Clipboard -Value ([Console]::In.ReadToEnd())";
+    if os == "windows" && !text.is_ascii() {
+        &[(
+            "powershell",
+            &["-NoProfile", "-NonInteractive", "-Command", UTF8],
+        )]
+    } else {
+        clipboards(os)
+    }
+}
+
+/// Puts "Artist - Song" and its link on the clipboard. Runs in the background.
+pub(crate) fn copy_song(song: &str, url: &str) {
+    if !safe(url) {
+        return;
+    }
+    let text = format!("{} {url}", crate::api::clean(song));
+    let copied = put(text_clipboards(env::consts::OS, &text), &text);
+    said(if copied {
+        "Song and link copied.".to_owned()
+    } else {
+        format!("Copy failed: {url}")
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing;
+
+    #[test]
+    fn copies_a_song_with_its_link() {
+        testing::program_says(true, "");
+        copy_song("Beyoncé - Halo", &format!("{WEB}/track/1"));
+        assert_eq!(testing::piped(), [format!("Beyoncé - Halo {WEB}/track/1")]);
+        assert_eq!(
+            Report::load().note.as_deref(),
+            Some("Song and link copied.")
+        );
+        // No program takes it.
+        copy_song("Ann - One", &format!("{WEB}/track/1"));
+        assert!(Report::load()
+            .note
+            .is_some_and(|note| note.starts_with("Copy failed")));
+        copy_song("Ann - One", "https://example.com/");
+        assert_eq!(
+            testing::piped().len(),
+            if cfg!(any(windows, target_os = "macos")) {
+                2
+            } else {
+                3
+            }
+        );
+        assert_eq!(text_clipboards("windows", "é")[0].0, "powershell");
+        assert_eq!(text_clipboards("windows", "e")[0].0, "clip");
+    }
 
     #[test]
     fn copies_a_picture_with_what_each_system_has() {

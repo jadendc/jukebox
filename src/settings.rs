@@ -45,7 +45,6 @@ pub(crate) struct Settings {
     /// The last screen comes back unless this is on.
     pub(crate) reopen_off: bool,
     /// The first-run tour was shown.
-    #[allow(dead_code)] // Until the tour reads it.
     pub(crate) tour_seen: bool,
     pub(crate) plain: bool,
     pub(crate) labels: bool,

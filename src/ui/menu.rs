@@ -49,6 +49,7 @@ enum Act {
     Open,
     Browse,
     Copy,
+    CopySong,
     Remove,
     Pin,
     Close,
@@ -214,6 +215,11 @@ impl Spotify {
                 (Act::Cover, "Show the cover", image),
                 (Act::Open, "Open in Spotify", link),
                 (Act::Copy, "Copy link", link),
+                (
+                    Act::CopySong,
+                    "Copy artist, song and link",
+                    sounds && link && !item.by.is_empty(),
+                ),
                 (Act::CopyImage, "Copy cover", image),
                 (
                     Act::Remove,
@@ -300,6 +306,7 @@ impl Spotify {
             Act::Copy => {
                 self.start(&["copy", &link]);
             }
+            Act::CopySong => self.copy_song(&item.by, &item.name, &item.uri),
             Act::Remove => {
                 self.start(&["remove", &menu.playlist, &item.uri]);
             }

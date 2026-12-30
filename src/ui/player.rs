@@ -307,11 +307,7 @@ impl Spotify {
 
         let title = rows.title;
         let Some(playback) = &self.report.playback else {
-            text(frame, title, "Nothing is playing.", Style::plain().bold());
-            let how = "Start something in Spotify, or press / to search.";
-            text(frame, title + 1, how, dim.clone());
-            text(frame, title + 2, "o opens Spotify.", dim);
-            return;
+            return self.draw_start(frame, (left, title), end);
         };
         if indent > 0 {
             let cover = Cover::load();
@@ -412,6 +408,9 @@ impl Spotify {
 
     pub(super) fn player_key(&mut self, key: &str) {
         self.forget_note();
+        if self.start_key(key) {
+            return;
+        }
         let progress = self.report.progress_ms(now_ms());
         let step = seek_step(self.uri());
         match key {
@@ -437,6 +436,11 @@ impl Spotify {
             }
             "o" => self.opened(desktop::open(self.uri(), self.installed())),
             "y" => self.copy_link(),
+            "Y" => {
+                if let Some(now) = self.report.playback.clone() {
+                    self.copy_song(&now.artist, &now.title, &now.uri);
+                }
+            }
             "/" => self.search(),
             "b" => {
                 self.screen.trail.clear();
@@ -501,6 +505,9 @@ impl Spotify {
             return;
         }
         let Some(playback) = &self.report.playback else {
+            if event.y < self.controls_end(self.body()) {
+                self.click_start(column, event.y, rows.title);
+            }
             return;
         };
         if event.y >= self.controls_end(self.body()) {
@@ -815,7 +822,7 @@ mod tests {
             &mut pane,
             &["Left", "s", "x", "y", "a", "t", "f", "Up", "o"],
         );
-        click(&mut pane, 8, rows(24).bar);
+        click(&mut pane, 40, rows(24).bar);
         click(&mut pane, 3, rows(24).buttons);
         assert_eq!(sent(), Vec::<String>::new());
         assert_eq!(testing::opened(), ["https://open.spotify.com"]);
