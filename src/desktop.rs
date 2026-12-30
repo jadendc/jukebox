@@ -6,7 +6,7 @@
 #![allow(clippy::redundant_pub_crate)]
 
 use crate::{
-    info,
+    cover, info,
     state::{Listing, Report},
     store, sys,
 };
@@ -135,6 +135,67 @@ pub(crate) fn browse(url: &str) {
     });
 }
 
+/// The programs that put the JPEG at `path` on the clipboard, and whether each takes its bytes on
+/// standard input.
+fn image_clipboards(os: &str, path: &str) -> Vec<(&'static str, Vec<String>, bool)> {
+    let words = |words: &[&str]| words.iter().map(ToString::to_string).collect();
+    match os {
+        "windows" => {
+            // Quoted so that PowerShell reads nothing in the path.
+            let script = format!(
+                "Add-Type -A System.Windows.Forms,System.Drawing; \
+                 [Windows.Forms.Clipboard]::SetImage([Drawing.Image]::FromFile('{}'))",
+                path.replace('\'', "''")
+            );
+            let args = words(&["-NoProfile", "-STA", "-Command", &script]);
+            vec![("powershell", args, false)]
+        }
+        "macos" => {
+            let path = path.replace('\\', "\\\\").replace('"', "\\\"");
+            let script =
+                format!("set the clipboard to (read POSIX file \"{path}\" as JPEG picture)");
+            vec![("osascript", words(&["-e", &script]), false)]
+        }
+        _ => vec![
+            ("wl-copy", words(&["--type", "image/jpeg"]), true),
+            (
+                "xclip",
+                words(&["-selection", "clipboard", "-t", "image/jpeg", "-i"]),
+                true,
+            ),
+        ],
+    }
+}
+
+/// Puts the picture at `url`, as Spotify serves it, on the clipboard. Runs in the background.
+pub(crate) fn copy_image(url: &str) {
+    let path = store::path("copy.jpg");
+    let jpeg = cover::download(url).filter(|jpeg| std::fs::write(&path, jpeg).is_ok());
+    let copied = jpeg.is_some_and(|jpeg| {
+        let programs = image_clipboards(env::consts::OS, &path.to_string_lossy());
+        programs.iter().any(|(program, args, piped)| {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let done = if *piped {
+                sys::pipe(Path::new(program), &args, &jpeg)
+            } else {
+                sys::output(Path::new(program), &args).map(|(success, _)| success)
+            };
+            done.is_ok_and(|success| success)
+        })
+    });
+    said(if copied {
+        "Cover copied.".to_owned()
+    } else {
+        "Couldn't copy the cover here. Copy its link instead.".to_owned()
+    });
+}
+
+/// Says it under the player and under a list.
+fn said(note: String) {
+    Report::update(|report| report.note = Some(note.clone()));
+    Listing::update(|listing| listing.note = Some(note));
+}
+
 /// Puts `url` on the clipboard, and says how it went. Runs in the background.
 pub(crate) fn copy(url: &str) {
     if !safe(url) {
@@ -149,14 +210,31 @@ pub(crate) fn copy(url: &str) {
     } else {
         format!("Copy failed: {url}")
     };
-    Report::update(|report| report.note = Some(note.clone()));
-    Listing::update(|listing| listing.note = Some(note));
+    said(note);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing;
+
+    #[test]
+    fn copies_a_picture_with_what_each_system_has() {
+        let path = r"C:\x's\copy.jpg";
+        let windows = image_clipboards("windows", path);
+        assert!(windows[0].1[3].contains(r"FromFile('C:\x''s\copy.jpg')"));
+        assert!(image_clipboards("macos", path)[0].1[1].contains(r"C:\\x's\\copy.jpg"));
+        assert_eq!(image_clipboards("linux", path).len(), 2);
+        testing::login();
+        testing::reply(200, "jpeg");
+        testing::program_says(true, "");
+        copy_image("https://i.scdn.co/image/x");
+        assert_eq!(Report::load().note.as_deref(), Some("Cover copied."));
+        copy_image("https://example.org/x");
+        assert!(Report::load()
+            .note
+            .is_some_and(|note| note.starts_with("Couldn't")));
+    }
 
     #[test]
     fn links_only_to_safe_uris() {

@@ -74,6 +74,15 @@ pub(crate) fn setting<'a>(words: &[&'a str]) -> Option<(&'a str, &'a str)> {
 }
 
 impl Report {
+    /// Turns what is known of whether `uri` is saved the other way round.
+    pub(crate) fn flip_saved(&mut self, uri: &str) {
+        if let Some((known, saved)) = &mut self.saved {
+            if known == uri {
+                *saved = !*saved;
+            }
+        }
+    }
+
     pub(crate) fn load() -> Self {
         store::read(&store::path("report.json")).unwrap_or_default()
     }

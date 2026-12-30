@@ -410,7 +410,9 @@ impl Spotify {
         match place {
             Place::Now => {}
             // Not in what plays, so there is no place in it to go to.
-            Place::Beyond => self.start(&["songs", &uris.join(",")]),
+            Place::Beyond => {
+                self.start(&["songs", &uris.join(",")]);
+            }
             Place::Before | Place::Next => self.jump_to(&uris),
         }
         true

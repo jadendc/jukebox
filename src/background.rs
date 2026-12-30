@@ -76,6 +76,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
         ["detect-app"] => desktop::detect(),
         ["copy", url] => desktop::copy(url),
         ["open-url", url] => desktop::browse(url),
+        ["copy-cover", url] => desktop::copy_image(url),
         ["details", playlist, details] => {
             if let Ok(details) = serde_json::from_str::<api::Details>(details) {
                 edited(api::save_details(playlist, &details), "Saved.", true);
@@ -104,6 +105,11 @@ pub(crate) fn run(words: &[&str]) -> bool {
             };
             drop(turn);
             if done.is_ok() {
+                if words.first() == Some(&"queue") {
+                    let note = || Some("Added to the queue.".to_owned());
+                    Report::update(|report| report.note = note());
+                    Listing::update(|listing| listing.note = note());
+                }
                 requeued(words);
             } else if let Some(failed) = setting(words) {
                 // It didn't happen, unless a later press has asked for something else.
@@ -501,10 +507,17 @@ fn save(uri: &str) {
                 }
             }
         }
-        Err(err) => report.problem = Some(err.to_string()),
+        Err(err) => {
+            // The heart changed at the click.
+            report.flip_saved(uri);
+            report.problem = Some(err.to_string());
+        }
     });
+    if done.is_ok() {
+        Report::update(|report| report.note = Some(note.clone()));
+    }
     let gone = done == Ok(false) && row.is_some();
-    let listing = Listing::update(|listing| listing.note = Some(note));
+    let listing = Listing::update(|listing| listing.note = Some(note.clone()));
     if gone && listing.source.as_ref().is_some_and(in_library) {
         reload(&listing);
     }

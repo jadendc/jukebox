@@ -337,26 +337,18 @@ impl Spotify {
             let url = uri.clone();
             self.browse(&url);
         } else if uri.starts_with("spotify:album:") {
-            self.list_from_info(Source::Album {
+            self.open_from(Source::Album {
                 uri: uri.clone(),
                 name: name.clone(),
             });
         } else if let Some(uri) = uri.strip_prefix("albums:") {
-            self.list_from_info(Source::Artist {
+            self.open_from(Source::Artist {
                 uri: uri.to_owned(),
                 name: page.title.clone(),
             });
         } else {
             self.open_info(uri);
         }
-    }
-
-    /// Opens a list that goes back to the page.
-    fn list_from_info(&mut self, source: Source) {
-        self.remember();
-        let depth = self.screen.trail.len();
-        self.open(source);
-        self.screen.returns = Some(depth);
     }
 
     /// Has a link opened in the browser, or says why it can't be.

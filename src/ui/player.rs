@@ -17,6 +17,7 @@
 //! A short pane leaves out the empty rows, and then what doesn't fit. What Spotify disallows is left
 //! out, and its key and click do nothing.
 
+use super::{accent, chrome::print_to, menu::after};
 use super::{
     chrome::{accent_fill, clicked, draw_transport, progress_spans, quiet_fill, transport},
     line,
@@ -344,14 +345,20 @@ impl Spotify {
                 cover.draw(frame, 3, rows.title, self.shows_pictures);
             }
         }
-        let saved = self.report.saved.as_ref();
-        let heart = if saved.is_some_and(|(uri, saved)| *saved && *uri == playback.uri) {
-            " ♥"
-        } else {
-            ""
-        };
-        let named = format!("{}{heart}", playback.title);
-        text(frame, title, &named, Style::plain().bold());
+        let marks = after(left, &playback.title, frame.width, self.liked());
+        let room = marks.first().map_or(frame.width, |mark| mark.0 - 1);
+        if title < end {
+            print_to(
+                frame,
+                (left, title),
+                room,
+                &playback.title,
+                Style::plain().bold(),
+            );
+            for (x, label, _) in marks {
+                frame.print_styled(x, title, label, Style::plain().fg(accent()));
+            }
+        }
         text(frame, title + 1, &playback.artist, Style::plain());
         let year = playback.year.map(|year| format!(" · {year}"));
         let album = playback.album.clone() + year.as_deref().unwrap_or_default();
@@ -456,6 +463,7 @@ impl Spotify {
                 self.open(Source::Library);
             }
             "f" => self.save_current(),
+            "." => self.playing_menu(false),
             "i" => {
                 let uri = self.report.playback.as_ref().map(|now| now.uri.clone());
                 self.screen.trail.clear();
@@ -505,8 +513,18 @@ impl Spotify {
         }
         // Clicks left of the player are on the cover.
         let Some(column) = event.x.checked_sub(indent(self.size.0)) else {
+            let cover = rows.title..rows.title + cover::COLUMNS / 2;
+            if event.x >= 3 && cover.contains(&event.y) {
+                self.playing_menu(true);
+            }
             return;
         };
+        if event.y < self.controls_end(self.size) && self.click_marks(event) {
+            return;
+        }
+        if event.y < self.controls_end(self.size) && self.click_album(column, event.y) {
+            return;
+        }
         if event.y < self.controls_end(self.size)
             && self.click_names(column, event.y.checked_sub(rows.title))
         {
@@ -622,8 +640,7 @@ impl Spotify {
             uri: now.album_uri.clone(),
             name: now.album.clone(),
         };
-        self.screen.trail.clear();
-        self.open(source);
+        self.open_from(source);
     }
 
     fn open_artist(&mut self) {
@@ -645,8 +662,36 @@ impl Spotify {
 
     fn save_current(&mut self) {
         if let Some(uri) = self.report.playback.as_ref().map(|now| now.uri.clone()) {
-            self.start(&["save", &uri]);
+            self.like(&uri);
         }
+    }
+
+    /// The heart and the button after the title.
+    fn click_marks(&mut self, event: &MouseEvent) -> bool {
+        let Some(now) = &self.report.playback else {
+            return false;
+        };
+        let left = indent(self.size.0) + 3;
+        let marks = after(left, &now.title, self.size.0, self.liked());
+        let under = event.y == rows(self.size.1).title;
+        let Some(key) = clicked(&marks, event.x).filter(|_| under) else {
+            return false;
+        };
+        self.player_key(key);
+        true
+    }
+
+    /// The album under the artist opens it.
+    fn click_album(&mut self, column: u16, y: u16) -> bool {
+        let album = self.report.playback.as_ref().map(|now| {
+            let here = (3..3 + width(&now.album)).contains(&usize::from(column));
+            here && !now.album_uri.is_empty()
+        });
+        if y != rows(self.size.1).title + 2 || album != Some(true) {
+            return false;
+        }
+        self.open_album();
+        true
     }
 
     /// Says why the browser or the app didn't open.
@@ -774,7 +819,7 @@ mod tests {
             now.shuffle = true;
         }
         let screen = testing::screen(&pane);
-        for text in ["▸", "Title ♥", "sleep 15m", "Oops."] {
+        for text in ["▸", "Title", "♥", "sleep 15m", "Oops."] {
             assert!(screen.contains(text), "{text}");
         }
     }

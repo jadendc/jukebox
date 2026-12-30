@@ -58,6 +58,23 @@ impl Spotify {
         }
     }
 
+    /// Opens a list that goes back to here.
+    pub(super) fn open_from(&mut self, source: Source) {
+        self.remember();
+        if self.screen.view != View::List {
+            self.screen.trail.clear();
+        }
+        let depth = self.screen.trail.len();
+        self.open(source);
+        self.screen.returns = Some(depth);
+    }
+
+    /// The column of the button of a list that goes back, at the right of its title.
+    pub(super) fn list_back(&self) -> Option<u16> {
+        self.screen.returns?;
+        self.size.0.checked_sub(9).filter(|&x| x > 0)
+    }
+
     pub(super) fn go_back(&mut self) {
         self.forget_note();
         let Some(spot) = self.screen.past.pop() else {

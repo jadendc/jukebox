@@ -13,6 +13,7 @@ mod help;
 mod info;
 mod list;
 mod lyrics;
+mod menu;
 mod nav;
 mod player;
 mod seek;
@@ -122,6 +123,9 @@ struct Screen {
     /// The song last played from one of them.
     #[serde(default)]
     last_played: Option<back::Picked>,
+    /// The menu that is over the view.
+    #[serde(default)]
+    menu: Option<menu::Menu>,
     /// Where to go back to, the last one last.
     #[serde(default)]
     past: Vec<nav::Spot>,
@@ -364,8 +368,13 @@ impl Spotify {
 
     /// Starts a background process.
     fn start(&mut self, words: &[&str]) {
+        self.try_start(words);
+    }
+
+    /// `false` where nothing is started, such as for the same again.
+    fn try_start(&mut self, words: &[&str]) -> bool {
         if !self.logged_in || !once::claim(words) {
-            return;
+            return false;
         }
         if words.iter().take(2).any(|word| MOVES.contains(word)) {
             // Soloist's play comes with a word before it, and holds nothing.
@@ -383,7 +392,9 @@ impl Spotify {
         };
         if let Err(err) = started {
             self.start_failed(&err.to_string());
+            return false;
         }
+        true
     }
 
     /// Says that a background process didn't start, so that nothing waits for it.
@@ -394,6 +405,8 @@ impl Spotify {
             // Nothing was sent.
             report.release(|_, _| true);
             report.unpick();
+            // A heart may have changed for nothing.
+            report.saved = None;
             report.problem = Some(error.to_owned());
             report.failures = report.failures.saturating_add(1);
         });
@@ -437,7 +450,9 @@ impl Spotify {
             return;
         }
         match command {
-            "play" if self.player() == Player::Soloist => self.start(&[background::HERE, "play"]),
+            "play" if self.player() == Player::Soloist => {
+                self.start(&[background::HERE, "play"]);
+            }
             "play" | "pause" => self.change(&[command], |now| {
                 now.playing = command == "play";
                 // These were about the state before, and would hide the button.
@@ -592,6 +607,9 @@ impl Spotify {
         if self.screen.help {
             return self.draw_help(frame);
         }
+        if let Some(menu) = &self.screen.menu {
+            return self.draw_menu(frame, menu);
+        }
         match self.screen.view {
             View::Player => self.draw_player(frame),
             View::List if matches!(self.screen.mode, Mode::Edit(_)) => self.draw_edit(frame),
@@ -709,6 +727,9 @@ impl RexBlock for Spotify {
         if self.screen.help {
             return self.help_key(&event);
         }
+        if self.screen.menu.is_some() {
+            return self.menu_key(&event.key);
+        }
         if self.common_key(&event) {
             return;
         }
@@ -761,6 +782,13 @@ impl RexBlock for Spotify {
                 self.screen.help = false;
                 self.open_settings();
             }
+            return;
+        }
+        if self.screen.menu.is_some() {
+            return self.menu_mouse(&event);
+        }
+        let right = event.kind == MouseKind::Down && event.button.as_deref() == Some("right");
+        if right && self.right_click(&event) {
             return;
         }
         // Takes back what was armed, and any note. Not on release, which would end a new one.

@@ -124,6 +124,10 @@ Unfollowing a playlist of your own is how Spotify deletes it.
 
 In the edit form, `tab`, up and down move between fields, `space` changes public or private, `enter` saves and `esc` cancels. A cover is the full path of a JPEG file (`~` and quotes are fine), up to 192 KB. A description can't be emptied here. Opened from your library, the form doesn't know the description or who sees the playlist, and keeps them unless you set them.
 
+## Actions
+
+`♥`/`♡` after the title of the song likes it or takes that back. `⋯` (there, on the selected row, the key `.` or the right button) opens a menu of what can be done: play, like or follow, add to the queue or a playlist, go to the album or artist, open in Spotify, copy the link or the cover, or take it out of the playlist. A click on the album's name opens it, and one on the cover shows it large, to copy or open.
+
 ## Long lists
 
 Lists load 50 rows at a time as you scroll, and so does the playlist under the player (up to 500 rows past what plays). Spotify only tells the next few of the queue, so with shuffle off the queue list goes on with the playlist or album that plays, under a line that says those are not queued. How far back the history goes is up to Spotify.

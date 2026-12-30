@@ -7,6 +7,7 @@
 //! narrow  title · artist    time         prev play next
 //! ```
 
+use super::menu::after;
 use super::{
     accent,
     player::{allowed, clock, disallows, quality, repeats},
@@ -166,7 +167,7 @@ pub(super) fn progress_spans(progress_ms: u64, duration_ms: u64, length: u16) ->
 }
 
 /// Prints `text` from `x`, cut off before column `end`.
-fn print_to(frame: &mut Frame, (x, y): (u16, u16), end: u16, text: &str, style: Style) {
+pub(super) fn print_to(frame: &mut Frame, (x, y): (u16, u16), end: u16, text: &str, style: Style) {
     let room = usize::from(end.saturating_sub(x));
     frame.print_styled(x, y, truncate(text, room), style);
 }
@@ -396,18 +397,26 @@ impl Spotify {
         }
     }
 
-    /// Whether the song in the bar is saved.
-    fn bar_saved(&self) -> bool {
-        let saved = self.report.saved.as_ref();
-        saved.is_some_and(|(uri, saved)| *saved && uri == self.uri())
-    }
-
-    /// The column of the mark of a saved song, after its title.
-    fn bar_heart(&self, pane: u16) -> Option<u16> {
-        let playback = self.report.playback.as_ref()?;
-        let room = self.bar_text_end(pane, 0).saturating_sub(BAR_TEXT + 2);
-        let title = u16::try_from(width(&playback.title)).unwrap_or(u16::MAX);
-        (self.bar_saved() && pane >= NARROW).then(|| BAR_TEXT + title.min(room) + 1)
+    /// The heart and the menu's button in the bar, after the title, or after the artist on the one
+    /// line of a narrow pane.
+    fn bar_marks(&self, pane: u16) -> Vec<(u16, &'static str, &'static str)> {
+        let Some(playback) = &self.report.playback else {
+            return Vec::new();
+        };
+        if pane >= NARROW {
+            let end = self.bar_text_end(pane, 0);
+            return after(BAR_TEXT, &playback.title, end, self.liked());
+        }
+        let text = format!("{} · {}", playback.title, playback.artist);
+        // Before the time so far, where there is room for one.
+        let time = if pane >= super::columns::NARROW {
+            width(&clock(playback.duration_ms)) + 1
+        } else {
+            0
+        };
+        let time = u16::try_from(time).unwrap_or(0);
+        let end = self.bar_buttons(pane)[0].0.saturating_sub(time + 1);
+        after(3, &text, end, self.liked())
     }
 
     /// Draws what is playing, above the last line of a list.
@@ -423,6 +432,12 @@ impl Spotify {
         let start = buttons[0].0;
         draw_transport(frame, 0, y, buttons, playback);
         let progress = self.shown_progress();
+        let accented = Style::plain().fg(accent());
+        let marks = self.bar_marks(frame.width);
+        for &(x, label, _) in &marks {
+            frame.print_styled(x, y, label, accented.clone());
+        }
+        let before = marks.first().map(|mark| mark.0 - 1);
         if frame.width < NARROW {
             let mut end = start - 1;
             if frame.width >= super::columns::NARROW {
@@ -432,17 +447,11 @@ impl Spotify {
                 end -= 1;
             }
             let text = format!("{} · {}", playback.title, playback.artist);
-            print_to(frame, (3, y), end, &text, bold);
+            print_to(frame, (3, y), before.unwrap_or(end).min(end), &text, bold);
             return;
         }
-        let accented = Style::plain().fg(accent());
-        let heart = self.bar_heart(frame.width);
-        let end = self.bar_text_end(frame.width, 0);
-        let title_end = end - if heart.is_some() { 2 } else { 0 };
-        print_to(frame, (BAR_TEXT, y), title_end, &playback.title, bold);
-        if let Some(x) = heart {
-            frame.print_styled(x, y, "♥", accented.clone());
-        }
+        let end = before.unwrap_or_else(|| self.bar_text_end(frame.width, 0));
+        print_to(frame, (BAR_TEXT, y), end, &playback.title, bold);
         for (x, label, _, on) in self.bar_modes(frame.width) {
             let style = if on { accented.clone() } else { dim.clone() };
             frame.print_styled(x, y, label, style);
@@ -499,7 +508,16 @@ impl Spotify {
         let at = |x: u16, label: &str| {
             (usize::from(x)..usize::from(x) + width(label)).contains(&usize::from(event.x))
         };
+        // The cover, in a pane that has one.
+        if pane >= NARROW && line.is_some_and(|line| line < 2) && (3..7).contains(&event.x) {
+            self.playing_menu(true);
+            return true;
+        }
         if line == Some(0) {
+            if let Some(key) = clicked(&self.bar_marks(pane), event.x) {
+                self.player_key(key);
+                return true;
+            }
             if let Some(command) = clicked(&self.bar_buttons(pane), event.x) {
                 self.command(command);
                 return true;
@@ -508,8 +526,7 @@ impl Spotify {
                 .bar_modes(pane)
                 .into_iter()
                 .find(|mode| at(mode.0, mode.1));
-            let heart = self.bar_heart(pane).filter(|&x| x == event.x);
-            if let Some(key) = mode.map(|mode| mode.2).or_else(|| heart.map(|_| "f")) {
+            if let Some(key) = mode.map(|mode| mode.2) {
                 self.player_key(key);
                 return true;
             }

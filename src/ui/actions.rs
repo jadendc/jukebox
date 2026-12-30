@@ -175,7 +175,7 @@ impl Spotify {
             }
             _ => return,
         }
-        self.start(&["save", &found.uri]);
+        self.like(&found.uri);
     }
 
     fn queue_selected(&mut self) {
@@ -250,6 +250,14 @@ impl Spotify {
     fn row_copy(&mut self) {
         if let Some(link) = self.selected_uri().and_then(|uri| desktop::link(&uri)) {
             self.start(&["copy", &link]);
+        }
+    }
+
+    /// Opens the menu of the selected row.
+    pub(super) fn row_menu(&mut self) {
+        let playlist = self.playlist().unwrap_or_default().to_owned();
+        if let Some(found) = self.selected() {
+            self.menu_of(found, playlist);
         }
     }
 
@@ -336,6 +344,7 @@ impl Spotify {
             "p" => self.play_selected(),
             "e" => self.queue_selected(),
             "f" => self.save_selected(armed),
+            "." => self.row_menu(),
             "i" => self.add_selected(),
             "x" => self.remove_selected(armed),
             "[" => self.shift_selected(false),

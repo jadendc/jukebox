@@ -1,6 +1,7 @@
 //! Lists of things to play, and the search box above search results.
 
 use super::chrome::accent_fill;
+use super::menu::marks;
 use super::{
     accent,
     chrome::{credits_on_tabs, TAB_ROW},
@@ -21,6 +22,8 @@ use rexkit_block::{
 
 /// The first row of the list.
 const ROWS_FROM: u16 = 5;
+/// The row of the title, where the button that goes back is.
+const BACK_ROW: u16 = 2;
 /// From this width, and with this many lines, rows are two lines beside a small cover.
 const COVERS_FROM_WIDTH: u16 = 60;
 const COVERS_FROM_LINES: u16 = 8;
@@ -233,7 +236,7 @@ impl Spotify {
                 match status {
                     Some(status) => frame.print(3, 4, status),
                     None if search => frame.print(3, 4, self.tab_bar(cells)),
-                    None if empty => line(frame, 3, 4, "Nothing here.", dim.clone()),
+                    None if empty => line(frame, 3, 4, "Nothing here. / searches.", dim.clone()),
                     None => {}
                 }
             }
@@ -241,6 +244,10 @@ impl Spotify {
         // The tabs stay, to look for another type.
         if search && empty && listing.source.is_some() && !listing.loading {
             line(frame, 3, ROWS_FROM, "Nothing here.", dim.clone());
+        }
+
+        if let Some(x) = self.list_back() {
+            frame.print_styled(x, BACK_ROW, " ‹ back ", accent_fill());
         }
 
         let page = self.page_of(&listing, &rows);
@@ -267,6 +274,10 @@ impl Spotify {
                 plays.then(|| Style::plain().fg(accent()))
             };
             // The library's menu has no covers, and starts where they do.
+            if selects && found.uri.starts_with("spotify:") && marks(None).1 == "⋯" {
+                let x = frame.width.saturating_sub(1);
+                frame.print_styled(x, row, "⋯", Style::plain().fg(accent()));
+            }
             let cover = covers.as_ref().filter(|_| !found.kind.is_empty());
             if let Some((thumbs, pictures)) = cover {
                 // Only the selection colors the second line.
@@ -467,10 +478,97 @@ impl Spotify {
         }
     }
 
+    /// The menu's button of the selected row, and the album under a title.
+    fn click_in_row(
+        &mut self,
+        listing: &Listing,
+        rows: &[usize],
+        n: usize,
+        event: &MouseEvent,
+    ) -> bool {
+        if n == self.screen.list.selected && self.over_row_menu(event.x) {
+            self.row_menu();
+            return true;
+        }
+        let found = &listing.rows[rows[n]];
+        if self.row_height() < 2 || !found.album_uri.starts_with("spotify:album:") {
+            return false;
+        }
+        // Only the second line of a row has it.
+        let second = (0..n)
+            .skip(
+                self.screen
+                    .list
+                    .visible(rows.len(), self.page_of(listing, rows))
+                    .start,
+            )
+            .map(|before| {
+                let (own, after) = self.row_lines(listing, rows, before);
+                own + after
+            })
+            .sum::<u16>()
+            + ROWS_FROM
+            + 1;
+        let cells = usize::from(self.size.0.saturating_sub(TEXT_X + 1));
+        let under = columns::two_lines(found, cells).1;
+        let Some(at) = under.find(&found.album).filter(|_| !found.album.is_empty()) else {
+            return false;
+        };
+        let from = usize::from(TEXT_X) + width(&under[..at]);
+        let over = (from..from + width(&found.album)).contains(&usize::from(event.x));
+        if event.y != second || !over {
+            return false;
+        }
+        self.open_from(Source::Album {
+            uri: found.album_uri.clone(),
+            name: found.album.clone(),
+        });
+        true
+    }
+
+    /// Opens the menu for the right button: of the row under it, or of the song that plays.
+    pub(super) fn right_click(&mut self, event: &MouseEvent) -> bool {
+        match self.screen.view {
+            View::Player => self.playing_menu(false),
+            View::List => {
+                let left = MouseEvent {
+                    button: None,
+                    ..event.clone()
+                };
+                let listing = self.listing();
+                let rows = visible(&listing, &self.screen);
+                let page = self.page_of(&listing, &rows);
+                let mut top = ROWS_FROM;
+                let hit = self.screen.list.visible(rows.len(), page).find(|&n| {
+                    let (own, after) = self.row_lines(&listing, &rows, n);
+                    let hit = (top..top + own).contains(&left.y);
+                    top += own + after;
+                    hit
+                });
+                match hit {
+                    Some(n) => {
+                        self.screen.list.selected = n;
+                        self.row_menu();
+                    }
+                    None if left.y >= top => self.playing_menu(false),
+                    None => return false,
+                }
+            }
+            View::Lyrics | View::Info | View::Settings => return false,
+        }
+        true
+    }
+
     pub(super) fn list_mouse(&mut self, event: &MouseEvent) {
         let listing = self.listing();
         let rows = visible(&listing, &self.screen);
         let (count, page) = (rows.len(), self.page_of(&listing, &rows));
+        let back = self
+            .list_back()
+            .filter(|&x| event.y == BACK_ROW && event.x >= x);
+        if event.kind == MouseKind::Down && back.is_some() {
+            return self.back();
+        }
         // `List` counts a line for each row, so says which row the line is of.
         let mut at = event.clone();
         if at.y >= ROWS_FROM {
@@ -481,6 +579,12 @@ impl Spotify {
                 top += own + after;
                 hit
             });
+            if let Some(row) = row.filter(|_| event.kind == MouseKind::Down) {
+                let shown = self.screen.list.visible(count, page).nth(row);
+                if shown.is_some_and(|n| self.click_in_row(&listing, &rows, n, event)) {
+                    return;
+                }
+            }
             // Past the page is no row.
             at.y = ROWS_FROM + u16::try_from(row.unwrap_or(page)).unwrap_or(0);
         }

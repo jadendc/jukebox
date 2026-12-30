@@ -1016,7 +1016,10 @@ mod tests {
             (Source::Liked, "/me/tracks?limit=50&offset=5"),
             (Source::Library, "/me/playlists?limit=50&offset=5"),
             (Source::Queue, "/me/player/queue"),
-            (Source::Recent, "/me/player/recently-played?limit=50&before=5000"),
+            (
+                Source::Recent,
+                "/me/player/recently-played?limit=50&before=5000",
+            ),
             (
                 Source::Search {
                     query: "a b".to_owned(),
