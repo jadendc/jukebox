@@ -701,22 +701,17 @@ while (1) {
 }
 ]=]
 
--- On Windows, `rexkit` itself does what the launcher does for pictures. This returns where one is that
--- can, and where Rex's program is.
+-- Windows has no Perl for the launcher, so `rexkit` does its work. Returns one that can, and Rex's path.
 local function picture_proxy()
-  local places, installed = {}, os.getenv("LOCALAPPDATA")
-  if os.getenv("REXKIT_BIN") then places[#places + 1] = os.getenv("REXKIT_BIN") end
-  if installed then places[#places + 1] = installed .. "\\Programs\\rexkit\\rexkit.exe" end
-  for dir in (os.getenv("PATH") or ""):gmatch("[^;]+") do
-    places[#places + 1] = dir:gsub('"', ""):gsub("[\\/]+$", "") .. "\\rexkit.exe"
-  end
-  local tried = {}
+  local places, paths = { os.getenv("REXKIT_BIN") }, os.getenv("PATH") or ""
+  local installed = os.getenv("LOCALAPPDATA")
+  if installed then paths = installed .. "\\Programs\\rexkit;" .. paths end
+  for dir in paths:gmatch("[^;]+") do places[#places + 1] = dir:gsub('"', "") .. "\\rexkit.exe" end
   for _, place in ipairs(places) do
-    local file = not tried[place:lower()] and io.open(place, "rb")
-    tried[place:lower()] = true
+    local file = io.open(place, "rb")
     if file then
       file:close()
-      -- One that is too old says how to use it, and fails.
+      -- One that is too old fails.
       local ran, found = pcall(rex.exec, { place, "__internal", "picture-proxy", "--check", "--rex", rex_program() },
         { timeout = 5 })
       local program = ran and found and found.code == 0 and found.stdout:match("^picture%-proxy 1\r?\n([^\r\n]+)")
