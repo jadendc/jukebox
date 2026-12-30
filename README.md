@@ -238,7 +238,7 @@ Lyrics are off. They come from [LRCLIB](https://lrclib.net), not from Spotify, a
 
 Off until you turn it on, under settings, Sharing. You choose whether the album, cover, time left and a link go along, and whether a paused song still counts.
 
-- **Discord status.** Discord shows it under an application's name, so make one of your own at <https://discord.com/developers/applications>, copy its application ID and run `rexkit-jukebox discord <ID>`. Discord has to be running on the same computer.
+- **Discord status.** It reads "Listening to" and the song's title, then the artist and "via Jukebox in Rex". Discord still wants an application for it, so make one of your own at <https://discord.com/developers/applications>, copy its application ID and run `rexkit-jukebox discord <ID>`. Discord has to be running on the same computer, and not as administrator.
 - **Now-playing files.** `nowplaying.txt` (`artist - title`) and `nowplaying.json` in Jukebox's folder, for stream overlays, status bars and scripts.
 
 One background process does both. It ends when sharing is turned off, or after ten minutes with nothing playing.
