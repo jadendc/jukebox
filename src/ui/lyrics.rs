@@ -208,7 +208,10 @@ impl Spotify {
             draw_header_in(frame, area, &title, "");
         } else {
             let title = format!("{} · {}", song.title, song.artist);
-            draw_header_in(frame, area, &title, &format!("{SOURCE} · esc back"));
+            let keys = format!("{SOURCE} · esc back");
+            // Where both don't fit, the source: `‹ back` shows the way out.
+            let fits = width(&keys) + 4 <= usize::from(area.width);
+            draw_header_in(frame, area, &title, if fits { &keys } else { SOURCE });
         }
         let lyrics = self.lyrics();
         if lyrics.uri != song.uri {

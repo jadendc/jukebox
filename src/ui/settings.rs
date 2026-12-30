@@ -276,7 +276,12 @@ impl Spotify {
                         Style::plain()
                     };
                     let after = u16::try_from(width(one.label)).unwrap_or(0) + 7;
-                    let x = if columns >= VALUE + 16 { VALUE } else { after };
+                    // Never against a label that reaches that far.
+                    let x = if columns >= VALUE + 16 {
+                        VALUE.max(after - 1)
+                    } else {
+                        after
+                    };
                     // A color of the lyrics shows what is being typed for it.
                     let typed = &self.screen.hex;
                     let typing = picked && matches!(key, Key::Lyric(_)) && !typed.is_empty();
