@@ -94,18 +94,26 @@ impl Spotify {
         }
     }
 
-    /// Opens the queue for a click on the heading or a song. `false` if it was elsewhere.
+    /// Opens the queue for a click on the heading, and skips to a song that is clicked. `false`
+    /// if it was elsewhere.
     pub(super) fn click_up_next(&mut self, y: u16) -> bool {
-        let hit = self
-            .up_next_shown(self.size)
-            .is_some_and(|(top, _, count, two)| {
-                let lines = count * if two { usize::from(thumbs::ROWS) } else { 1 };
-                (usize::from(top)..=usize::from(top) + lines).contains(&usize::from(y))
-            });
-        if hit {
+        let Some((top, next, count, two)) = self.up_next_shown(self.size) else {
+            return false;
+        };
+        let Some(line) = y.checked_sub(top) else {
+            return false;
+        };
+        if line == 0 {
             self.player_key("q");
+            return true;
         }
-        hit
+        let tall = if two { thumbs::ROWS } else { 1 };
+        let at = usize::from((line - 1) / tall);
+        if at >= count {
+            return false;
+        }
+        self.skip_to(at + 1, &next.rows[at].uri);
+        true
     }
 }
 
@@ -312,15 +320,28 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_the_heading_or_a_song_opens_the_queue() {
+    fn a_click_on_the_heading_opens_the_queue_and_on_a_song_skips_to_it() {
         // Three songs of two lines.
-        for (y, opens) in [(19, false), (20, true), (26, true), (27, false)] {
+        for (y, song) in [
+            (19, None),
+            (20, None),
+            (21, Some(1)),
+            (24, Some(2)),
+            (26, Some(3)),
+        ]
+        .into_iter()
+        .chain([(27, None)])
+        {
             let mut pane = playing(100, 30);
             queued("spotify:track:1", 3);
+            Listing::default().save();
+            while crate::state::Queue::pop().is_some() {}
             // Also under the cover.
             pane.on_mouse(testing::mouse(MouseKind::Down, 4, y));
-            assert_eq!(pane.screen.view == View::List, opens, "{y}");
-            if opens {
+            let skip = crate::state::Queue::pop().map(|words| words[..2].join(" "));
+            assert_eq!(skip, song.map(|number| format!("skip {number}")), "{y}");
+            assert_eq!(pane.screen.view == View::List, y == 20, "{y}");
+            if y == 20 {
                 assert_eq!(pane.screen.trail, [Source::Queue]);
                 assert!(Listing::load().loading);
             }

@@ -94,7 +94,11 @@ impl Spotify {
             // A part of the library can't be played by name, so open it to play what is in it.
             return self.open(source.clone());
         }
-        if let Some(
+        if matches!(listing.source, Some(Source::Queue)) {
+            // Its place as Spotify gave it, which sorting doesn't change.
+            let at = from_here[0];
+            self.skip_to(at + 1, &found.uri);
+        } else if let Some(
             Source::Liked
             | Source::Recent
             | Source::TopSongs
@@ -532,6 +536,16 @@ mod tests {
         press(&mut pane, &["S", "Enter"]);
         let shown = "songs spotify:track:3,spotify:track:2,spotify:track:1";
         assert_eq!(done().pop().as_deref(), Some(shown));
+    }
+
+    #[test]
+    fn a_song_of_the_queue_is_skipped_to() {
+        let mut pane = showing(Source::Queue, vec![song("1"), song("2")]);
+        press(&mut pane, &["Down", "Enter"]);
+        assert_eq!(done(), ["queued"]);
+        let queued = crate::state::Queue::pop().unwrap_or_default();
+        assert_eq!(queued, ["skip", "2", "spotify:track:2"]);
+        assert_eq!(pane.screen.view, View::Player);
     }
 
     #[test]

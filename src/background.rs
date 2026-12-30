@@ -17,6 +17,8 @@ const SETTLE: Duration = Duration::from_millis(500);
 /// Times to ask a Soloist that just started to go on, and the time between.
 const RESUMES: u32 = 3;
 const RESUME_WAIT: Duration = Duration::from_secs(1);
+/// Time between skips, so that Spotify takes each one.
+const BETWEEN_SKIPS: Duration = Duration::from_millis(300);
 
 /// The most songs kept of what plays next.
 pub(crate) const UP_NEXT: usize = 10;
@@ -49,6 +51,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
             }
         }
         ["poll"] => refresh(None),
+        ["skip", shown, uri] => skip(shown.parse().unwrap_or_default(), uri),
         ["up-next", after] => up_next(after),
         ["thumbs", ref urls @ ..] => thumbs::fetch(urls),
         ["queued"] => drain(),
@@ -105,6 +108,39 @@ fn requeued(words: &[&str]) {
         sys::sleep(SETTLE);
         UpNext::forget();
     }
+}
+
+/// Plays `uri`, the `shown`th song of what played next, by skipping to it. What follows it stays.
+fn skip(shown: usize, uri: &str) {
+    let done = skip_to(shown, uri);
+    let skipped = done.is_ok();
+    UpNext::forget();
+    sys::sleep(SETTLE);
+    refresh(done.err());
+    // Several skips may take longer to show, so looks once more.
+    if skipped && Report::load().playback.is_some_and(|now| now.uri != uri) {
+        sys::sleep(SETTLE);
+        refresh(None);
+    }
+}
+
+/// Skips as far as the queue has it now, and never further than it was shown.
+fn skip_to(shown: usize, uri: &str) -> Result<(), Error> {
+    let queue = api::list(&Source::Queue, 0)?.rows;
+    let near = &queue[..shown.min(queue.len())];
+    // Songs may have ended since, so it can only have come nearer.
+    let Some(at) = near.iter().rposition(|row| row.uri == uri) else {
+        return Err(Error::Other("The queue has changed. Try again.".to_owned()));
+    };
+    for skipped in 0..=at {
+        if skipped > 0 {
+            sys::sleep(BETWEEN_SKIPS);
+        }
+        if !(live::active() && soloist::ctl(&["next"])) {
+            api::control(&["next"]).unwrap_or(Ok(()))?;
+        }
+    }
+    Ok(())
 }
 
 /// Asks what plays after the song `after`, which the pane noted before it started this.
@@ -657,6 +693,48 @@ mod tests {
         let body = testing::body(2).unwrap_or_default();
         assert_eq!(body["uris"][1], "spotify:track:2");
         assert_eq!(Report::load().problem, None);
+    }
+
+    /// What Spotify says is next.
+    fn queue_of(songs: &[u8]) -> String {
+        let item = |id: &u8| format!(r#"{{"type":"track","name":"N","uri":"spotify:track:{id}"}}"#);
+        let songs: Vec<String> = songs.iter().map(item).collect();
+        format!(r#"{{"queue":[{}]}}"#, songs.join(","))
+    }
+
+    fn skips() -> usize {
+        let sent = testing::requests();
+        sent.iter().filter(|one| one.url.ends_with("/next")).count()
+    }
+
+    #[test]
+    fn skips_to_a_song_of_the_queue_and_no_further_than_shown() {
+        for (queue, shown, expected) in [
+            (&[2, 3, 4][..], "3", 3),
+            // Songs ended since the list was shown.
+            (&[4, 5], "3", 1),
+            // The same song twice: the one that was shown.
+            (&[4, 3, 4], "3", 3),
+            // It is further off than shown, or gone.
+            (&[9, 9, 9, 4], "3", 0),
+            (&[2, 3], "3", 0),
+        ] {
+            testing::login();
+            let before = skips();
+            testing::reply(200, &queue_of(queue));
+            for _ in 0..expected {
+                testing::reply(204, "");
+            }
+            testing::reply(200, &SONG.replace("track:1", "track:4"));
+            // Asked only of a song not met before.
+            if Report::load().saved.is_none() {
+                testing::reply(200, "[false]");
+            }
+            assert!(run(&["skip", shown, "spotify:track:4"]));
+            assert_eq!(skips() - before, expected, "{queue:?}");
+            let problem = Report::load().problem;
+            assert_eq!(problem.is_some(), expected == 0, "{queue:?}: {problem:?}");
+        }
     }
 
     #[test]
