@@ -1,7 +1,7 @@
 //! The form of a playlist: its name, and for one that exists, its description, who sees it, and a
 //! new cover.
 
-use super::{line, Mode, Spotify, ACCENT};
+use super::{accent, line, Mode, Spotify};
 use crate::api::{self, About, Details, Source};
 use rexkit_block::{
     process::home_dir,
@@ -159,7 +159,7 @@ impl Spotify {
         let Mode::Edit(form) = &self.screen.mode else {
             return;
         };
-        let (accent, dim) = (Style::plain().fg(ACCENT), Style::plain().dim());
+        let (accent, dim) = (Style::plain().fg(accent()), Style::plain().dim());
         let (title, help) = if form.uri.is_empty() {
             ("New playlist", "enter saves · esc cancels")
         } else {

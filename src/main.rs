@@ -21,6 +21,7 @@ mod install;
 mod live;
 mod lyrics;
 mod picture;
+mod settings;
 mod sleep;
 mod soloist;
 mod state;

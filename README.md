@@ -72,6 +72,7 @@ Tabs on top lead to what is playing (Now), search, your library and the queue. C
 | `z` | Sleep timer: off, 15, 30, 45, 60 minutes |
 | `l` | Lyrics |
 | `h` | History |
+| `,` | Settings |
 | `g`, `w` | About the song, about the artist |
 | `r` | Refresh |
 
@@ -126,12 +127,23 @@ Click the title or an artist's name, in the player or in the bar under a list, o
 
 A song has its credits, album, release date, track number, length and whether it is explicit. An artist has a photo, type, origin, years, members, genres, a biography and a link to the full one on Spotify. What can't be told says so.
 
-Spotify has no credits or biography, so opening a page asks others, and only then:
+Spotify has no credits or biography. With MusicBrainz and Wikipedia turned on in the settings, opening a page asks them, and only then:
 
 - [MusicBrainz](https://musicbrainz.org): for a song, its ISRC, and if that finds nothing its title and first artist; for an artist, the address of their Spotify page. At most one request a second.
 - [Wikidata](https://www.wikidata.org) and [Wikipedia](https://en.wikipedia.org) (text under CC BY-SA): the entry and English article that MusicBrainz links to, never one found by name.
 
 They get the name and version of this app, and nothing about you or your account. The last 30 pages are kept in `info.json`.
+
+## Settings
+
+Press `,`, or click `, settings` under the player (beside the title of the help in a narrow pane). Up and down choose, `enter` or left and right change, `esc` goes back. A change applies at once.
+
+- **Outside Spotify**: MusicBrainz, Wikipedia and lyrics, each off until you turn it on, and each saying what it sends. While one is off, nothing is sent to it.
+- **Looks**: accent color (presets, or six hex digits), high contrast (no dim text), plain ASCII symbols, words on the transport buttons, compact rows without covers, pictures.
+- **Playing**: volume step, Spotify app or Soloist, Soloist loudness, sleep timer.
+- **Restore defaults** takes two presses. It doesn't log out.
+
+They are kept in `settings.json`, which `pictures`, `lyrics`, `player` and `normalize` also write. Where Soloist is stays apart. Font size and screen readers are up to your terminal. Soloist has no setting for audio quality: choose it in a Spotify app, under the device's quality settings ([how](https://support.spotify.com/us/article/lossless-audio-quality/)). The player shows the quality that Soloist reports.
 
 ## Covers
 
@@ -160,7 +172,7 @@ With Soloist chosen, playing starts it if it isn't running, and plays on this co
 
 ## Lyrics
 
-Lyrics are off. They come from [LRCLIB](https://lrclib.net), not from Spotify, and LRCLIB gets the title, artist, album and length of each song whose lyrics you look at. **Spotify's [Developer Policy](https://developer.spotify.com/personal/documentation/policy) (III.5) doesn't allow lyrics from another service, so Spotify may end your app's access.** To turn them on anyway: `rexkit-jukebox lyrics on`. `lyrics off` turns them off.
+Lyrics are off. They come from [LRCLIB](https://lrclib.net), not from Spotify, and LRCLIB gets the title, artist, album and length of each song whose lyrics you look at. **Spotify's [Developer Policy](https://developer.spotify.com/personal/documentation/policy) (III.5) doesn't allow lyrics from another service, so Spotify may end your app's access.** To turn them on anyway: the settings, or `rexkit-jukebox lyrics on`.
 
 ## Not possible
 

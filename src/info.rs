@@ -12,7 +12,7 @@
 use crate::{
     api::{self, clean},
     auth::encode,
-    cover, desktop,
+    cover, desktop, settings,
     store::{self, now_ms, Lock},
     sys,
 };
@@ -56,6 +56,9 @@ pub(crate) struct Info {
     pub(crate) problem: String,
     /// Whether everything was asked, so that it is not asked again.
     pub(crate) whole: bool,
+    /// Which of `MusicBrainz` and Wikipedia were on when it was asked.
+    #[serde(default)]
+    pub(crate) asked: (bool, bool),
 }
 
 impl Info {
@@ -97,10 +100,20 @@ fn keep(info: &Info) {
     let _ = store::write(&store::path("info.json"), &pages[spare..].to_vec());
 }
 
+/// Which of `MusicBrainz` and Wikipedia may be asked. Wikipedia is reached through the first.
+pub(crate) fn may_ask() -> (bool, bool) {
+    let settings = settings::get();
+    (
+        settings.musicbrainz,
+        settings.musicbrainz && settings.wikipedia,
+    )
+}
+
 /// Gets the page of a song or artist. Runs in the background.
 pub(crate) fn fetch(uri: &str) {
     let mut info = Info {
         uri: uri.to_owned(),
+        asked: may_ask(),
         ..Info::default()
     };
     let id = encode(uri.rsplit(':').next().unwrap_or_default());
@@ -290,6 +303,11 @@ fn song(info: &mut Info, id: &str) -> Result<(), String> {
     info.told("Explicit", &explicit);
     // What Spotify says shows while MusicBrainz is asked.
     keep(info);
+    if !info.asked.0 {
+        info.heading("MusicBrainz");
+        info.fact("Credits", "off: press , to turn MusicBrainz on", "");
+        return Ok(());
+    }
 
     let sought = Sought {
         title: &info.title.clone(),
@@ -338,6 +356,13 @@ fn artist(info: &mut Info, id: &str) -> Result<(), String> {
     let albums = format!("albums:spotify:artist:{id}");
     info.fact("Albums", "on Spotify", &albums);
     keep(info);
+    if !info.asked.0 {
+        info.heading("Facts");
+        info.fact("More", "off: press , to turn MusicBrainz on", "");
+        let genres: Vec<String> = list(&artist["genres"]).map(text).collect();
+        info.told("Genres", &genres);
+        return Ok(());
+    }
 
     let link = desktop::link(&info.uri).unwrap_or_default();
     let path = format!("url?resource={}&inc=artist-rels", encode(&link));
@@ -361,7 +386,7 @@ fn artist(info: &mut Info, id: &str) -> Result<(), String> {
     let page = list(&known["relations"])
         .filter(|one| one["type"] == "wikidata")
         .find_map(|one| one["url"]["resource"].as_str());
-    if let Some(page) = page {
+    if let Some(page) = page.filter(|_| info.asked.1) {
         biography(info, page)?;
     }
     Ok(())
@@ -466,6 +491,14 @@ mod tests {
         fact.map_or_else(String::new, |fact| fact.value.clone())
     }
 
+    fn allow(musicbrainz: bool, wikipedia: bool) {
+        let done = settings::update(|settings| {
+            settings.musicbrainz = musicbrainz;
+            settings.wikipedia = wikipedia;
+        });
+        assert!(done.is_ok());
+    }
+
     fn urls() -> Vec<String> {
         testing::requests()
             .into_iter()
@@ -505,6 +538,7 @@ mod tests {
     #[test]
     fn a_song_has_what_spotify_says_and_credits_by_isrc() {
         testing::login();
+        allow(true, true);
         track("US123");
         testing::reply(200, &found("So Long (live)", "The Band", 201_000));
         testing::reply(200, CREDITS);
@@ -537,6 +571,7 @@ mod tests {
     #[test]
     fn a_song_without_a_certain_match_has_no_credits() {
         testing::login();
+        allow(true, true);
         for (title, artist, length) in [
             ("So Long", "Another", 200_000),
             ("So Long", "The Band", 260_000),
@@ -562,6 +597,7 @@ mod tests {
     #[test]
     fn an_artist_has_facts_and_a_biography_reached_by_links() {
         testing::login();
+        allow(true, true);
         testing::reply(
             200,
             r#"{"name":"The Band","followers":{"total":1234567},"images":[{"url":"https://i.scdn.co/image/p"}]}"#,
@@ -609,6 +645,7 @@ mod tests {
     #[test]
     fn an_artist_that_musicbrainz_does_not_link_is_not_guessed_at() {
         testing::login();
+        allow(true, true);
         testing::reply(200, r#"{"name":"Solo","genres":["folk"]}"#);
         testing::reply(404, "");
         fetch(ARTIST);
@@ -644,6 +681,7 @@ mod tests {
     #[test]
     fn keeps_what_it_got_when_a_host_fails_and_only_so_many_pages() {
         testing::login();
+        allow(true, true);
         track("");
         testing::reply(503, "");
         fetch(TRACK);
@@ -671,5 +709,40 @@ mod tests {
         }
         assert_eq!(all().len(), KEPT);
         assert!(load("spotify:track:0").is_none());
+    }
+
+    #[test]
+    fn asks_no_host_but_spotify_while_it_is_off() {
+        testing::login();
+        track("US1");
+        fetch(TRACK);
+        assert_eq!(
+            value(&load(TRACK).unwrap_or_default(), "Credits"),
+            "off: press , to turn MusicBrainz on"
+        );
+        testing::reply(200, r#"{"name":"Solo"}"#);
+        fetch(ARTIST);
+        // Wikipedia is reached through MusicBrainz, so it alone asks nothing either.
+        allow(false, true);
+        testing::reply(200, r#"{"name":"Solo"}"#);
+        fetch(ARTIST);
+        assert!(
+            urls()
+                .iter()
+                .all(|url| url.starts_with("https://api.spotify.com/")),
+            "{:?}",
+            urls()
+        );
+        assert_eq!(urls().len(), 3);
+        // With MusicBrainz alone, the link to Wikidata is not followed.
+        allow(true, false);
+        testing::reply(200, r#"{"name":"Solo"}"#);
+        testing::reply(200, r#"{"relations":[{"artist":{"id":"m"}}]}"#);
+        testing::reply(
+            200,
+            r#"{"relations":[{"type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q1"}}]}"#,
+        );
+        fetch(ARTIST);
+        assert_eq!(urls().len(), 6);
     }
 }

@@ -1,10 +1,12 @@
 //! Lists of things to play, and the search box above search results.
 
+use super::chrome::accent_fill;
 use super::{
+    accent,
     chrome::{credits_on_tabs, TAB_ROW},
     columns, line,
     view::{count, visible},
-    wrap, Mode, Spotify, View, ACCENT,
+    wrap, Mode, Spotify, View,
 };
 use crate::{
     api::{About, Found, Source, Tab},
@@ -34,8 +36,9 @@ impl Spotify {
     }
 
     /// The lines of each row: two, with a small cover, where there is room for several.
-    const fn row_height(&self) -> u16 {
-        if self.size.0 >= COVERS_FROM_WIDTH && self.lines() >= COVERS_FROM_LINES {
+    fn row_height(&self) -> u16 {
+        let roomy = self.size.0 >= COVERS_FROM_WIDTH && self.lines() >= COVERS_FROM_LINES;
+        if roomy && !crate::settings::get().compact {
             thumbs::ROWS
         } else {
             1
@@ -250,13 +253,13 @@ impl Spotify {
             let found = &listing.rows[rows[at]];
             let plays = !playing.is_empty() && found.uri == playing;
             if plays {
-                frame.print_styled(1, row, "▸", Style::plain().fg(ACCENT));
+                frame.print_styled(1, row, "▸", Style::plain().fg(accent()));
             }
             let selects = !typing && at == selected;
             let style = if selects {
-                Some(Style::plain().fg("#101216").bg(ACCENT))
+                Some(accent_fill())
             } else {
-                plays.then(|| Style::plain().fg(ACCENT))
+                plays.then(|| Style::plain().fg(accent()))
             };
             // The library's menu has no covers, and starts where they do.
             let cover = covers.as_ref().filter(|_| !found.kind.is_empty());
@@ -328,7 +331,7 @@ impl Spotify {
         let dim = Style::plain().dim();
         let text = |text: &str| Some(vec![Span::styled(text, dim.clone())]);
         if matches!(self.screen.mode, Mode::Filter) {
-            let mut spans = vec![Span::styled("filter: ", Style::plain().fg(ACCENT))];
+            let mut spans = vec![Span::styled("filter: ", Style::plain().fg(accent()))];
             let (rows, at) = self.screen.filter.rows(usize::MAX);
             spans.extend(rows.into_iter().nth(at).unwrap_or_default());
             let loading = if listing.loading {
@@ -358,7 +361,7 @@ impl Spotify {
 
     /// The first line: the search box, or what the list is of.
     fn title(&self, listing: &Listing, cells: usize) -> Vec<Span> {
-        let green = Style::plain().fg(ACCENT);
+        let green = Style::plain().fg(accent());
         let name = match &listing.source {
             Some(Source::Library) => "Your library",
             Some(Source::Liked) => "Liked Songs",
@@ -504,6 +507,7 @@ impl Spotify {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::ACCENT;
     use crate::testing;
     use rexkit_block::{MouseKind, RexBlock};
 

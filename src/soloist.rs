@@ -6,7 +6,7 @@
 
 use crate::{
     api::{self, Error},
-    store,
+    settings, store,
     sys::{self, Process},
 };
 use serde::{Deserialize, Serialize};
@@ -45,24 +45,28 @@ impl Player {
 
     /// The one to use when a pane doesn't say.
     pub(crate) fn saved() -> Self {
-        store::read(&store::path("player.json")).unwrap_or_default()
+        settings::get().player
     }
 
     pub(crate) fn save(self) -> Result<(), String> {
-        store::write(&store::path("player.json"), &self).map_err(|err| err.to_string())
+        let done = settings::update(|settings| settings.player = self);
+        done.map_err(|err| err.to_string())
     }
 }
 
 /// Remembers how even Soloist should make the volume: `off`, `quiet`, `normal`, `loud` or `auto`.
 pub(crate) fn set_normalization(level: &str) -> Result<(), String> {
-    store::write(&store::path("normalize.json"), &level).map_err(|err| err.to_string())
+    let done = settings::update(|settings| level.clone_into(&mut settings.normalize));
+    done.map_err(|err| err.to_string())
 }
 
-/// The options that pass on the level that `set_normalization` saved, if any.
+/// The options that pass on the level that was chosen, if one was.
 fn normalization() -> Vec<String> {
-    store::read::<String>(&store::path("normalize.json"))
-        .map(|level| vec!["--volume-normalization".to_owned(), level])
-        .unwrap_or_default()
+    let level = settings::get().normalize.clone();
+    if level.is_empty() {
+        return Vec::new();
+    }
+    vec!["--volume-normalization".to_owned(), level]
 }
 
 /// Remembers where the program is.

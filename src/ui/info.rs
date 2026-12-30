@@ -3,7 +3,7 @@
 //! Facts are on the left and the biography on the right, or one after the other in a narrow pane.
 //! Addresses are written out, and wrap over as many lines as they need, each of them a link.
 
-use super::{line, Spotify, View, ACCENT};
+use super::{accent, line, Spotify, View};
 use crate::{
     api::Source,
     cover::{self, Cover},
@@ -43,7 +43,7 @@ struct Layout {
 }
 
 /// Splits `text` into lines of at most `room` columns, between words where it can.
-fn lines(text: &str, room: usize) -> Vec<String> {
+pub(super) fn lines(text: &str, room: usize) -> Vec<String> {
     let room = room.max(1);
     let mut lines = vec![String::new()];
     for word in text.split_whitespace() {
@@ -102,7 +102,7 @@ impl Column<'_> {
     fn link(&mut self, indent: usize, text: &str, uri: &str, name: &str) {
         let link = self.page.links.len();
         self.page.links.push((uri.to_owned(), name.to_owned()));
-        self.text(indent, text, &Style::plain().fg(ACCENT), Some(link));
+        self.text(indent, text, &Style::plain().fg(accent()), Some(link));
     }
 
     fn fact(&mut self, label: &str, value: &str, uri: &str) {
@@ -191,7 +191,10 @@ fn layout(uri: &str, kept: Option<Page>, (columns, height): (u16, u16)) -> Layou
         page: &mut layout,
     };
     bio.text(0, "Biography", &Style::plain().bold(), None);
-    if !page.bio.is_empty() {
+    if !info::may_ask().1 {
+        let how = "Off: press , and turn on MusicBrainz and Wikipedia.";
+        bio.text(0, how, &Style::plain().dim(), None);
+    } else if !page.bio.is_empty() {
         bio.text(0, &page.bio, &Style::plain(), None);
         bio.at += 1;
         let says = "Source: Wikipedia (CC BY-SA)";
@@ -229,8 +232,16 @@ impl Spotify {
         self.screen.pages.push(uri.to_owned());
         self.screen.page_top = 0;
         self.screen.picked = 0;
-        if !info::load(uri).is_some_and(|page| page.whole) {
-            self.start(&["info", uri]);
+        self.want_info();
+    }
+
+    /// Asks for the page that shows, unless all of it is kept, and was asked with what is on now.
+    pub(super) fn want_info(&mut self) {
+        let uri = self.page_uri().to_owned();
+        let kept = info::load(&uri);
+        if !uri.is_empty() && !kept.is_some_and(|page| page.whole && page.asked == info::may_ask())
+        {
+            self.start(&["info", &uri]);
         }
     }
 
@@ -512,6 +523,11 @@ mod tests {
 
     fn playing(artists: &[(&str, &str)]) -> Spotify {
         let mut pane = testing::pane();
+        let allowed = crate::settings::update(|settings| {
+            settings.musicbrainz = true;
+            settings.wikipedia = true;
+        });
+        assert!(allowed.is_ok());
         Report::update(|report| {
             report.playback = Some(Playback {
                 title: "So Long".to_owned(),
@@ -559,6 +575,7 @@ mod tests {
             bio: "A band from Leeds that played for a very long time. ".repeat(8),
             source: WIKI.to_owned(),
             whole: true,
+            asked: (true, true),
             ..Page::default()
         }
     }

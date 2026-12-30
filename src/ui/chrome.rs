@@ -8,10 +8,11 @@
 //! ```
 
 use super::{
+    accent,
     player::{allowed, clock},
     seek::Bar,
     volume::{self, Slider},
-    Mode, Spotify, View, ACCENT,
+    Mode, Spotify, View,
 };
 use crate::{
     api::{Playback, Source},
@@ -42,9 +43,29 @@ const TABS: [(&str, &str, &str); 5] = [
     (" History ", " Hist ", "h"),
 ];
 
+/// Black or white, whichever reads better on `color`. One of them always reads well.
+fn readable_on(color: &str) -> &'static str {
+    let light = |at: usize| {
+        let pair = color.get(at..at + 2).unwrap_or_default();
+        let value = f32::from(u8::from_str_radix(pair, 16).unwrap_or_default()) / 255.0;
+        if value <= 0.040_45 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let lightness = 0.0722_f32.mul_add(light(5), 0.2126_f32.mul_add(light(1), 0.7152 * light(3)));
+    if lightness > 0.179 {
+        "#000000"
+    } else {
+        "#ffffff"
+    }
+}
+
 /// A block in the accent color. Both colors are set, so that it reads on any theme.
 pub(super) fn accent_fill() -> Style {
-    Style::plain().fg("#412402").bg(ACCENT)
+    let now = accent();
+    Style::plain().fg(readable_on(&now)).bg(now)
 }
 
 /// A block that doesn't stand out.
@@ -62,12 +83,17 @@ pub(super) fn clicked<T: Copy>(row: &[(u16, &str, T)], column: u16) -> Option<T>
 }
 
 /// Previous, play or pause, and next from column `x`, each with the command that it runs.
-pub(super) const fn transport(
+pub(super) fn transport(
     x: u16,
     playing: bool,
     compact: bool,
 ) -> [(u16, &'static str, &'static str); 3] {
+    let words = crate::settings::get().labels;
     let (previous, middle, next) = match (compact, playing) {
+        (false, true) if words => (" prev ", "pause ", " next "),
+        (false, false) if words => (" prev ", " play ", " next "),
+        (true, true) if words => ("prev", "stop", "next"),
+        (true, false) if words => ("prev", "play", "next"),
         (false, true) => ("  ◂◂  ", "  ▮▮  ", "  ▸▸  "),
         (false, false) => ("  ◂◂  ", "  ▸   ", "  ▸▸  "),
         (true, true) => (" ◂◂ ", " ▮▮ ", " ▸▸ "),
@@ -105,7 +131,7 @@ pub(super) fn bar_spans(at: u64, of: u64, length: u16) -> [Span; 2] {
     let knob = at.min(of) * (length as u64 - 1) / of.max(1);
     let knob = usize::try_from(knob).unwrap_or(0);
     [
-        Span::styled("━".repeat(knob) + "●", Style::plain().fg(ACCENT)),
+        Span::styled("━".repeat(knob) + "●", Style::plain().fg(accent())),
         Span::styled("─".repeat(length - 1 - knob), Style::plain().dim()),
     ]
 }
@@ -338,6 +364,7 @@ impl Spotify {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::ACCENT;
     use crate::{
         api::Found, soloist::Player, state::Listing, state::Report, testing,
         thumbs::tests as thumbs,

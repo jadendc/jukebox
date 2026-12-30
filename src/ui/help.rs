@@ -1,6 +1,6 @@
 //! The help screen: every key, a page at a time.
 
-use super::{line, Spotify, ACCENT};
+use super::{accent, line, Spotify};
 use rexkit_block::{Frame, KeyEvent, Style};
 
 /// A key and what it does. Without a key, it is the heading of a part.
@@ -14,6 +14,7 @@ const KEYS: &[(&str, &str)] = &[
     ("j  k  wheel", "scroll the songs under the player"),
     ("h", "history"),
     ("g  w  click a name", "about the song, about the artist"),
+    (",", "settings"),
     ("d", "devices"),
     ("r", "refresh"),
     ("o", "open in the Spotify app, or on the web"),
@@ -48,6 +49,8 @@ const KEYS: &[(&str, &str)] = &[
     ("space", "play or pause"),
     ("l  esc", "go back"),
 ];
+/// Where the link to the settings is, beside the title, so that a narrow pane has one too.
+pub(super) const SETTINGS_COLUMN: u16 = 12;
 /// The first row of the keys.
 const KEYS_ROW: u16 = 3;
 /// Where the words about each key start.
@@ -61,13 +64,20 @@ impl Spotify {
 
     pub(super) fn draw_help(&self, frame: &mut Frame) {
         line(frame, 3, 1, "Help", Style::plain().bold());
+        line(
+            frame,
+            SETTINGS_COLUMN,
+            1,
+            ", settings",
+            Style::plain().fg(accent()),
+        );
         let rows = Self::help_rows(frame.height);
         let shown = KEYS.iter().skip(self.screen.help_top).take(rows);
         for (row, &(key, about)) in (KEYS_ROW..).zip(shown) {
             if key.is_empty() {
                 line(frame, 3, row, about, Style::plain().bold());
             } else {
-                line(frame, 3, row, key, Style::plain().fg(ACCENT));
+                line(frame, 3, row, key, Style::plain().fg(accent()));
                 line(frame, ABOUT_COLUMN, row, about, Style::plain());
             }
         }

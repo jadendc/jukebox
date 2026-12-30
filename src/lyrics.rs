@@ -8,7 +8,7 @@
 
 use crate::{
     api::{self, Playback},
-    auth, store,
+    auth, settings, store,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -43,19 +43,20 @@ impl Lyrics {
 }
 
 pub(crate) fn enabled() -> bool {
-    store::path("lyrics-on").is_file()
+    settings::get().lyrics
 }
 
 pub(crate) fn set_enabled(on: bool) -> std::io::Result<()> {
-    if on {
-        store::write(&store::path("lyrics-on"), &true)
-    } else {
-        let _ = fs::remove_file(store::path("lyrics.json"));
-        match fs::remove_file(store::path("lyrics-on")) {
-            Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
-            _ => Ok(()),
-        }
+    settings::update(|settings| settings.lyrics = on)?;
+    if !on {
+        forget();
     }
+    Ok(())
+}
+
+/// Drops the words that are kept.
+pub(crate) fn forget() {
+    let _ = fs::remove_file(store::path("lyrics.json"));
 }
 
 /// A line such as `[01:02.50] words`.
@@ -105,6 +106,9 @@ fn look_up(song: &Playback) -> Result<Vec<(Option<u64>, String)>, String> {
 
 /// Looks up the lyrics of a song, and saves them.
 pub(crate) fn fetch(song: &Playback) {
+    if !enabled() {
+        return;
+    }
     if !enabled() {
         return;
     }
@@ -193,8 +197,8 @@ mod tests {
 
     #[test]
     fn says_when_it_cannot_be_turned_off() {
-        // A folder can't be removed as a file.
-        assert!(fs::create_dir_all(store::path("lyrics-on")).is_ok());
+        // A folder can't be written as a file.
+        assert!(fs::create_dir_all(store::path("settings.json")).is_ok());
         assert!(set_enabled(false).is_err());
     }
 

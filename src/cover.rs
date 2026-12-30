@@ -8,15 +8,12 @@
 // Clippy wants `pub`, which `unreachable_pub` rejects.
 #![allow(clippy::redundant_pub_crate)]
 
-use crate::{api, picture::Picture, store};
+use crate::{api, picture::Picture, settings, store};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rexkit_block::{Frame, Span, Style};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{
-    fs,
-    io::{self, Read},
-};
+use std::io::Read;
 
 pub(crate) const COLUMNS: u16 = 32;
 /// Pixels down, two to a row. Cells are about twice as tall as wide, so the cover stays square.
@@ -44,20 +41,12 @@ pub(crate) struct Cover {
 
 /// Whether to get covers as pictures. On unless the user turned it off.
 pub(crate) fn pictures() -> bool {
-    !store::path("pictures-off").is_file()
+    !settings::get().pictures_off
 }
 
 /// Turns pictures on or off, and says what that does here.
 pub(crate) fn set_pictures(on: bool) -> Result<String, String> {
-    let off = store::path("pictures-off");
-    let done = if on {
-        match fs::remove_file(off) {
-            Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
-            _ => Ok(()),
-        }
-    } else {
-        store::write(&off, &true)
-    };
+    let done = settings::update(|settings| settings.pictures_off = !on);
     done.map_err(|err| err.to_string())?;
     Ok(format!("Pictures are {}.", if on { "on" } else { "off" }))
 }

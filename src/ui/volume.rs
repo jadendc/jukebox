@@ -6,11 +6,14 @@
 //! The knob follows a drag. Rex calls its moves `move`, which the installed Lua passes on (see
 //! `install`), although Rex's documentation doesn't name them.
 
-use super::{chrome::bar_spans, Mode, Spotify, View, ACCENT};
+use super::{accent, chrome::bar_spans, Mode, Spotify, View};
 use rexkit_block::{Frame, MouseEvent, MouseKind, Span, Style};
 
 /// What a key or a turn of the wheel adds or takes.
-pub(super) const STEP: i8 = 5;
+/// How far a key or a turn of the wheel moves it.
+pub(super) fn step() -> i8 {
+    crate::settings::get().volume_step()
+}
 /// The fewest and the most cells of the bar.
 const CELLS: (u16, u16) = (5, 20);
 /// The columns around the bar: the note and its space, then a space and the number.
@@ -66,7 +69,7 @@ impl Slider {
     }
 
     pub(super) fn draw(self, frame: &mut Frame) {
-        let accent = Style::plain().fg(ACCENT);
+        let accent = Style::plain().fg(accent());
         if self.cells == 0 {
             frame.print_styled(self.x, self.y, self.number(), accent);
             return;
@@ -113,8 +116,8 @@ impl Spotify {
         let over = event.y == slider.y && (slider.x..slider.x + slider.width()).contains(&event.x);
         let on_bar = over && (slider.bar()..slider.bar() + slider.cells).contains(&event.x);
         match event.kind {
-            MouseKind::ScrollUp if over => self.change_volume(STEP),
-            MouseKind::ScrollDown if over => self.change_volume(-STEP),
+            MouseKind::ScrollUp if over => self.change_volume(step()),
+            MouseKind::ScrollDown if over => self.change_volume(-step()),
             MouseKind::Down if on_bar => {
                 self.screen.dragging = true;
                 self.set_volume(slider.at(event.x));

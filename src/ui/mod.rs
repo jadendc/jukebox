@@ -14,6 +14,7 @@ mod list;
 mod lyrics;
 mod player;
 mod seek;
+mod settings;
 mod tabs;
 mod up_next;
 mod view;
@@ -52,7 +53,10 @@ const ORDERED: [&str; 6] = ["seek", "volume", "shuffle", "repeat", "move", "jump
 const MOVES: [&str; 10] = [
     "play", "pause", "next", "previous", "start", "songs", "liked", "jump", "transfer", "device",
 ];
-const ACCENT: &str = "#f5a623";
+/// The color that the user chose to mark things with.
+fn accent() -> String {
+    crate::settings::get().accent()
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum View {
@@ -62,6 +66,7 @@ enum View {
     Lyrics,
     /// The page of a song or artist.
     Info,
+    Settings,
 }
 
 /// What the keys do in a list.
@@ -80,6 +85,8 @@ enum Mode {
 
 /// What this pane is doing. Rex keeps it, because the program ends after each event.
 #[derive(Debug, Default, Serialize, Deserialize)]
+// Each is a flag of its own.
+#[allow(clippy::struct_excessive_bools)]
 struct Screen {
     view: View,
     input: TextInput,
@@ -131,6 +138,16 @@ struct Screen {
     page_top: u16,
     #[serde(default)]
     picked: usize,
+    /// The view under the settings, the chosen one, the color typed so far, and whether the
+    /// defaults are asked for again.
+    #[serde(default)]
+    under: View,
+    #[serde(default)]
+    setting: usize,
+    #[serde(default)]
+    hex: String,
+    #[serde(default)]
+    restoring: bool,
     /// The mouse was pressed on the volume slider and hasn't been let go.
     #[serde(default)]
     dragging: bool,
@@ -439,10 +456,16 @@ impl Spotify {
     /// Takes the keys that work in more than one view. `false` if it isn't one.
     fn common_key(&mut self, event: &KeyEvent) -> bool {
         let typing = self.screen.view == View::List && !matches!(self.screen.mode, Mode::Browse);
-        if typing || event.ctrl || event.alt {
+        // The settings take letters for the color.
+        let taken = self.screen.view == View::Settings && event.key != "?";
+        if typing || taken || event.ctrl || event.alt {
             return false;
         }
         let slept = match event.key.as_str() {
+            "," if self.screen.view != View::Settings => {
+                self.open_settings();
+                return true;
+            }
             "g" => {
                 self.song_page();
                 return true;
@@ -504,6 +527,41 @@ impl Spotify {
         let due = now >= due_at(&self.report, store::read(&stamp).unwrap_or(0));
         if due && store::write(&stamp, &now).is_ok() {
             self.start(&["poll"]);
+        }
+    }
+}
+
+impl Spotify {
+    /// Draws the view that shows.
+    fn draw(&self, frame: &mut Frame) {
+        if !self.logged_in {
+            line(
+                frame,
+                3,
+                2,
+                "Not logged in to Spotify.",
+                Style::plain().bold(),
+            );
+            line(frame, 3, 4, "In a terminal, run:", Style::plain().dim());
+            line(
+                frame,
+                3,
+                5,
+                "rexkit-jukebox login CLIENT_ID",
+                Style::plain().fg(accent()),
+            );
+            return;
+        }
+        if self.screen.help {
+            return self.draw_help(frame);
+        }
+        match self.screen.view {
+            View::Player => self.draw_player(frame),
+            View::List if matches!(self.screen.mode, Mode::Edit(_)) => self.draw_edit(frame),
+            View::List => self.draw_list(frame),
+            View::Lyrics => self.draw_lyrics(frame),
+            View::Info => self.draw_info(frame),
+            View::Settings => self.draw_settings(frame),
         }
     }
 }
@@ -577,34 +635,8 @@ impl RexBlock for Spotify {
         if self.one_shot && self.thrown_away {
             return;
         }
-        if !self.logged_in {
-            line(
-                frame,
-                3,
-                2,
-                "Not logged in to Spotify.",
-                Style::plain().bold(),
-            );
-            line(frame, 3, 4, "In a terminal, run:", Style::plain().dim());
-            line(
-                frame,
-                3,
-                5,
-                "rexkit-jukebox login CLIENT_ID",
-                Style::plain().fg(ACCENT),
-            );
-            return;
-        }
-        if self.screen.help {
-            return self.draw_help(frame);
-        }
-        match self.screen.view {
-            View::Player => self.draw_player(frame),
-            View::List if matches!(self.screen.mode, Mode::Edit(_)) => self.draw_edit(frame),
-            View::List => self.draw_list(frame),
-            View::Lyrics => self.draw_lyrics(frame),
-            View::Info => self.draw_info(frame),
-        }
+        self.draw(frame);
+        settings::adapt(frame);
     }
 
     fn on_tick(&mut self, _elapsed_ms: u64) {
@@ -618,7 +650,7 @@ impl RexBlock for Spotify {
                 self.want_up_next();
             }
             View::Lyrics => self.want_lyrics(),
-            View::List | View::Info => {}
+            View::List | View::Info | View::Settings => {}
         }
         self.poll();
     }
@@ -643,10 +675,14 @@ impl RexBlock for Spotify {
             View::Player => self.player_key(&event.key),
             View::Lyrics => self.lyrics_key(&event.key),
             View::Info => self.info_key(&event.key),
+            View::Settings => self.settings_key(&event.key),
         }
     }
 
     fn on_paste(&mut self, text: &str) {
+        if self.screen.view == View::Settings && !self.screen.help {
+            return self.type_color(text.trim());
+        }
         if self.screen.view != View::List || self.screen.help {
             return;
         }
@@ -661,7 +697,15 @@ impl RexBlock for Spotify {
 
     fn on_mouse(&mut self, event: MouseEvent) {
         self.thrown_away = true;
-        if !self.logged_in || self.screen.help {
+        if !self.logged_in {
+            return;
+        }
+        if self.screen.help {
+            let link = help::SETTINGS_COLUMN..help::SETTINGS_COLUMN + 10;
+            if event.kind == MouseKind::Down && event.y == 1 && link.contains(&event.x) {
+                self.screen.help = false;
+                self.open_settings();
+            }
             return;
         }
         // Takes back what was armed, and any note. Not on release, which would end a new one.
@@ -671,6 +715,9 @@ impl RexBlock for Spotify {
         }
         if self.screen.view == View::Info {
             return self.info_mouse(&event);
+        }
+        if self.screen.view == View::Settings {
+            return self.settings_mouse(&event);
         }
         // Both, so that each hears that its drag has ended.
         let seeks = self.seek_mouse(&event);
@@ -688,7 +735,7 @@ impl RexBlock for Spotify {
             View::List if self.click_list_footer(&event) => {}
             View::List if matches!(self.screen.mode, Mode::Edit(_)) => self.edit_mouse(&event),
             View::List => self.list_mouse(&event),
-            View::Lyrics | View::Info => {}
+            View::Lyrics | View::Info | View::Settings => {}
         }
     }
 

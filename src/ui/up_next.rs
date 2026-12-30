@@ -8,7 +8,7 @@
 //! The wheel or `j` and `k` scroll until another song plays. It is asked for only when another song
 //! plays, a pane is opened or the queue was changed, and only by a player with room to show it.
 
-use super::{columns, line, Spotify, View, ACCENT};
+use super::{accent, columns, line, Spotify, View};
 use crate::{
     api::{Found, Playback, Window},
     background::{self, UP_NEXT},
@@ -184,7 +184,8 @@ impl Spotify {
             return None;
         }
         // As many songs with covers as the fewest without.
-        let two = size.0 >= COVERS_FROM_WIDTH && lines >= FEWEST * thumbs::ROWS;
+        let roomy = size.0 >= COVERS_FROM_WIDTH && lines >= FEWEST * thumbs::ROWS;
+        let two = roomy && !crate::settings::get().compact;
         let mut section = Section {
             top,
             two,
@@ -290,7 +291,7 @@ impl Spotify {
         let Some(section) = self.section((frame.width, frame.height)) else {
             return;
         };
-        let accent = Style::plain().fg(ACCENT);
+        let accent = Style::plain().fg(accent());
         let dim = Style::plain().dim();
         // Says whose the songs at the top are, where they aren't what comes next.
         let first = section.shown.first().map(|&(_, at)| &section.items[at]);

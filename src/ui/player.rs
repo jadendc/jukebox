@@ -147,7 +147,7 @@ fn seek_step(uri: &str) -> u64 {
 }
 
 /// How good the sound is, which only Soloist says.
-fn quality(playback: &Playback) -> Option<String> {
+pub(super) fn quality(playback: &Playback) -> Option<String> {
     let quality = playback.quality.as_ref()?;
     if playback.device != soloist::NAME {
         return None;
@@ -167,13 +167,23 @@ fn footer(installed: bool) -> [(u16, String, &'static str); 2] {
     ]
 }
 
+const SETTINGS: &str = ", settings";
+
+/// The column of the link to the settings, after the others, if it fits there.
+fn settings_link(pane: u16, installed: bool) -> Option<u16> {
+    let [_, (x, label, _)] = footer(installed);
+    let x = indent(pane) + x + u16::try_from(width(&label)).unwrap_or(0) + 2;
+    let end = x + u16::try_from(width(SETTINGS)).unwrap_or(0);
+    (end < pane).then_some(x)
+}
+
 /// Whether the buttons are the small ones, so that the link to the lyrics still fits beside them.
 const fn compact(pane_width: u16) -> bool {
     pane_width - indent(pane_width) < 36
 }
 
 /// The buttons of a pane this wide, and after them the one for the lyrics.
-const fn buttons(pane_width: u16, playing: bool) -> [(u16, &'static str, &'static str); 4] {
+fn buttons(pane_width: u16, playing: bool) -> [(u16, &'static str, &'static str); 4] {
     let small = compact(pane_width);
     let [previous, middle, next] = transport(3, playing, small);
     let lyrics = if small { 19 } else { 25 };
@@ -290,6 +300,15 @@ impl Spotify {
             }
         }
         if !self.links_covered(size) {
+            if let Some(x) = settings_link(frame.width, self.installed()) {
+                line(
+                    frame,
+                    x,
+                    frame.height.saturating_sub(1),
+                    SETTINGS,
+                    dim.clone(),
+                );
+            }
             for (x, label, _) in footer(self.installed()) {
                 line(
                     frame,
@@ -414,8 +433,8 @@ impl Spotify {
             "p" => self.command("previous"),
             "Left" => self.seek(progress.saturating_sub(step)),
             "Right" => self.seek(progress + step),
-            "Up" | "+" => self.change_volume(volume::STEP),
-            "Down" | "-" => self.change_volume(-volume::STEP),
+            "Up" | "+" => self.change_volume(volume::step()),
+            "Down" | "-" => self.change_volume(-volume::step()),
             "s" => self.toggle_shuffle(),
             "x" => self.change_repeat(),
             "d" if !self.disallowed("transferring_playback") => {
@@ -530,6 +549,11 @@ impl Spotify {
     }
 
     fn click_footer(&mut self, column: u16) {
+        let link = settings_link(self.size.0, self.installed());
+        let column_in_pane = indent(self.size.0) + column;
+        if link.is_some_and(|x| (x..x + 10).contains(&column_in_pane)) {
+            return self.open_settings();
+        }
         let links = footer(self.installed());
         let row = links
             .each_ref()

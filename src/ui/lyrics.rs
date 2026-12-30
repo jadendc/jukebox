@@ -1,6 +1,6 @@
 //! The words of the song that is playing.
 
-use super::{line, Spotify, View, ACCENT};
+use super::{accent, line, Spotify, View};
 use crate::{
     lyrics,
     store::{self, now_ms},
@@ -66,8 +66,8 @@ impl Spotify {
                 frame,
                 3,
                 6,
-                "rexkit-jukebox lyrics on",
-                Style::plain().fg(ACCENT),
+                "Press , for the settings.",
+                Style::plain().fg(accent()),
             );
             line(frame, 3, 8, "esc goes back", dim);
             return;
@@ -114,7 +114,7 @@ impl Spotify {
         let shown = lyrics.lines.iter().enumerate().skip(first).take(rows);
         for (row, (index, (_, words))) in (WORDS_ROW..).zip(shown) {
             let style = if current == Some(index) {
-                Style::plain().fg(ACCENT).bold()
+                Style::plain().fg(accent()).bold()
             } else if timed {
                 dim.clone()
             } else {
@@ -153,6 +153,7 @@ impl Spotify {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::ACCENT;
     use crate::{api::Playback, lyrics::Lyrics, state::Report, testing};
     use rexkit_block::RexBlock;
 
@@ -216,7 +217,7 @@ mod tests {
         let pane = open();
         let screen = testing::screen(&pane);
         assert!(screen.contains("Lyrics are off."));
-        assert!(screen.contains("rexkit-jukebox lyrics on"));
+        assert!(screen.contains("Press , for the settings."));
         assert_eq!(testing::started(), Vec::<Vec<String>>::new());
     }
 
