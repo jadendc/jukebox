@@ -16,6 +16,8 @@ use rexkit_block::{
 
 /// Time before looking up the same song again.
 const RETRY_MS: u64 = 30_000;
+/// Look-ups of one song: the first, and three retries after failures.
+const TRIES: u8 = 4;
 /// What opacity fades to where no background is chosen, as the pane's own color isn't told.
 const PANE: &str = "#000000";
 /// What fades in place of dim and of plain text, whose colors aren't told either.
@@ -135,16 +137,20 @@ impl Spotify {
         let Some(song) = &self.report.playback else {
             return;
         };
-        if !lyrics::enabled() || self.lyrics().has(&song.uri) {
+        // Without its length yet, LRCLIB answers 400.
+        if !lyrics::enabled() || song.duration_ms < 1000 || self.lyrics().has(&song.uri) {
             return;
         }
         let stamp = store::path("lyrics-asked.json");
         let now = now_ms();
-        let asked: Option<(String, u64)> = store::read(&stamp);
-        if asked.is_some_and(|(uri, at)| uri == song.uri && now < at + RETRY_MS) {
+        let asked: Option<(String, u64, u8)> = store::read(&stamp);
+        let (at, tries) = asked
+            .filter(|asked| asked.0 == song.uri)
+            .map_or((0, 0), |asked| (asked.1, asked.2));
+        if tries >= TRIES || now < at + RETRY_MS {
             return;
         }
-        if store::write(&stamp, &(song.uri.clone(), now)).is_ok() {
+        if store::write(&stamp, &(song.uri.clone(), now, tries + 1)).is_ok() {
             self.start(&["lyrics-fetch"]);
         }
     }
@@ -381,16 +387,30 @@ mod tests {
 
         // Asked long enough ago.
         let stamp = store::path("lyrics-asked.json");
-        assert!(store::write(&stamp, &("song", now_ms() - RETRY_MS)).is_ok());
+        assert!(store::write(&stamp, &("song", now_ms() - RETRY_MS, 1)).is_ok());
         pane.on_tick(1000);
         // And not once they are here.
         words("song", &[], None);
-        assert!(store::write(&stamp, &("song", 0)).is_ok());
+        assert!(store::write(&stamp, &("song", 0, 1)).is_ok());
         pane.want_lyrics();
         let fetches = testing::started()
             .into_iter()
             .filter(|words| words == &["lyrics-fetch"]);
         assert_eq!(fetches.count(), 2);
+    }
+
+    #[test]
+    fn gives_up_after_three_retries() {
+        assert!(lyrics::set_enabled(true).is_ok());
+        playing("song");
+        let mut pane = open();
+        let stamp = store::path("lyrics-asked.json");
+        for tries in [TRIES - 1, TRIES] {
+            assert!(store::write(&stamp, &("song", 0, tries)).is_ok());
+            pane.want_lyrics();
+        }
+        // One as the pane opens, and the last retry.
+        assert_eq!(testing::started(), [["lyrics-fetch"], ["lyrics-fetch"]]);
     }
 
     #[test]

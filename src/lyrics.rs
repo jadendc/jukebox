@@ -81,6 +81,10 @@ fn lines(record: &Value) -> Vec<(Option<u64>, String)> {
 }
 
 fn look_up(song: &Playback) -> Result<Vec<(Option<u64>, String)>, String> {
+    // LRCLIB takes no longer ones.
+    if song.duration_ms / 1000 > 3600 {
+        return Ok(Vec::new());
+    }
     let url = format!(
         "https://lrclib.net/api/get?track_name={}&artist_name={}&album_name={}&duration={}",
         auth::encode(&song.title),
@@ -106,9 +110,6 @@ fn look_up(song: &Playback) -> Result<Vec<(Option<u64>, String)>, String> {
 
 /// Looks up the lyrics of a song, and saves them.
 pub(crate) fn fetch(song: &Playback) {
-    if !enabled() {
-        return;
-    }
     if !enabled() {
         return;
     }
