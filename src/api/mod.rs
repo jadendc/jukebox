@@ -13,8 +13,8 @@ pub(crate) use edit::{
     add, create, is_saved, remove, rename, reorder, save_details, toggle_saved, Details,
 };
 pub(crate) use player::{
-    control, device_named, next_device, play, play_songs, playback, start, transfer, Playback,
-    Quality,
+    control, cover_url, device_named, next_device, play, play_songs, playback, start, transfer,
+    Playback, Quality,
 };
 
 use crate::auth;

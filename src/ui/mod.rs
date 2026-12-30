@@ -131,6 +131,8 @@ pub(crate) struct Spotify {
     logged_in: bool,
     screen: Screen,
     size: (u16, u16),
+    /// Whether the block's Lua can show pictures, which it says when it starts the program.
+    pub(crate) shows_pictures: bool,
 }
 
 impl Spotify {
@@ -140,6 +142,7 @@ impl Spotify {
             logged_in: auth::logged_in(),
             screen: Screen::default(),
             size: (80, 24),
+            shows_pictures: false,
         }
     }
 
@@ -296,7 +299,11 @@ impl RexBlock for Spotify {
             keywords: "music player song podcast search lyrics".to_owned(),
             description: "See and control what Spotify is playing.".to_owned(),
             binary_name: "rexkit-jukebox".to_owned(),
-            daemon_args: Vec::new(),
+            daemon_args: self
+                .shows_pictures
+                .then(|| crate::install::PICTURES.to_owned())
+                .into_iter()
+                .collect(),
             methods: vec![
                 method("toggle", "Play or pause."),
                 method("next", "Skip to the next one."),

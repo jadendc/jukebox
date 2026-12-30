@@ -46,7 +46,7 @@ rex block new dev.rexkit.jukebox
 
 In a list, `enter` plays a song or opens a playlist, album or artist, `p` plays the row, `e` adds a song to the queue, `f` saves or unsaves, follows or unfollows an artist or playlist (press it twice), and `esc` goes back. `i` adds the row to a playlist. In your library, `c` makes a playlist and `m` renames one. In a playlist, `x` removes a song (press it twice) and `[` `]` move it. More results load as you reach the bottom. Podcast episodes go on from where you left them. You can also click the buttons, the progress bar, a result and the device's name.
 
-In a pane 80 columns or wider, the cover is beside the player, drawn with colored characters.
+In a pane 80 columns or wider, the cover is beside the player. On macOS and Linux it is Spotify's own picture, as it is, if Rex can show it: that needs Perl, and is experimental, because Rex's Lua has no public way to show pictures. `install` adds [RexKit](https://github.com/ZBGC/rexkit)'s Lua kit for that, so run `install` again after an update. Otherwise, and always on Windows, the cover is drawn with colored characters. `rexkit-jukebox pictures off` draws it everywhere.
 
 While a pane is open, it asks Spotify what is playing every 10 seconds, or at the end of the song, every 30 seconds when paused and every minute when there is nothing. While Soloist plays, it doesn't ask: one background process listens to Soloist, which needs its local socket (no password, this computer only). Soloist is stopped after 10 minutes without music.
 

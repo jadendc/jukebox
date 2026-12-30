@@ -170,6 +170,7 @@ pub(crate) fn forget() {
     Listing::default().save();
     for name in [
         "cover.json",
+        "cover.png",
         "lyrics.json",
         "lyrics-asked.json",
         "queue.json",

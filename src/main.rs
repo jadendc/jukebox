@@ -16,6 +16,7 @@ mod auth;
 mod background;
 mod cover;
 mod desktop;
+mod install;
 mod live;
 mod lyrics;
 mod sleep;
@@ -27,16 +28,16 @@ mod sys;
 mod testing;
 mod ui;
 
-use rexkit_block::BlockLuaOptions;
-use std::{env, process::ExitCode, time::Duration};
+use std::{env, path::Path, process::ExitCode};
 
 fn main() -> ExitCode {
     store::migrate();
     let args: Vec<String> = env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = command(&words).unwrap_or_else(|| {
-        let options = BlockLuaOptions::default().tick_interval(Duration::from_secs(1));
-        let done = rexkit_block::run(ui::Spotify::load(), &options);
+        let mut pane = ui::Spotify::load();
+        pane.shows_pictures = words == [install::PICTURES];
+        let done = rexkit_block::run(pane, &install::options());
         done.map(|()| String::new()).map_err(|err| err.to_string())
     });
     report(done)
@@ -52,6 +53,11 @@ fn command(words: &[&str]) -> Option<Result<String, String>> {
             state::forget();
             Ok(String::new())
         }
+        ["install"] => rexkit_block::config_dir()
+            .map_err(|err| err.to_string())
+            .and_then(|dir| install::install(&dir)),
+        ["install", dir] => install::install(Path::new(dir)),
+        ["pictures", switch @ ("on" | "off")] => cover::set_pictures(switch == "on"),
         ["lyrics", switch @ ("on" | "off")] => lyrics::set_enabled(switch == "on")
             .map(|()| format!("Lyrics are {switch}."))
             .map_err(|err| err.to_string()),
@@ -112,7 +118,14 @@ mod tests {
         assert!(says(&["soloist", "no such file"]).is_some_and(|done| done.is_err()));
         assert!(says(&["normalize", "loud"]).is_some_and(|done| done.is_ok()));
         assert_eq!(says(&["normalize", "max"]), None);
+        assert!(says(&["pictures", "off"]).is_some_and(|done| done.is_ok()));
+        assert!(!cover::pictures());
+        assert!(says(&["pictures", "on"]).is_some_and(|done| done.is_ok()));
+        assert!(cover::pictures());
+        let dir = testing::dir().join("config");
+        assert!(says(&["install", &dir.display().to_string()]).is_some_and(|done| done.is_ok()));
         assert_eq!(says(&["spec"]), None);
+        assert_eq!(says(&[install::PICTURES]), None);
     }
 
     #[test]
@@ -122,6 +135,7 @@ mod tests {
         let removed = [
             "tokens.json",
             "cover.json",
+            "cover.png",
             "lyrics.json",
             "lyrics-asked.json",
             "queue.json",

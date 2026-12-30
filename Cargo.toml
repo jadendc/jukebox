@@ -22,5 +22,13 @@ sha2 = "0.10"
 # Version 2 with the system's TLS: no bundled certificate list, whose license cargo-deny rejects.
 ureq = { version = "2.12", default-features = false, features = ["native-tls", "json"] }
 
+# Rex can't show pictures on Windows, so only other systems write them.
+[target.'cfg(not(windows))'.dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+# The tests cover them on every system.
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 [lints]
 workspace = true

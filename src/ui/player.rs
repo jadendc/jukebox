@@ -134,7 +134,7 @@ impl Spotify {
             let cover = Cover::load();
             // The kept cover may still be that of the song before.
             if cover.url == playback.image {
-                cover.draw(frame, 3, 1);
+                cover.draw(frame, 3, 1, self.shows_pictures);
             }
         }
         let status = if playback.playing {

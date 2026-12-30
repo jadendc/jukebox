@@ -63,12 +63,15 @@ pub(crate) fn read<T: DeserializeOwned>(file: &Path) -> Option<T> {
     serde_json::from_slice(&fs::read(file).ok()?).ok()
 }
 
-/// Writes a file that only this user can read, in one step, so no reader sees half of it.
 pub(crate) fn write<T: Serialize>(file: &Path, value: &T) -> io::Result<()> {
+    write_bytes(file, &serde_json::to_vec(value)?)
+}
+
+/// Writes a file that only this user can read, in one step, so no reader sees half of it.
+pub(crate) fn write_bytes(file: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
-    let bytes = serde_json::to_vec(value)?;
     let partial = file.with_extension(format!("{}.new", process::id()));
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -76,7 +79,7 @@ pub(crate) fn write<T: Serialize>(file: &Path, value: &T) -> io::Result<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let written = options
         .open(&partial)
-        .and_then(|mut out| out.write_all(&bytes))
+        .and_then(|mut out| out.write_all(bytes))
         .and_then(|()| rename(&partial, file));
     // What is left may hold tokens.
     if written.is_err() {

@@ -1,7 +1,7 @@
 //! What is playing, and the commands that change it.
 
 use super::{clean, send, Error, API};
-use crate::auth;
+use crate::{auth, cover};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -27,7 +27,7 @@ pub(crate) struct Playback {
     pub(crate) shuffle: bool,
     /// `off`, `context` or `track`.
     pub(crate) repeat: String,
-    /// The cover, at Spotify's smallest size.
+    /// The cover's address.
     #[serde(default)]
     pub(crate) image: String,
     /// What Spotify won't do now, such as `seeking`. See `actions.disallows`.
@@ -43,6 +43,26 @@ pub(crate) struct Playback {
 pub(crate) struct Quality {
     pub(crate) tier: String,
     pub(crate) bit_depth: Option<u8>,
+}
+
+/// The address of the cover to get. To show as a picture, it is the smallest one that is sharp
+/// enough. To draw with characters, the smallest there is.
+pub(crate) fn cover_url<'a>(
+    smallest_first: impl Iterator<Item = &'a Value>,
+    for_picture: bool,
+) -> String {
+    let all: Vec<&Value> = smallest_first.collect();
+    let sharp = |one: &&&Value| one["width"].as_u64().is_some_and(|width| width >= 300);
+    let chosen = if for_picture {
+        all.iter().find(sharp).or_else(|| all.last())
+    } else {
+        all.first()
+    };
+    clean(
+        chosen
+            .and_then(|one| one["url"].as_str())
+            .unwrap_or_default(),
+    )
 }
 
 /// `None` when nothing is playing anywhere.
@@ -86,12 +106,15 @@ fn parse(body: &Value) -> Option<Playback> {
         shuffle: body["shuffle_state"].as_bool().unwrap_or_default(),
         repeat: text(&body["repeat_state"]),
         // The largest comes first. An episode has its own pictures.
-        image: item["album"]["images"]
-            .as_array()
-            .or_else(|| item["images"].as_array())
-            .and_then(|images| images.last())
-            .map(|image| text(&image["url"]))
-            .unwrap_or_default(),
+        image: cover_url(
+            item["album"]["images"]
+                .as_array()
+                .or_else(|| item["images"].as_array())
+                .into_iter()
+                .flatten()
+                .rev(),
+            cover::pictures(),
+        ),
         disallows: body["actions"]["disallows"]
             .as_object()
             .into_iter()
@@ -271,6 +294,19 @@ mod tests {
         let limited = json!({ "item": { "name": "S" },
             "actions": { "disallows": { "seeking": true, "pausing": false } } });
         assert_eq!(parse(&limited).unwrap_or_default().disallows, ["seeking"]);
+    }
+
+    #[test]
+    fn a_picture_needs_a_sharper_cover_than_characters() {
+        let sizes = json!([{ "url": "64", "width": 64 }, { "url": "300", "width": 300 },
+                           { "url": "640", "width": 640 }]);
+        let url =
+            |images: &Value, picture| cover_url(images.as_array().into_iter().flatten(), picture);
+        assert_eq!(url(&sizes, true), "300");
+        assert_eq!(url(&sizes, false), "64");
+        let unsized_ones = json!([{ "url": "small" }, { "url": "large" }]);
+        assert_eq!(url(&unsized_ones, true), "large");
+        assert_eq!(url(&json!([]), true), "");
     }
 
     #[test]

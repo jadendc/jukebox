@@ -1,0 +1,181 @@
+//! `rexkit-jukebox install`: the block's plugin, as rexkit-block writes it, and then changed so that
+//! the cover can be a real picture. Rex's Lua can't show one, but `RexKit`'s can (`lua/rexkit.lua`,
+//! MIT, see `lua/LICENSE`), by way of a helper it starts in place of the plugin. Where that isn't
+//! possible, such as on Windows, the block loads and draws as before.
+
+// Clippy wants `pub`, which `unreachable_pub` rejects.
+#![allow(clippy::redundant_pub_crate)]
+
+use crate::ui;
+use rexkit_block::{BlockLuaOptions, RexBlock};
+use std::{fs, path::Path, time::Duration};
+
+/// The argument with which the changed Lua starts the program when Rex can show pictures.
+pub(crate) const PICTURES: &str = "--pictures";
+
+const KIT: &str = include_str!("../lua/rexkit.lua");
+
+/// What rexkit-block 0.2 writes in `init.lua`, and what goes in its place.
+const INIT: [(&str, &str); 1] = [(
+    "  rex.plugin{\n",
+    "  require(\"rexkit_jukebox.rexkit\").plugin{\n",
+)];
+
+/// The same for `block.lua`.
+const BLOCK: [(&str, &str); 4] = [
+    (
+        "local style = rex.tui.style\n",
+        "local style = rex.tui.style\nlocal kit = require(\"rexkit_jukebox.rexkit\")\n",
+    ),
+    // Only then does the program mark where the picture goes.
+    (
+        "local DAEMON_ARGS = { BINARY }\n",
+        "local DAEMON_ARGS = { BINARY, os.getenv(\"REXKIT_IMAGES\") and \"--pictures\" or nil }\n",
+    ),
+    (
+        r"local function draw_ops(frame, ops)
+  for _, op in ipairs(ops or {}) do
+    local rendered = {}
+    for _, span in ipairs(op.spans or {}) do
+      local st = build_style(span.style)
+      rendered[#rendered + 1] = st and st(span.text) or span.text
+    end
+    frame:print(op.x, op.y, unpack(rendered))
+  end
+end
+",
+        r#"-- Shows the cover as a picture, whole and as it is. Returns false while it can't.
+local function show_cover(block, frame, path, key, at)
+  if block.cache.cover ~= key then
+    block.cache.cover = key
+    -- Each cover is written to the same file, so forget the last one's and look again now.
+    local kept = block.cache.rexkit_images and block.cache.rexkit_images[path]
+    if kept then kept.lines, kept.width, kept.key, kept.error = nil, nil, nil, nil end
+  end
+  -- A smaller picture in a small pane, not a cut one.
+  at.width = math.min(at.width, frame.width - at.x + 1)
+  at.height = math.min(at.height, frame.height - at.y + 1)
+  local ok, columns = pcall(function() return kit.image(block, frame, path, at) end)
+  return ok and columns ~= nil
+end
+
+-- A line that starts with \1 marks the cover: how many of the next lines draw it with characters,
+-- the space for the picture, which cover it is and its file. It is never printed.
+local function draw_ops(frame, ops, block)
+  local skip = 0
+  for _, op in ipairs(ops or {}) do
+    local first = op.spans and op.spans[1] and op.spans[1].text or ""
+    if first:sub(1, 1) == "\1" then
+      local rows, width, height, key, path = first:match("^\1cover (%d+) (%d+) (%d+) (%S+) (.+)$")
+      local at = path and { x = op.x, y = op.y, width = tonumber(width), height = tonumber(height) }
+      if at and show_cover(block, frame, path, key, at) then skip = tonumber(rows) end
+    elseif skip > 0 then
+      skip = skip - 1
+    else
+      local rendered = {}
+      for _, span in ipairs(op.spans or {}) do
+        local st = build_style(span.style)
+        rendered[#rendered + 1] = st and st(span.text) or span.text
+      end
+      frame:print(op.x, op.y, unpack(rendered))
+    end
+  end
+end
+"#,
+    ),
+    (
+        "      draw_ops(frame, block.cache.ops)\n",
+        "      draw_ops(frame, block.cache.ops, block)\n",
+    ),
+];
+
+/// How the block's Lua is generated.
+pub(crate) fn options() -> BlockLuaOptions {
+    BlockLuaOptions::default().tick_interval(Duration::from_secs(1))
+}
+
+/// Makes each change once. Fails when rexkit-block writes something else than expected.
+fn patch(lua: &str, changes: &[(&str, &str)]) -> Result<String, String> {
+    changes.iter().try_fold(lua.to_owned(), |lua, (from, to)| {
+        if lua.matches(from).count() == 1 {
+            Ok(lua.replacen(from, to, 1))
+        } else {
+            Err(format!(
+                "Installed without pictures: the generated Lua has changed, at `{}`.",
+                from.lines().next().unwrap_or_default()
+            ))
+        }
+    })
+}
+
+fn patch_file(file: &Path, changes: &[(&str, &str)]) -> Result<(), String> {
+    let lua = fs::read_to_string(file).map_err(|err| err.to_string())?;
+    fs::write(file, patch(&lua, changes)?).map_err(|err| err.to_string())
+}
+
+/// Installs the plugin in Rex's configuration directory.
+pub(crate) fn install(config_dir: &Path) -> Result<String, String> {
+    let spec = ui::Spotify::load().spec();
+    let dir =
+        rexkit_block::install(&spec, &options(), config_dir).map_err(|err| err.to_string())?;
+    fs::write(dir.join("rexkit.lua"), KIT).map_err(|err| err.to_string())?;
+    patch_file(&dir.join("init.lua"), &INIT)?;
+    patch_file(&dir.join("block.lua"), &BLOCK)?;
+    Ok(format!("Installed in {}", dir.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{cover, testing};
+    use rexkit_block::{generate_block_lua_with, generate_init_lua};
+
+    #[test]
+    fn changes_what_rexkit_block_generates() {
+        let spec = testing::pane().spec();
+        let init = patch(&generate_init_lua(&spec), &INIT).unwrap_or_default();
+        assert!(init.contains("require(\"rexkit_jukebox.rexkit\").plugin{"));
+        assert!(!init.contains("rex.plugin{\n"));
+
+        let block = patch(&generate_block_lua_with(&spec, &options()), &BLOCK).unwrap_or_default();
+        // The kit looks for this text to decide whether to handle pictures.
+        assert!(block.contains("kit.image("));
+        assert!(block.contains("draw_ops(frame, block.cache.ops, block)"));
+        assert!(block.contains(PICTURES));
+        // Lua reads the marker that the pane writes.
+        let marker = cover::MARKER.replace('\u{1}', "\\1");
+        assert!(block.contains(&format!("\"^{marker} ")));
+    }
+
+    #[test]
+    fn a_pane_that_shows_pictures_is_run_with_the_argument() {
+        let mut pane = testing::pane();
+        assert_eq!(pane.spec().daemon_args, [] as [String; 0]);
+        pane.shows_pictures = true;
+        assert_eq!(pane.spec().daemon_args, [PICTURES]);
+    }
+
+    #[test]
+    fn a_change_that_has_no_place_fails() {
+        for lua in ["other", "  rex.plugin{\n  rex.plugin{\n"] {
+            assert!(patch(lua, &INIT).is_err_and(|err| err.contains("rex.plugin{")));
+        }
+    }
+
+    #[test]
+    fn writes_the_plugin_and_its_kit() {
+        let config = testing::dir().join("config");
+        // Twice, as after an update.
+        assert!(install(&config).is_ok());
+        assert!(install(&config).is_ok());
+        let dir = config.join("rexkit_jukebox");
+        let read = |name: &str| fs::read_to_string(dir.join(name)).unwrap_or_default();
+        assert_eq!(read("rexkit.lua"), KIT);
+        assert!(read("init.lua").contains(".plugin{"));
+        assert!(read("block.lua").contains("local kit = require"));
+        // A file where the plugin's folder should be.
+        let taken = testing::dir().join("taken");
+        assert!(crate::store::write(&taken, &1).is_ok());
+        assert!(install(&taken).is_err());
+    }
+}
