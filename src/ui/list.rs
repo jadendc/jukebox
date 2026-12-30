@@ -42,9 +42,40 @@ impl Spotify {
         }
     }
 
-    /// How many rows fit.
+    /// The lines of the row at `n` of those that show, and the empty ones after it. An entry of
+    /// the library's menu takes one line, and an empty one sets the playlists off from the menu.
+    fn row_lines(&self, listing: &Listing, rows: &[usize], n: usize) -> (u16, u16) {
+        let tall = self.row_height();
+        let menu = |n: usize| listing.rows[rows[n]].kind.is_empty();
+        if tall == 1 || !menu(n) {
+            return (tall, 0);
+        }
+        (1, u16::from(n + 1 < rows.len() && !menu(n + 1)))
+    }
+
+    /// How many rows show, as they are scrolled now.
     pub(super) fn page(&self) -> usize {
-        usize::from(self.lines() / self.row_height()).max(1)
+        let listing = self.listing();
+        self.page_of(&listing, &visible(&listing, &self.screen))
+    }
+
+    /// The most rows whose lines fit. A larger page only adds rows to a smaller one.
+    fn page_of(&self, listing: &Listing, rows: &[usize]) -> usize {
+        let lines = self.lines();
+        if rows.is_empty() {
+            return usize::from(lines / self.row_height()).max(1);
+        }
+        let fits = |page: &usize| {
+            let shown = self.screen.list.visible(rows.len(), *page);
+            let last = shown.end - 1;
+            let used = shown.map(|n| {
+                let (own, after) = self.row_lines(listing, rows, n);
+                own + if n == last { 0 } else { after }
+            });
+            used.sum::<u16>() <= lines
+        };
+        let most = rows.len().min(usize::from(lines));
+        (1..=most).take_while(fits).last().unwrap_or(1)
     }
 
     /// The addresses of the small covers that the list and the bar under it show.
@@ -52,7 +83,8 @@ impl Spotify {
         let mut urls: Vec<&str> = self.bar_thumb().into_iter().collect();
         if self.row_height() > 1 {
             let rows = visible(listing, &self.screen);
-            let shown = self.screen.list.visible(rows.len(), self.page());
+            let page = self.page_of(listing, &rows);
+            let shown = self.screen.list.visible(rows.len(), page);
             urls.extend(shown.map(|at| listing.rows[rows[at]].image.as_str()));
         }
         urls
@@ -72,8 +104,11 @@ impl Spotify {
         let (title, under) = columns::two_lines(found, cells);
         let dim = Style::plain().dim();
         frame.print_styled(TEXT_X, y, title, title_style.unwrap_or_default());
-        let under_style = under_style.unwrap_or_else(|| dim.clone());
-        frame.print_styled(TEXT_X, y + 1, under, under_style);
+        // An entry of the library's menu has one line only.
+        if !found.kind.is_empty() {
+            let under_style = under_style.unwrap_or_else(|| dim.clone());
+            frame.print_styled(TEXT_X, y + 1, under, under_style);
+        }
         // The parts of the library and devices have no picture to wait for.
         let has_none = found.kind.is_empty() || found.kind == "device";
         if !has_none && !thumbs.draw(frame, 3, y, &found.image, pictures) {
@@ -196,13 +231,18 @@ impl Spotify {
             line(frame, 3, ROWS_FROM, "Nothing here.", dim.clone());
         }
 
-        let shown = self.screen.list.visible(rows.len(), self.page());
+        let page = self.page_of(&listing, &rows);
+        let shown = self.screen.list.visible(rows.len(), page);
         // The list may have become shorter.
         let selected = self.screen.list.selected.min(rows.len().saturating_sub(1));
         let playing = self.uri();
         let tall = self.row_height();
         let covers = (tall > 1).then(|| (self.thumbs(), self.marks_pictures()));
-        for (row, at) in (ROWS_FROM..).step_by(usize::from(tall)).zip(shown) {
+        let mut below = ROWS_FROM;
+        for at in shown {
+            let row = below;
+            let (own, after) = self.row_lines(&listing, &rows, at);
+            below += own + after;
             let found = &listing.rows[rows[at]];
             let plays = !playing.is_empty() && found.uri == playing;
             if plays {
@@ -400,6 +440,8 @@ impl Spotify {
                 let listing = self.listing();
                 let (count, page) = (visible(&listing, &self.screen).len(), self.page());
                 self.screen.list.on_key(event, count, page);
+                // Other rows may fit where the selection is now.
+                let page = self.page();
                 self.screen.list.settle(count, page);
                 self.load_more(&listing);
             }
@@ -408,16 +450,27 @@ impl Spotify {
 
     pub(super) fn list_mouse(&mut self, event: &MouseEvent) {
         let listing = self.listing();
-        let (count, page) = (visible(&listing, &self.screen).len(), self.page());
-        // Both lines of a row are that row.
+        let rows = visible(&listing, &self.screen);
+        let (count, page) = (rows.len(), self.page_of(&listing, &rows));
+        // `List` counts a line for each row, so says which row the line is of.
         let mut at = event.clone();
-        if let Some(line) = at.y.checked_sub(ROWS_FROM) {
-            at.y = ROWS_FROM + line / self.row_height();
+        if at.y >= ROWS_FROM {
+            let mut top = ROWS_FROM;
+            let row = self.screen.list.visible(count, page).position(|n| {
+                let (own, after) = self.row_lines(&listing, &rows, n);
+                let hit = (top..top + own).contains(&event.y);
+                top += own + after;
+                hit
+            });
+            // Past the page is no row.
+            at.y = ROWS_FROM + u16::try_from(row.unwrap_or(page)).unwrap_or(0);
         }
         if self.screen.list.on_mouse(&at, ROWS_FROM, count, page) {
             self.choose();
             return;
         }
+        // Scrolled, so other rows may fit.
+        let page = self.page_of(&listing, &rows);
         self.screen.list.settle(count, page);
         self.load_more(&listing);
     }
@@ -663,6 +716,126 @@ mod tests {
         open_with(&mut pane, Source::Liked, &["a"]);
         Listing::update(|listing| listing.note = Some("Saved.".to_owned()));
         assert!(testing::screen(&pane).contains("Saved."));
+    }
+
+    /// The library's menu of nine, and playlists under it.
+    fn library(columns: u16, height: u16) -> Spotify {
+        let mut pane = testing::pane();
+        pane.open(Source::Library);
+        let row = |number: usize| Found {
+            kind: if number < 9 { "" } else { "playlist" }.to_owned(),
+            name: format!("Row {number:02}"),
+            uri: format!("spotify:playlist:{number}"),
+            opens: (number < 9).then_some(Source::Liked),
+            ..Found::default()
+        };
+        Listing::update(|listing| {
+            listing.loading = false;
+            listing.rows = (0..30).map(row).collect();
+        });
+        pane.on_resize(columns, height);
+        pane
+    }
+
+    /// The line and number of each row that is drawn, and whether it is filled.
+    fn shown(pane: &Spotify) -> Vec<(u16, usize, bool)> {
+        let mut frame = Frame::new(pane.size.0, pane.size.1);
+        pane.render(&mut frame);
+        let row = |op: &rexkit_block::DrawOp| {
+            let text = &op.spans.first()?.text;
+            let number = text.split("Row ").nth(1)?.get(..2)?.parse().ok()?;
+            let style = op.spans[0].style.as_ref();
+            let filled = style.and_then(|style| style.bg.as_deref()) == Some(ACCENT);
+            Some((op.y, number, filled))
+        };
+        frame.ops.iter().filter_map(row).collect()
+    }
+
+    #[test]
+    fn menu_entries_take_one_line_and_playlists_two() {
+        let pane = library(100, 30);
+        let lines: Vec<(u16, usize)> = shown(&pane).iter().map(|row| (row.0, row.1)).collect();
+        // Nine entries, an empty line, and playlists of two lines down to the end.
+        let menu = (0..9).map(|n| (ROWS_FROM + u16::try_from(n).unwrap_or(0), n));
+        let playlists = (0..7).map(|n| (15 + 2 * u16::try_from(n).unwrap_or(0), 9 + n));
+        assert_eq!(lines, menu.chain(playlists).collect::<Vec<_>>());
+        assert_eq!(pane.page(), 16);
+        // Only one line of an entry is filled.
+        let text = testing::screen(&pane);
+        assert_eq!(text.matches("▸ Row 00").count(), 1);
+        let mut frame = Frame::new(100, 30);
+        pane.render(&mut frame);
+        let filled = frame.ops.iter().filter(|op| {
+            let style = op.spans[0].style.as_ref();
+            op.y >= ROWS_FROM && style.and_then(|style| style.bg.as_deref()) == Some(ACCENT)
+        });
+        assert_eq!(filled.map(|op| op.y).collect::<Vec<_>>(), [ROWS_FROM]);
+    }
+
+    #[test]
+    fn a_click_finds_the_row_among_those_of_one_and_two_lines() {
+        for (y, chosen) in [
+            (5, Some(0)),
+            (13, Some(8)),
+            (15, Some(9)),
+            (16, Some(9)),
+            (17, Some(10)),
+        ]
+        .into_iter()
+        .chain([(14, None), (29, None)])
+        {
+            let mut pane = library(100, 30);
+            pane.on_mouse(testing::mouse(MouseKind::Down, 10, y));
+            let opened = pane.screen.trail.len() > 1;
+            assert_eq!(opened, chosen.is_some(), "{y}");
+            if let Some(number) = chosen {
+                let expected = if number < 9 {
+                    Source::Liked
+                } else {
+                    Source::Playlist {
+                        uri: format!("spotify:playlist:{number}"),
+                        name: format!("Row {number:02}"),
+                    }
+                };
+                assert_eq!(pane.screen.trail.last(), Some(&expected), "{y}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_selection_stays_on_screen_while_scrolling() {
+        // Two lines, two lines with no room for much, and one line.
+        for (columns, height) in [(100, 30), (80, 18), (80, 12), (40, 30)] {
+            let mut pane = library(columns, height);
+            let end = height - 1 - pane.bar_rows(pane.size);
+            let check = |pane: &Spotify| {
+                let rows = shown(pane);
+                let selected = pane.screen.list.selected;
+                assert!(
+                    rows.iter().any(|row| row.1 == selected && row.2),
+                    "{columns}x{height} {selected}: {rows:?}"
+                );
+                assert!(rows.iter().all(|row| row.0 < end), "{rows:?}");
+                assert_eq!(rows.len(), pane.page());
+            };
+            let down = std::iter::repeat_n("Down", 30);
+            let up = std::iter::repeat_n("Up", 30);
+            let pages = ["Pagedown", "Pagedown", "Pageup", "End", "Pageup", "Home"];
+            for key in down.chain(up).chain(pages) {
+                pane.on_key(testing::key(key));
+                check(&pane);
+            }
+            for kind in [MouseKind::ScrollDown; 11]
+                .into_iter()
+                .chain([MouseKind::ScrollUp; 11])
+            {
+                pane.on_mouse(testing::mouse(kind, 10, ROWS_FROM));
+                check(&pane);
+            }
+        }
+        // In one line each there is no empty one.
+        let lines: Vec<u16> = shown(&library(40, 30)).iter().map(|row| row.0).collect();
+        assert_eq!(lines, (ROWS_FROM..29).collect::<Vec<_>>());
     }
 
     #[test]
