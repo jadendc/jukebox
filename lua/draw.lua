@@ -104,7 +104,8 @@ local function background(block, frame, ops)
   return function(style, y)
     local out = {}
     for key, value in pairs(style or {}) do out[key] = value end
-    if out.bg then return out end
+    -- The theme paints its own background everywhere: that one gives way.
+    if out.bg and out.bg:lower() ~= base then return out end
     out.bg = row(y)
     if not out.fg then out.fg, out.dim = out.dim and muted or text, false end
     return out
