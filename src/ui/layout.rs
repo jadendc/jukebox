@@ -13,7 +13,10 @@
 //!
 //! Columns and rows count from 1.
 
-use super::Spotify;
+use super::{
+    edges::{PANEL_LIMITS, SIDE_LIMITS},
+    Spotify,
+};
 use crate::settings::{self, Layout, LyricLook, LyricMode, Settings};
 use rexkit_block::Frame;
 
@@ -62,11 +65,15 @@ const PANEL: u16 = 40;
 /// Folded, the sidebar shows covers only.
 const FOLDED: u16 = 7;
 /// The columns that the view keeps, however wide the others are asked to be.
-const MIDDLE: u16 = 70;
+pub(super) const MIDDLE: u16 = 70;
 
 /// The columns of the sidebar and the panel in a pane this wide.
 fn beside(width: u16, set: &Settings) -> (u16, u16) {
-    let or = |own: u16, usual: u16| if own == 0 { usual } else { own };
+    // The file can be edited by hand.
+    let or = |own: u16, usual: u16, (least, most): (u16, u16)| {
+        let width = if own == 0 { usual } else { own };
+        width.clamp(least, most)
+    };
     let shows = |from: u16, hidden: bool| width >= from && !hidden;
     if set.layout == Layout::Classic {
         return (0, 0);
@@ -75,14 +82,14 @@ fn beside(width: u16, set: &Settings) -> (u16, u16) {
         let asked = if set.fold_side {
             FOLDED
         } else {
-            or(set.side_width, SIDE)
+            or(set.side_width, SIDE, SIDE_LIMITS)
         };
         asked.min(width.saturating_sub(MIDDLE))
     } else {
         0
     };
     let panel = if shows(PANEL_FROM, set.hide_panel) && set.layout == Layout::Spotify {
-        or(set.panel_width, PANEL).min(width.saturating_sub(MIDDLE + left))
+        or(set.panel_width, PANEL, PANEL_LIMITS).min(width.saturating_sub(MIDDLE + left))
     } else {
         0
     };

@@ -210,6 +210,7 @@ impl Spotify {
 
     pub(super) fn draw_sidebar(&self, frame: &mut Frame) {
         let wide = frame.width;
+        super::edges::draw(frame, wide);
         let (places, shown) = self.side_shown(wide);
         let dim = Style::plain().dim();
         let fold = Style::plain().fg(accent());

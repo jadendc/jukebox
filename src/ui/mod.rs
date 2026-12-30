@@ -11,6 +11,7 @@ mod big;
 mod browse_tests;
 mod chrome;
 mod columns;
+mod edges;
 mod edit;
 mod extras;
 mod feedback;
@@ -277,6 +278,9 @@ struct Screen {
     jumping: bool,
     #[serde(default)]
     browse: sidebar::Browse,
+    /// The line beside the sidebar or panel that is being dragged.
+    #[serde(default)]
+    resizing: Option<edges::Edge>,
 }
 
 /// What a file says, so that the program that Rex runs reads it once.
@@ -681,6 +685,10 @@ impl Spotify {
                 self.open_settings();
                 return true;
             }
+            "B" | "N" if now::modern() => {
+                self.hide_key(&event.key);
+                return true;
+            }
             "g" => {
                 self.song_page();
                 return true;
@@ -796,6 +804,7 @@ impl Spotify {
                 // By where they start: the marker of a picture is longer than what it takes up.
                 frame.ops.retain(|op| op.y < height && op.x <= width);
             }
+            self.wash_view(frame);
             (frame.width, frame.height) = size;
             for op in &mut frame.ops {
                 op.x += left;
@@ -964,6 +973,9 @@ impl RexBlock for Spotify {
     }
 
     fn on_mouse(&mut self, mut event: MouseEvent) {
+        if self.edge_mouse(&event) {
+            return;
+        }
         let areas = self.areas_for(self.size);
         // Above the bar each column has its own clicks, counted from its own left edge. A drag that
         // began in the view stays there.

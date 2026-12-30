@@ -104,6 +104,8 @@ pub(super) enum Key {
     Wikipedia,
     Lyrics,
     Layout,
+    Sidebar,
+    Panel,
     Theme,
     Accent,
     Custom,
@@ -189,6 +191,8 @@ fn change(settings: &mut Settings, key: Key, by: isize) {
     match key {
         Key::Lyric(key) => lyric_settings::change(&mut settings.lyric_look, key, by),
         Key::Layout => settings.layout = turn(&Layout::ALL, settings.layout, by),
+        Key::Sidebar => flip(&mut settings.hide_side),
+        Key::Panel => flip(&mut settings.hide_panel),
         Key::MusicBrainz => flip(&mut settings.musicbrainz),
         Key::Wikipedia => flip(&mut settings.wikipedia),
         Key::Lyrics => flip(&mut settings.lyrics),
@@ -266,6 +270,8 @@ impl Spotify {
             row(Key::Compact, "Compact rows", switch(now.compact), &["One line each, without covers. The compact layout always does."]),
             row(Key::BigTargets, "Bigger click targets", switch(now.big_targets), &["Room between rows, and a click beside or below a button counts."]),
             row(Key::Pictures, "Pictures", switch(cover::pictures()), &["Real pictures where Rex can show them."]),
+            row(Key::Sidebar, "Sidebar", switch(!now.hide_side), &["In wide panes, not in classic. Key B."]),
+            row(Key::Panel, "Now-playing panel", switch(!now.hide_panel), &["In the widest panes, spotify-like only. Key N."]),
         ]
     }
 

@@ -217,7 +217,13 @@ impl Spotify {
     }
 
     pub(super) fn draw_panel(&self, frame: &mut Frame) {
-        self.panel(frame);
+        super::edges::draw(frame, 1);
+        let hits = self.panel(frame);
+        // The cover, the title and the artist.
+        let song = hits.iter().find(|hit| matches!(hit.2, Hit::Song));
+        if let Some(&(y, ..)) = song {
+            super::tint::wash(frame, frame.width, y + 1);
+        }
     }
 
     pub(super) fn panel_mouse(&mut self, event: &MouseEvent) {

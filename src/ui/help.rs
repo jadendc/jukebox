@@ -17,6 +17,8 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("h", "history"),
     ("H", "home, in the spotify-like and compact layouts"),
+    ("B  N", "hide or show sidebar, now-playing panel"),
+    ("drag a line", "resize the sidebar or now-playing panel"),
     ("u", "back to the playing list"),
     (".", "actions: like, add, album, artist, copy"),
     ("g  w  click name", "about the song, about the artist"),

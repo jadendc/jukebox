@@ -12,6 +12,7 @@ use super::{
     chrome::slim,
     line,
     player::{self, clock},
+    tint,
     volume::Slider,
     Spotify, View,
 };
@@ -70,6 +71,20 @@ impl Spotify {
         } else {
             Spread::Stacked
         }
+    }
+
+    /// Tints what is above the queue of the Now page from the cover.
+    pub(super) fn wash_view(&self, frame: &mut Frame) {
+        let size = (frame.width, frame.height);
+        let away = self.screen.help || self.screen.menu.is_some() || self.is_mini(self.size);
+        if self.screen.view != View::Player || away || self.report.playback.is_none() {
+            return;
+        }
+        let (width, rows) = match self.spread(size) {
+            Spread::Split(left) => (left, self.player_end((left, size.1))),
+            _ => (size.0, self.queue_place(size).2 - 1),
+        };
+        tint::wash(frame, width, rows);
     }
 
     pub(super) fn queue_only(&self) -> bool {
