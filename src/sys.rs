@@ -5,14 +5,16 @@
 #![allow(clippy::redundant_pub_crate)]
 
 #[cfg(test)]
-pub(crate) use crate::testing::sys::{open_url, output, run_in_background, sleep, spawn, Process};
+pub(crate) use crate::testing::sys::{
+    open_url, output, pipe, run_in_background, sleep, spawn, Process,
+};
 #[cfg(not(test))]
-pub(crate) use real::{open_url, output, run_in_background, sleep, spawn, Process};
+pub(crate) use real::{open_url, output, pipe, run_in_background, sleep, spawn, Process};
 
 #[cfg(not(test))]
 mod real {
     use std::{
-        io::{self, Read},
+        io::{self, Read, Write},
         path::Path,
         process::{Child, Command, Stdio},
     };
@@ -59,6 +61,19 @@ mod real {
     pub(crate) fn output(program: &Path, args: &[&str]) -> io::Result<(bool, Vec<u8>)> {
         let output = command(program, args).output()?;
         Ok((output.status.success(), output.stdout))
+    }
+
+    /// Runs a program to its end with `input` on its standard input. Returns whether it succeeded.
+    pub(crate) fn pipe(program: &Path, args: &[&str], input: &[u8]) -> io::Result<bool> {
+        let mut child = command(program, args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()?;
+        // Closed after writing, so that the program sees the end.
+        let written = child.stdin.take().map(|mut stdin| stdin.write_all(input));
+        let status = child.wait()?;
+        written.transpose()?;
+        Ok(status.success())
     }
 
     /// A program that is still running.

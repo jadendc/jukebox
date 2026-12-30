@@ -1,33 +1,229 @@
-//! The Spotify app and the clipboard of this computer. Not done yet: each function does nothing.
+//! The Spotify app and the clipboard of this computer.
+//!
+//! Only `spotify:kind:id` URIs of letters and digits leave here, and no shell ever reads them.
 
-// Clippy wants `pub`, which `unreachable_pub` rejects. Nothing calls some of these yet.
-#![allow(clippy::redundant_pub_crate, dead_code)]
+// Clippy wants `pub`, which `unreachable_pub` rejects.
+#![allow(clippy::redundant_pub_crate)]
 
-use std::io;
+use crate::{
+    state::{Listing, Report},
+    store, sys,
+};
+use serde::{Deserialize, Serialize};
+use std::{env, io, path::Path};
+
+const WEB: &str = "https://open.spotify.com";
+const DOWNLOAD: &str = "https://www.spotify.com/download";
+
+/// What `detect` found.
+#[derive(Serialize, Deserialize)]
+struct App {
+    installed: bool,
+}
+
+fn app() -> Option<App> {
+    store::read(&store::path("app.json"))
+}
+
+/// The program that knows whether the app is here, and its arguments.
+fn probe(os: &str) -> (&'static str, &'static [&'static str]) {
+    match os {
+        "windows" => ("reg", &["query", r"HKCR\spotify"]),
+        // `open -Ra` would also answer, but it brings up Finder.
+        "macos" => (
+            "mdfind",
+            &["kMDItemCFBundleIdentifier == 'com.spotify.client'"],
+        ),
+        _ => (
+            "xdg-mime",
+            &["query", "default", "x-scheme-handler/spotify"],
+        ),
+    }
+}
 
 /// Looks for the Spotify app, and writes `app.json`. Runs in the background.
-pub(crate) const fn detect() {}
+pub(crate) fn detect() {
+    let os = env::consts::OS;
+    let (program, args) = probe(os);
+    let installed = sys::output(Path::new(program), args).is_ok_and(|(success, stdout)| {
+        // All but `reg` succeed without finding anything.
+        success && (os == "windows" || !stdout.trim_ascii().is_empty())
+    });
+    let _ = store::write(&store::path("app.json"), &App { installed });
+}
+
+/// Whether `detect` has said anything yet.
+pub(crate) fn detected() -> bool {
+    app().is_some()
+}
 
 /// Whether the app was found.
-pub(crate) const fn installed() -> bool {
-    false
+pub(crate) fn installed() -> bool {
+    app().is_some_and(|app| app.installed)
 }
 
 /// The label of the link to Spotify.
-pub(crate) const fn label() -> &'static str {
-    "GET SPOTIFY FREE"
+pub(crate) fn label() -> &'static str {
+    if installed() {
+        "OPEN SPOTIFY"
+    } else {
+        "GET SPOTIFY FREE"
+    }
+}
+
+/// The kind and ID of a `spotify:kind:id` URI. `None` for anything else.
+fn parts(uri: &str) -> Option<(&str, &str)> {
+    let word = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric());
+    let (kind, id) = uri.strip_prefix("spotify:")?.split_once(':')?;
+    (word(kind) && word(id)).then_some((kind, id))
 }
 
 /// The `https://open.spotify.com/...` link for a `spotify:kind:id` URI.
-pub(crate) const fn link(_uri: &str) -> Option<String> {
-    None
+pub(crate) fn link(uri: &str) -> Option<String> {
+    parts(uri).map(|(kind, id)| format!("{WEB}/{kind}/{id}"))
 }
 
-/// Opens `uri` in the app, or else on the web.
-#[allow(clippy::unnecessary_wraps)]
-pub(crate) const fn open(_uri: &str) -> io::Result<()> {
-    Ok(())
+/// Opens `uri` in the app, or else on the web. Anything but a safe URI opens Spotify itself.
+pub(crate) fn open(uri: &str) -> io::Result<()> {
+    let web = link(uri);
+    if installed() {
+        let app = if web.is_some() { uri } else { "spotify:" };
+        if sys::open_url(app).is_ok() {
+            return Ok(());
+        }
+    }
+    sys::open_url(web.as_deref().unwrap_or(WEB))
 }
 
-/// Puts `url` on the clipboard. Runs in the background.
-pub(crate) const fn copy(_url: &str) {}
+/// Does what the link with `label` says: opens `uri` in the app, or the page to get the app.
+pub(crate) fn visit(uri: &str) -> io::Result<()> {
+    if installed() {
+        open(uri)
+    } else {
+        sys::open_url(DOWNLOAD)
+    }
+}
+
+/// The programs that take text for the clipboard, the first to try first.
+fn clipboards(os: &str) -> &'static [(&'static str, &'static [&'static str])] {
+    match os {
+        "windows" => &[("clip", &[])],
+        "macos" => &[("pbcopy", &[])],
+        _ => &[("wl-copy", &[]), ("xclip", &["-selection", "clipboard"])],
+    }
+}
+
+/// Puts `url` on the clipboard, and says how it went. Runs in the background.
+pub(crate) fn copy(url: &str) {
+    let safe = url
+        .strip_prefix(WEB)
+        .is_some_and(|rest| rest.bytes().all(|b| b == b'/' || b.is_ascii_alphanumeric()));
+    if !safe {
+        return;
+    }
+    let copied = clipboards(env::consts::OS).iter().any(|&(program, args)| {
+        sys::pipe(Path::new(program), args, url.as_bytes()).is_ok_and(|success| success)
+    });
+    // Without a clipboard, the link can still be read off the pane.
+    let note = if copied {
+        "Link copied.".to_owned()
+    } else {
+        format!("Copy failed: {url}")
+    };
+    Report::update(|report| report.note = Some(note.clone()));
+    Listing::update(|listing| listing.note = Some(note));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing;
+
+    fn found(installed: bool) {
+        assert!(store::write(&store::path("app.json"), &App { installed }).is_ok());
+    }
+
+    #[test]
+    fn links_only_to_safe_uris() {
+        assert_eq!(
+            link("spotify:track:aB1").as_deref(),
+            Some("https://open.spotify.com/track/aB1")
+        );
+        for bad in [
+            "",
+            "spotify:track:",
+            "spotify::a",
+            "spotify:track:a&b",
+            "spotify:tr/ck:a",
+            "spotify:user:a:collection",
+            "file:track:a",
+        ] {
+            assert_eq!(link(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn finds_the_app_with_the_program_of_each_system() {
+        assert_eq!(probe("windows").0, "reg");
+        assert_eq!(probe("macos").0, "mdfind");
+        assert_eq!(probe("linux").0, "xdg-mime");
+        assert!(!detected());
+        testing::program_says(true, "spotify.desktop");
+        detect();
+        assert!(detected() && installed());
+        assert_eq!(label(), "OPEN SPOTIFY");
+        testing::program_says(false, "");
+        detect();
+        assert!(detected() && !installed());
+        assert_eq!(label(), "GET SPOTIFY FREE");
+        assert_eq!(testing::ran()[0][0], probe(env::consts::OS).0);
+    }
+
+    #[test]
+    fn opens_the_app_or_the_web() {
+        assert!(open("spotify:track:1").is_ok());
+        assert!(open("junk & more").is_ok());
+        assert!(visit("spotify:track:1").is_ok());
+        found(true);
+        assert!(open("spotify:track:1").is_ok());
+        assert!(open("").is_ok());
+        assert!(visit("spotify:album:2").is_ok());
+        assert_eq!(
+            testing::opened(),
+            [
+                "https://open.spotify.com/track/1",
+                WEB,
+                DOWNLOAD,
+                "spotify:track:1",
+                "spotify:",
+                "spotify:album:2",
+            ]
+        );
+        testing::break_starting();
+        assert!(open("spotify:track:1").is_err());
+    }
+
+    #[test]
+    fn copies_through_the_clipboard_program_or_shows_the_link() {
+        assert_eq!(clipboards("windows")[0].0, "clip");
+        assert_eq!(clipboards("macos")[0].0, "pbcopy");
+        assert_eq!(clipboards("linux")[1].0, "xclip");
+        let url = "https://open.spotify.com/track/1";
+        testing::program_says(true, "");
+        copy(url);
+        assert_eq!(testing::piped(), [url]);
+        assert_eq!(Report::load().note.as_deref(), Some("Link copied."));
+        assert_eq!(Listing::load().note.as_deref(), Some("Link copied."));
+        testing::break_starting();
+        copy(url);
+        let failed = format!("Copy failed: {url}");
+        assert_eq!(Report::load().note, Some(failed));
+    }
+
+    #[test]
+    fn copies_nothing_but_links_to_spotify() {
+        copy("https://example.com/");
+        copy("https://open.spotify.com/a b");
+        assert_eq!(testing::piped(), Vec::<String>::new());
+    }
+}

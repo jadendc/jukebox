@@ -83,6 +83,9 @@ struct Screen {
     /// Whether the help screen is over the view.
     #[serde(default)]
     help: bool,
+    /// The first key that the help screen shows.
+    #[serde(default)]
+    help_top: usize,
     list: List,
     /// The lists opened on the way to this one, which is last.
     #[serde(default)]
@@ -150,6 +153,7 @@ impl Spotify {
     }
 
     fn show(&mut self, view: View) {
+        self.forget_note();
         self.screen.view = view;
         self.screen.mode = Mode::Browse;
         self.screen.list = List::default();
@@ -217,6 +221,9 @@ impl Spotify {
     }
 
     fn command(&mut self, command: &str) {
+        if !self.allows(command) {
+            return;
+        }
         match command {
             "play" if self.player() == Player::Soloist => self.start_playing(&["play"]),
             "play" | "pause" => self.change(&[command], |now| now.playing = command == "play"),
@@ -241,19 +248,33 @@ impl Spotify {
         if typing || event.ctrl || event.alt {
             return false;
         }
-        let sleeps = self.screen.view != View::Lyrics;
-        match event.key.as_str() {
-            "?" => self.screen.help = true,
-            "z" if sleeps => {
-                if sleep::cycle().is_some() {
+        let slept = match event.key.as_str() {
+            "?" => {
+                self.screen.help = true;
+                self.screen.help_top = 0;
+                None
+            }
+            "z" if self.screen.view != View::Lyrics => {
+                let until = sleep::cycle();
+                if until.is_some() {
                     self.start(&["sleep"]);
                 }
+                Some(until)
             }
             _ => return false,
-        }
+        };
         // Like any other key, takes back what was armed.
         if self.screen.view == View::List {
             self.disarm();
+            // The list has no line for the timer, so says it once.
+            if let Some(until) = slept {
+                let says = until.and_then(|_| sleep::minutes_left(now_ms()));
+                let says = says.map_or_else(
+                    || "Sleep timer off.".to_owned(),
+                    |minutes| format!("Pausing in {minutes} min."),
+                );
+                Listing::update(|listing| listing.note = Some(says));
+            }
         }
         true
     }
@@ -371,8 +392,10 @@ impl RexBlock for Spotify {
         if !self.logged_in || now_ms() < self.report.wait_until_ms {
             return;
         }
-        if self.screen.view == View::Lyrics {
-            self.want_lyrics();
+        match self.screen.view {
+            View::Player => self.want_app(),
+            View::Lyrics => self.want_lyrics(),
+            View::List => {}
         }
         self.poll();
     }
@@ -474,6 +497,14 @@ mod tests {
         pane.on_key(testing::key("Esc"));
         pane.on_key(testing::key("z"));
         assert!(testing::screen(&pane).contains("Nothing is playing."));
+        pane.on_key(testing::key("b"));
+        for says in ["Pausing in 30 min.", "Pausing in 45 min."] {
+            pane.on_key(testing::key("z"));
+            assert_eq!(Listing::load().note.as_deref(), Some(says));
+        }
+        pane.on_key(testing::key("z"));
+        pane.on_key(testing::key("z"));
+        assert_eq!(Listing::load().note.as_deref(), Some("Sleep timer off."));
         pane.on_key(testing::key("/"));
         pane.on_key(testing::key("?"));
         pane.on_key(testing::key("z"));

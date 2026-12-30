@@ -12,6 +12,11 @@ const WORDS_ROW: u16 = 4;
 /// Time before looking up the same song again.
 const RETRY_MS: u64 = 30_000;
 
+/// How many lines of words fit.
+fn rows(height: u16) -> usize {
+    usize::from(height.saturating_sub(WORDS_ROW - 1)).max(1)
+}
+
 impl Spotify {
     /// Looks up the words of the song that is playing, if they aren't here yet.
     pub(super) fn want_lyrics(&mut self) {
@@ -96,7 +101,7 @@ impl Spotify {
             return;
         }
 
-        let rows = usize::from(frame.height.saturating_sub(WORDS_ROW - 1)).max(1);
+        let rows = rows(frame.height);
         let current = lyrics.current(self.report.progress_ms(now_ms()));
         // Timed lines follow the music. Others scroll with the arrows.
         let timed = lyrics.lines.iter().any(|(at, _)| at.is_some());
@@ -127,6 +132,17 @@ impl Spotify {
             "Down" => {
                 let last = Lyrics::load().lines.len().saturating_sub(1);
                 self.screen.list.selected = (selected + 1).min(last);
+            }
+            "PageUp" | "PageDown" => {
+                let page = rows(self.size.1);
+                // The top line of the last page, so that paging back moves at once.
+                let last = Lyrics::load().lines.len().saturating_sub(page);
+                let top = selected.min(last);
+                self.screen.list.selected = if key == "PageUp" {
+                    top.saturating_sub(page)
+                } else {
+                    (top + page).min(last)
+                };
             }
             "Space" | " " => self.toggle(),
             _ => {}
@@ -286,6 +302,26 @@ mod tests {
             pane.on_key(testing::key("Up"));
         }
         assert_eq!(texts(&pane, 5), ["a", "b"]);
+    }
+
+    #[test]
+    fn words_without_times_turn_by_the_page() {
+        assert!(lyrics::set_enabled(true).is_ok());
+        playing("song");
+        let lines = ["a", "b", "c", "d", "e"].map(|line| (None, line));
+        words("song", &lines, None);
+        let mut pane = open();
+        // Two lines fit.
+        pane.on_resize(80, 5);
+        let mut press = |key: &str| {
+            pane.on_key(testing::key(key));
+            texts(&pane, 5)
+        };
+        assert_eq!(press("PageDown"), ["c", "d"]);
+        assert_eq!(press("PageDown"), ["d", "e"]);
+        assert_eq!(press("PageDown"), ["d", "e"]);
+        assert_eq!(press("PageUp"), ["b", "c"]);
+        assert_eq!(press("PageUp"), ["a", "b"]);
     }
 
     #[test]

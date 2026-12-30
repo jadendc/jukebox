@@ -45,6 +45,8 @@ struct Fake {
     /// Every other program that was run, with its path first.
     ran: Vec<Vec<String>>,
     outputs: VecDeque<(bool, String)>,
+    /// What was written to the standard input of programs.
+    piped: Vec<String>,
     processes: VecDeque<sys::Process>,
     /// Makes starting anything fail.
     broken: bool,
@@ -119,6 +121,8 @@ pub(crate) fn login() {
 /// A logged-in pane, as Rex starts it.
 pub(crate) fn pane() -> Spotify {
     login();
+    // Looked for already, so that a tick doesn't start the search.
+    let _ = store::write(&store::path("app.json"), &json!({ "installed": false }));
     Spotify::load()
 }
 
@@ -235,6 +239,11 @@ pub(crate) fn ran() -> Vec<Vec<String>> {
     fake(|fake| fake.ran.clone())
 }
 
+/// What programs got on their standard input.
+pub(crate) fn piped() -> Vec<String> {
+    fake(|fake| fake.piped.clone())
+}
+
 /// What the next program that is run to its end prints.
 pub(crate) fn program_says(success: bool, stdout: &str) {
     fake(|fake| fake.outputs.push_back((success, stdout.to_owned())));
@@ -312,6 +321,16 @@ pub(crate) mod sys {
             note(fake, program, args);
             let (success, stdout) = fake.outputs.pop_front().unwrap_or_default();
             Ok((success, stdout.into_bytes()))
+        })
+    }
+
+    /// Succeeds as `program_says`, which has no output here.
+    pub(crate) fn pipe(program: &Path, args: &[&str], input: &[u8]) -> io::Result<bool> {
+        fake(|fake| {
+            check(fake)?;
+            note(fake, program, args);
+            fake.piped.push(String::from_utf8_lossy(input).into_owned());
+            Ok(fake.outputs.pop_front().unwrap_or_default().0)
         })
     }
 

@@ -58,6 +58,13 @@ pub(crate) fn set_normalization(level: &str) -> Result<(), String> {
     store::write(&store::path("normalize.json"), &level).map_err(|err| err.to_string())
 }
 
+/// The options that pass on the level that `set_normalization` saved, if any.
+fn normalization() -> Vec<String> {
+    store::read::<String>(&store::path("normalize.json"))
+        .map(|level| vec!["--volume-normalization".to_owned(), level])
+        .unwrap_or_default()
+}
+
 /// Remembers where the program is.
 pub(crate) fn set_program(path: &str) -> Result<(), String> {
     let path = std::fs::canonicalize(path).map_err(|err| format!("{path}: {err}"))?;
@@ -129,7 +136,9 @@ pub(crate) fn device() -> Result<(String, Option<Process>), Error> {
         None
     } else {
         // A socket on this computer only, for `ctl`. It has no password.
-        let args = ["--device-name", NAME, "--ws", "127.0.0.1:0"];
+        let level = normalization();
+        let mut args = vec!["--device-name", NAME, "--ws", "127.0.0.1:0"];
+        args.extend(level.iter().map(String::as_str));
         let started = sys::spawn(&program, &args, false)
             .map_err(|err| Error::Other(format!("Soloist: {err}")))?;
         Some(started)
@@ -172,6 +181,18 @@ mod tests {
         let found = device().map(|(id, child)| (id, child.is_some()));
         assert_eq!(found, Ok(("d".to_owned(), true)));
         assert_eq!(testing::ran()[1][1], "--device-name");
+        assert_eq!(testing::ran()[1].len(), 5);
+    }
+
+    #[test]
+    fn starts_soloist_with_the_chosen_normalization() {
+        set_up();
+        assert!(set_normalization("loud").is_ok());
+        testing::reply(200, r#"{"devices":[]}"#);
+        testing::program_says(false, "not running");
+        testing::next_process(Some(1), "");
+        assert!(device().is_err());
+        assert_eq!(testing::ran()[1][5..], ["--volume-normalization", "loud"]);
     }
 
     #[test]
@@ -200,5 +221,59 @@ mod tests {
         assert_eq!(ctl_words(&["shuffle", "true"]), Some(vec!["shuffle", "on"]));
         assert_eq!(ctl_words(&["previous"]), Some(vec!["prev"]));
         assert_eq!(ctl_words(&["device"]), None);
+    }
+
+    #[test]
+    fn every_command_of_the_pane_has_ctl_words() {
+        for words in [
+            &["play"][..],
+            &["pause"],
+            &["next"],
+            &["volume", "5"],
+            &["repeat", "off"],
+            &["queue", "spotify:track:1"],
+        ] {
+            assert!(ctl_words(words).is_some(), "{words:?}");
+        }
+        assert_eq!(Player::parse("app"), Some(Player::App));
+    }
+
+    #[test]
+    fn asks_for_the_state_and_needs_to_know_where_soloist_is() {
+        assert_eq!(state(), None);
+        assert!(program().is_err());
+        set_up();
+        testing::program_says(true, "{}");
+        assert!(state().is_some());
+        assert_eq!(testing::ran(), [["soloist", "ctl", "now", "--json"]]);
+    }
+
+    #[test]
+    fn saves_only_a_file_as_the_program() {
+        let dir = store::path("");
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        assert!(set_program(&dir.display().to_string()).is_err());
+        let file = dir.join("soloist");
+        assert!(std::fs::write(&file, "").is_ok());
+        assert!(set_program(&file.display().to_string()).is_ok());
+        assert!(program().is_ok());
+    }
+
+    #[test]
+    fn says_when_soloist_does_not_show_up() {
+        set_up();
+        testing::reply(200, r#"{"devices":[]}"#);
+        testing::program_says(true, "running");
+        for _ in 0..PATIENCE {
+            testing::reply(200, r#"{"devices":[]}"#);
+        }
+        let said = device().err().map(|err| err.to_string());
+        assert_eq!(
+            said.as_deref(),
+            Some("Rex didn't appear. Pick it once in a Spotify app.")
+        );
+        // One that is there already is used as it is.
+        testing::reply(200, r#"{"devices":[{"id":"d","name":"Rex"}]}"#);
+        assert!(device().is_ok_and(|(id, child)| id == "d" && child.is_none()));
     }
 }

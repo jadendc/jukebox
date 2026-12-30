@@ -345,4 +345,28 @@ mod tests {
         assert_eq!(following(&ids, "gone"), Some(&ids[0]));
         assert_eq!(following(&[], "a"), None);
     }
+
+    #[test]
+    fn plays_and_moves_on_the_first_device_when_none_is_active() {
+        crate::testing::login();
+        let none = r#"{"error":{"reason":"NO_ACTIVE_DEVICE"}}"#;
+        let devices = r#"{"devices":[{"id":"a","name":"A"},{"id":"b","name":"B"}]}"#;
+        for start in [true, false] {
+            crate::testing::reply(404, none);
+            crate::testing::reply(200, devices);
+            crate::testing::reply(204, "");
+            let done = if start {
+                play_songs(&["spotify:track:1"], None)
+            } else {
+                play(None)
+            };
+            assert_eq!(done, Ok(()));
+        }
+        crate::testing::reply(200, devices);
+        crate::testing::reply(204, "");
+        assert_eq!(next_device("a", true), Ok(()));
+        let last = crate::testing::requests().len() - 1;
+        let body = crate::testing::body(last).unwrap_or_default();
+        assert_eq!(body["device_ids"][0], "b");
+    }
 }

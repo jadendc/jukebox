@@ -288,4 +288,51 @@ mod tests {
         assert_eq!(playback.volume, Some(40));
         assert_eq!(snapshot(&json!({}), "d", 0), None);
     }
+
+    #[test]
+    fn keeps_up_with_what_changes() {
+        testing::login();
+        assert!(store::write(&store::path("soloist.json"), &"soloist").is_ok());
+        Report {
+            playback: Some(Playback::default()),
+            ..Report::default()
+        }
+        .save();
+        let sync = json!({ "type": "position_sync", "position": { "position_ms": 7 } });
+        apply(&sync, "d");
+        assert_eq!(Report::load().playback.map(|now| now.progress_ms), Some(7));
+        let state = json!({ "type": "playback_state", "item": { "uri": "spotify:track:1", "decorations": {
+                "identity": { "name": "S" },
+                "visual_identity": { "cover": [{ "url": "small" }] } } },
+            "audio_quality": { "tier": "lossless", "source_bit_depth": 24 } });
+        testing::program_says(true, &state.to_string());
+        testing::reply(200, "[false]");
+        apply(&json!({ "type": "volume_changed" }), "d");
+        let now = Report::load().playback.unwrap_or_default();
+        assert_eq!(now.image, "small");
+        assert_eq!(now.quality.and_then(|quality| quality.bit_depth), Some(24));
+        // Nothing is known about the song yet, or the event says nothing new.
+        apply(&json!({ "type": "playback_state" }), "d");
+        apply(&json!({ "type": "other" }), "d");
+        assert_eq!(
+            Report::load().playback.map(|now| now.title),
+            Some("S".to_owned())
+        );
+    }
+
+    #[test]
+    fn only_waits_for_a_soloist_that_cannot_be_traced() {
+        testing::next_process(None, "");
+        let child = crate::sys::spawn("soloist".as_ref(), &[], false).ok();
+        assert!(child.is_some());
+        follow(child, "d");
+        assert!(!listening());
+        // Traced, but over at once.
+        assert!(store::write(&store::path("soloist.json"), &"soloist").is_ok());
+        testing::next_process(None, "");
+        testing::next_process(None, "");
+        let child = crate::sys::spawn("soloist".as_ref(), &[], false).ok();
+        follow(child, "d");
+        assert!(!listening());
+    }
 }
