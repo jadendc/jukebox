@@ -17,8 +17,8 @@ const SETTLE: Duration = Duration::from_millis(500);
 /// Times to ask a Soloist that just started to go on, and the time between.
 const RESUMES: u32 = 3;
 const RESUME_WAIT: Duration = Duration::from_secs(1);
-/// Time between skips, so that Spotify takes each one.
-const BETWEEN_SKIPS: Duration = Duration::from_millis(300);
+/// Times to look for the song that a jump was to play.
+const LOOKS: u32 = 3;
 
 /// The most songs kept of what plays next.
 pub(crate) const UP_NEXT: usize = 10;
@@ -51,7 +51,12 @@ pub(crate) fn run(words: &[&str]) -> bool {
             }
         }
         ["poll"] => refresh(None),
-        ["skip", shown, uri] => skip(shown.parse().unwrap_or_default(), uri),
+        ["jump", uris] => {
+            let done = jump(&uris.split(',').collect::<Vec<_>>());
+            UpNext::forget();
+            sys::sleep(SETTLE);
+            refresh(done.err());
+        }
         ["up-next", after] => up_next(after),
         ["thumbs", ref urls @ ..] => thumbs::fetch(urls),
         ["queued"] => drain(),
@@ -110,37 +115,37 @@ fn requeued(words: &[&str]) {
     }
 }
 
-/// Plays `uri`, the `shown`th song of what played next, by skipping to it. What follows it stays.
-fn skip(shown: usize, uri: &str) {
-    let done = skip_to(shown, uri);
-    let skipped = done.is_ok();
-    UpNext::forget();
-    sys::sleep(SETTLE);
-    refresh(done.err());
-    // Several skips may take longer to show, so looks once more.
-    if skipped && Report::load().playback.is_some_and(|now| now.uri != uri) {
-        sys::sleep(SETTLE);
-        refresh(None);
+/// Plays the first of `uris`, a song of what plays next, at once, with the others after it. Within
+/// the playlist or album that plays where that may hold it, so that the music stays there.
+fn jump(uris: &[&str]) -> Result<(), Error> {
+    let Some(&first) = uris.first() else {
+        return Ok(());
+    };
+    let now = api::playback()?.unwrap_or_default();
+    // A song queued by hand may not be in it, and then another song would be heard first.
+    if api::holds(&now.context, first)? != Some(false) {
+        match api::start(first, Some(&now.context), 0, None) {
+            Ok(()) if landed(first, &now.uri) => return Ok(()),
+            Ok(()) | Err(Error::Other(_)) => {}
+            Err(err) => return Err(err),
+        }
     }
+    api::play_songs(uris, 0, None)
 }
 
-/// Skips as far as the queue has it now, and never further than it was shown.
-fn skip_to(shown: usize, uri: &str) -> Result<(), Error> {
-    let queue = api::list(&Source::Queue, 0)?.rows;
-    let near = &queue[..shown.min(queue.len())];
-    // Songs may have ended since, so it can only have come nearer.
-    let Some(at) = near.iter().rposition(|row| row.uri == uri) else {
-        return Err(Error::Other("The queue has changed. Try again.".to_owned()));
-    };
-    for skipped in 0..=at {
-        if skipped > 0 {
-            sys::sleep(BETWEEN_SKIPS);
-        }
-        if !(live::active() && soloist::ctl(&["next"])) {
-            api::control(&["next"]).unwrap_or(Ok(()))?;
+/// Whether the song `uri` plays now, after `before` did. Without an answer it is taken to.
+fn landed(uri: &str, before: &str) -> bool {
+    for _ in 0..LOOKS {
+        sys::sleep(SETTLE);
+        match api::playback() {
+            Ok(Some(now)) if now.uri == uri => return true,
+            // Spotify may still name the song from before.
+            Ok(Some(now)) if now.uri != before => return false,
+            Err(_) => return true,
+            Ok(_) => {}
         }
     }
-    Ok(())
+    false
 }
 
 /// Asks what plays after the song `after`, which the pane noted before it started this.
@@ -695,46 +700,136 @@ mod tests {
         assert_eq!(Report::load().problem, None);
     }
 
-    /// What Spotify says is next.
-    fn queue_of(songs: &[u8]) -> String {
-        let item = |id: &u8| format!(r#"{{"type":"track","name":"N","uri":"spotify:track:{id}"}}"#);
-        let songs: Vec<String> = songs.iter().map(item).collect();
-        format!(r#"{{"queue":[{}]}}"#, songs.join(","))
+    /// What Spotify says plays: the song `id`, within `context`.
+    fn within(context: &str, id: u8) -> String {
+        format!(
+            r#"{{"is_playing":true,"context":{{"uri":"{context}"}},
+            "item":{{"name":"S","uri":"spotify:track:{id}"}}}}"#
+        )
     }
 
-    fn skips() -> usize {
+    /// A page of a playlist's songs, or of an album's.
+    fn holding(songs: &[u8], more: bool) -> String {
+        let item = |id: &u8| {
+            format!(r#"{{"item":{{"uri":"spotify:track:{id}"}},"uri":"spotify:track:{id}"}}"#)
+        };
+        let songs: Vec<String> = songs.iter().map(item).collect();
+        let next = if more { r#""more""# } else { "null" };
+        format!(r#"{{"next":{next},"items":[{}]}}"#, songs.join(","))
+    }
+
+    /// Jumps to song 4, with 5 after it, and gives what was asked to play.
+    fn jumps(replies: &[(u16, String)]) -> Vec<serde_json::Value> {
+        testing::login();
+        let before = testing::requests().len();
+        for (status, body) in replies {
+            testing::reply(*status, body);
+        }
+        assert!(run(&["jump", "spotify:track:4,spotify:track:5"]));
         let sent = testing::requests();
-        sent.iter().filter(|one| one.url.ends_with("/next")).count()
+        assert!(sent.iter().all(|one| !one.url.ends_with("/next")));
+        (before..sent.len())
+            .filter(|&at| sent[at].method == "PUT")
+            .filter_map(testing::body)
+            .collect()
+    }
+
+    const PLAYLIST: &str = "spotify:playlist:p";
+
+    fn ok(body: String) -> (u16, String) {
+        (200, body)
+    }
+
+    fn context_of(body: &serde_json::Value) -> &str {
+        body["context_uri"].as_str().unwrap_or("uris")
     }
 
     #[test]
-    fn skips_to_a_song_of_the_queue_and_no_further_than_shown() {
-        for (queue, shown, expected) in [
-            (&[2, 3, 4][..], "3", 3),
-            // Songs ended since the list was shown.
-            (&[4, 5], "3", 1),
-            // The same song twice: the one that was shown.
-            (&[4, 3, 4], "3", 3),
-            // It is further off than shown, or gone.
-            (&[9, 9, 9, 4], "3", 0),
-            (&[2, 3], "3", 0),
-        ] {
-            testing::login();
-            let before = skips();
-            testing::reply(200, &queue_of(queue));
-            for _ in 0..expected {
-                testing::reply(204, "");
-            }
-            testing::reply(200, &SONG.replace("track:1", "track:4"));
-            // Asked only of a song not met before.
-            if Report::load().saved.is_none() {
-                testing::reply(200, "[false]");
-            }
-            assert!(run(&["skip", shown, "spotify:track:4"]));
-            assert_eq!(skips() - before, expected, "{queue:?}");
-            let problem = Report::load().problem;
-            assert_eq!(problem.is_some(), expected == 0, "{queue:?}: {problem:?}");
+    fn jumps_within_what_plays_when_it_holds_the_song() {
+        for context in [PLAYLIST, "spotify:album:a", "spotify:user:me:collection"] {
+            let holds = if context.ends_with("collection") {
+                "[true]".to_owned()
+            } else {
+                holding(&[1, 4], false)
+            };
+            let played = jumps(&[
+                ok(within(context, 1)),
+                ok(holds),
+                (204, String::new()),
+                // Spotify may still name the song before.
+                ok(within(context, 1)),
+                ok(within(context, 4)),
+            ]);
+            assert_eq!(played.len(), 1, "{context}");
+            assert_eq!(context_of(&played[0]), context);
+            assert_eq!(played[0]["offset"]["uri"], "spotify:track:4");
         }
+    }
+
+    #[test]
+    fn sends_the_songs_when_what_plays_cannot_hold_them() {
+        let absent = [
+            (PLAYLIST, Some(holding(&[1], false))),
+            ("spotify:user:me:collection", Some("[false]".to_owned())),
+            ("spotify:artist:a", None),
+            ("", None),
+        ];
+        for (context, holds) in absent {
+            let mut replies = vec![ok(within(context, 1))];
+            replies.extend(holds.map(ok));
+            replies.push((204, String::new()));
+            let played = jumps(&replies);
+            // At once, so that no other song is heard first.
+            assert_eq!(played.len(), 1, "{context}");
+            assert_eq!(played[0]["uris"][1], "spotify:track:5", "{context}");
+            assert_eq!(played[0]["offset"]["position"], 0);
+        }
+    }
+
+    #[test]
+    fn sends_the_songs_when_the_context_is_refused_or_plays_another() {
+        let refused = (400, r#"{"error":{"message":"Bad"}}"#.to_owned());
+        let done = (204, String::new());
+        let other = ok(within(PLAYLIST, 9));
+        let same = ok(within(PLAYLIST, 1));
+        for after in [
+            vec![refused],
+            vec![done.clone(), other],
+            // Nothing changes.
+            vec![done.clone(), same.clone(), same.clone(), same],
+        ] {
+            let mut replies = vec![ok(within(PLAYLIST, 1)), ok(holding(&[4], false))];
+            replies.extend(after);
+            replies.push(done.clone());
+            let played = jumps(&replies);
+            assert_eq!(played.len(), 2);
+            assert_eq!(played[1]["uris"][0], "spotify:track:4");
+        }
+    }
+
+    #[test]
+    fn tries_the_context_when_it_cannot_tell_what_is_in_it() {
+        // Longer than is looked through, or not the user's to read.
+        let long = vec![ok(holding(&[1], true)); 4];
+        let barred = vec![(403, r#"{"error":{"message":"Forbidden"}}"#.to_owned())];
+        for unknown in [long, barred] {
+            let mut replies = vec![ok(within(PLAYLIST, 1))];
+            replies.extend(unknown);
+            replies.extend([(204, String::new()), ok(within(PLAYLIST, 4))]);
+            let played = jumps(&replies);
+            assert_eq!(played.len(), 1);
+            assert_eq!(context_of(&played[0]), PLAYLIST);
+        }
+    }
+
+    #[test]
+    fn a_jump_that_is_told_to_wait_plays_nothing() {
+        testing::login();
+        testing::reply(200, &within(PLAYLIST, 1));
+        testing::reply_with(429, &["Retry-After: 7"], "");
+        assert!(run(&["jump", "spotify:track:4"]));
+        assert!(testing::requests().iter().all(|one| one.method == "GET"));
+        assert!(Report::load().wait_until_ms > now_ms());
     }
 
     #[test]

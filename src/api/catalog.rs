@@ -1,6 +1,6 @@
 //! Lists of things to play (search results, the library, the queue).
 
-use super::{clean, player, send, thumb_url, Error, API};
+use super::{clean, is_saved, player, send, thumb_url, Error, API};
 use crate::auth;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -370,6 +370,49 @@ fn about(source: &Source) -> Option<About> {
         public: body["public"].as_bool(),
         image: thumb_url(&body["images"]),
     })
+}
+
+/// The pages of a playlist or album that are looked through for a song.
+const PAGES_LOOKED_THROUGH: u32 = 4;
+
+/// Whether the music of `context` holds the song `uri`. `None` when that can't be told with a few
+/// requests.
+pub(crate) fn holds(context: &str, uri: &str) -> Result<Option<bool>, Error> {
+    if context.ends_with(":collection") {
+        // Liked Songs, which have no episodes.
+        let liked = uri.starts_with("spotify:track:") && is_saved(uri)?;
+        return Ok(Some(liked));
+    }
+    let path = if context.starts_with("spotify:album:") {
+        format!("albums/{}/tracks?", id(context))
+    } else if context.contains(":playlist:") {
+        format!(
+            "playlists/{}/items?fields=next,items(item(uri))&",
+            id(context)
+        )
+    } else {
+        // Nothing, or one in which a song can't be chosen, such as an artist.
+        return Ok(Some(false));
+    };
+    for page in 0..PAGES_LOOKED_THROUGH {
+        let offset = page * LIBRARY_PAGE;
+        let url = format!("{API}/{path}limit={LIBRARY_PAGE}&offset={offset}");
+        let body = match send("GET", &url, None) {
+            Ok(body) => body,
+            // Such as a playlist that only its owner may read.
+            Err(Error::Other(_)) => return Ok(None),
+            Err(err) => return Err(err),
+        };
+        let mut items = body["items"].as_array().into_iter().flatten();
+        // A playlist has each song under `item`, and an album has it as it is.
+        if items.any(|one| one["item"]["uri"] == uri || one["uri"] == uri) {
+            return Ok(Some(true));
+        }
+        if !body["next"].is_string() {
+            return Ok(Some(false));
+        }
+    }
+    Ok(None)
 }
 
 /// The rows of `source` from `offset` on.

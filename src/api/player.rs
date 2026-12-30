@@ -20,6 +20,9 @@ pub(crate) struct Playback {
     pub(crate) device: String,
     pub(crate) device_id: String,
     pub(crate) uri: String,
+    /// The playlist, album or such that plays. Empty without one, and Soloist doesn't say.
+    #[serde(default)]
+    pub(crate) context: String,
     pub(crate) album: String,
     /// When the album came out. Soloist doesn't say.
     #[serde(default)]
@@ -124,6 +127,7 @@ fn parse(body: &Value) -> Option<Playback> {
         device: text(&body["device"]["name"]),
         device_id: text(&body["device"]["id"]),
         uri: text(&item["uri"]),
+        context: text(&body["context"]["uri"]),
         album: text(&item["album"]["name"]),
         year: year(&item["album"]),
         album_uri: text(&item["album"]["uri"]),
@@ -271,7 +275,8 @@ pub(crate) fn start(
 
 /// Plays these songs, one after another, the first from `from_ms`.
 pub(crate) fn play_songs(uris: &[&str], from_ms: u64, device: Option<&str>) -> Result<(), Error> {
-    let mut body = json!({ "uris": uris });
+    // Says where to begin, or shuffle would choose.
+    let mut body = json!({ "uris": uris, "offset": { "position": 0 } });
     if from_ms > 0 {
         body["position_ms"] = from_ms.into();
     }

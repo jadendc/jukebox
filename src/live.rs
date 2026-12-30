@@ -100,6 +100,7 @@ fn snapshot(state: &Value, device_id: &str, now: u64) -> Option<Playback> {
         device: soloist::NAME.to_owned(),
         device_id: device_id.to_owned(),
         uri: uri.to_owned(),
+        context: String::new(),
         album: name_of(parent),
         year: None,
         album_uri: if album_uri.starts_with("spotify:album:") {

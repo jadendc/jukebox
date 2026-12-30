@@ -94,7 +94,7 @@ impl Spotify {
         }
     }
 
-    /// Opens the queue for a click on the heading, and skips to a song that is clicked. `false`
+    /// Opens the queue for a click on the heading, and plays a song that is clicked. `false`
     /// if it was elsewhere.
     pub(super) fn click_up_next(&mut self, y: u16) -> bool {
         let Some((top, next, count, two)) = self.up_next_shown(self.size) else {
@@ -112,7 +112,8 @@ impl Spotify {
         if at >= count {
             return false;
         }
-        self.skip_to(at + 1, &next.rows[at].uri);
+        let uris: Vec<&str> = next.rows[at..].iter().map(|row| row.uri.as_str()).collect();
+        self.jump_to(&uris);
         true
     }
 }
@@ -159,6 +160,7 @@ mod tests {
         let rows = (0..songs)
             .map(|i| Found {
                 kind: "song".to_owned(),
+                uri: format!("spotify:track:next{i}"),
                 name: format!("Next {i} 日本語の長い長い曲名 and more of it"),
                 by: "Band".to_owned(),
                 duration_ms: 65_000,
@@ -320,7 +322,7 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_the_heading_opens_the_queue_and_on_a_song_skips_to_it() {
+    fn a_click_on_the_heading_opens_the_queue_and_on_a_song_jumps_to_it() {
         // Three songs of two lines.
         for (y, song) in [
             (19, None),
@@ -338,8 +340,10 @@ mod tests {
             while crate::state::Queue::pop().is_some() {}
             // Also under the cover.
             pane.on_mouse(testing::mouse(MouseKind::Down, 4, y));
-            let skip = crate::state::Queue::pop().map(|words| words[..2].join(" "));
-            assert_eq!(skip, song.map(|number| format!("skip {number}")), "{y}");
+            let skip = crate::state::Queue::pop()
+                .map(|words| (words[0].clone(), words[1].split(',').count()));
+            let left = song.map(|number| ("jump".to_owned(), 4 - number));
+            assert_eq!(skip, left, "{y}");
             assert_eq!(pane.screen.view == View::List, y == 20, "{y}");
             if y == 20 {
                 assert_eq!(pane.screen.trail, [Source::Queue]);

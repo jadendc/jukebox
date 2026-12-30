@@ -94,19 +94,16 @@ impl Spotify {
             // A part of the library can't be played by name, so open it to play what is in it.
             return self.open(source.clone());
         }
-        if matches!(listing.source, Some(Source::Queue)) {
-            // Its place as Spotify gave it, which sorting doesn't change.
-            let at = from_here[0];
-            self.skip_to(at + 1, &found.uri);
-        } else if let Some(
+        if let Some(
             Source::Liked
             | Source::Recent
             | Source::TopSongs
             | Source::Episodes
-            | Source::Podcast { .. },
+            | Source::Podcast { .. }
+            | Source::Queue,
         ) = listing.source
         {
-            // These have no playlist to go on in, so send the ones after it too.
+            // These send the ones after it too, to go on with.
             let uris: Vec<&str> = from_here
                 .iter()
                 .take(SENT_AT_ONCE)
@@ -122,6 +119,8 @@ impl Spotify {
                 Some(Source::Episodes | Source::Podcast { .. }) => {
                     self.start_playing(&["songs", &uris, &from]);
                 }
+                // On the device that plays, within what plays.
+                Some(Source::Queue) => self.jump_to(&uris.split(',').collect::<Vec<_>>()),
                 _ => self.start_playing(&["songs", &uris]),
             }
         } else {
@@ -539,12 +538,12 @@ mod tests {
     }
 
     #[test]
-    fn a_song_of_the_queue_is_skipped_to() {
-        let mut pane = showing(Source::Queue, vec![song("1"), song("2")]);
+    fn a_song_of_the_queue_is_jumped_to_with_those_after_it() {
+        let mut pane = showing(Source::Queue, vec![song("1"), song("2"), song("3")]);
         press(&mut pane, &["Down", "Enter"]);
         assert_eq!(done(), ["queued"]);
         let queued = crate::state::Queue::pop().unwrap_or_default();
-        assert_eq!(queued, ["skip", "2", "spotify:track:2"]);
+        assert_eq!(queued, ["jump", "spotify:track:2,spotify:track:3"]);
         assert_eq!(pane.screen.view, View::Player);
     }
 

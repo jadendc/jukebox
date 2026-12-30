@@ -45,11 +45,11 @@ const IDLE_MS: u64 = 60_000;
 /// Never ask again sooner than this.
 const SOONEST_MS: u64 = 2000;
 /// Commands that must not overtake one another on the way to Spotify.
-const ORDERED: [&str; 6] = ["seek", "volume", "shuffle", "repeat", "move", "skip"];
+const ORDERED: [&str; 6] = ["seek", "volume", "shuffle", "repeat", "move", "jump"];
 /// Commands after which a seek from before no longer counts. But for the first two, which set it
 /// themselves, neither does a play or pause.
 const MOVES: [&str; 10] = [
-    "play", "pause", "next", "previous", "start", "songs", "liked", "skip", "transfer", "device",
+    "play", "pause", "next", "previous", "start", "songs", "liked", "jump", "transfer", "device",
 ];
 const ACCENT: &str = "#f5a623";
 
@@ -400,12 +400,9 @@ impl Spotify {
         }
     }
 
-    /// Plays `uri`, the `shown`th of what plays next, by skipping to it. Starting it would leave
-    /// the queue.
-    fn skip_to(&mut self, shown: usize, uri: &str) {
-        if self.allows("next") {
-            self.start(&["skip", &shown.to_string(), uri]);
-        }
+    /// Plays the first of `uris`, songs of what plays next, with the others after it.
+    fn jump_to(&mut self, uris: &[&str]) {
+        self.start(&["jump", &uris.join(",")]);
     }
 
     fn playing(&self) -> bool {
