@@ -1,6 +1,7 @@
 //! Home: what was played lately, the top artists and songs, and the playlists, as tiles.
 
 use super::{
+    chrome::credits_on_tabs,
     sidebar::{about, liked},
     Spotify, View,
 };
@@ -121,14 +122,20 @@ impl Spotify {
     /// rest may be scrolled.
     fn home_shown(&self, (wide, height): (u16, u16)) -> (Vec<(u16, Item)>, u16) {
         let (items, lines) = place(wide, self.home_parts());
-        let last = lines.saturating_sub(height.saturating_sub(FROM));
+        let room = height.saturating_sub(FROM + Self::credit_rows(wide));
+        let last = lines.saturating_sub(room);
         let top = self.screen.browse.home_top.min(last);
         let shown = items.into_iter().filter_map(|item| {
             let y = FROM + item.y.checked_sub(top)?;
             let takes = if item.tile.is_some() { tall().0 } else { 1 };
-            (y + takes <= height).then_some((y, item))
+            (y + takes <= height - Self::credit_rows(wide)).then_some((y, item))
         });
         (shown.collect(), last)
+    }
+
+    /// The line at the bottom that says where all this comes from, where the tabs have no room.
+    fn credit_rows(wide: u16) -> u16 {
+        u16::from(!credits_on_tabs(wide))
     }
 
     /// The addresses of the covers that Home shows.
@@ -141,6 +148,10 @@ impl Spotify {
     pub(super) fn draw_home(&self, frame: &mut Frame) {
         self.draw_tabs(frame);
         let dim = Style::plain().dim();
+        if Self::credit_rows(frame.width) > 0 {
+            let y = frame.height.saturating_sub(1);
+            frame.print_styled(3, y, "Content from Spotify", dim.clone());
+        }
         let (shown, _) = self.home_shown((frame.width, frame.height));
         if shown.is_empty() {
             frame.print_styled(3, FROM, "Loading your library…", dim);

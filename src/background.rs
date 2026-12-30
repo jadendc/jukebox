@@ -77,6 +77,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
         ["hearts", ref uris @ ..] => hearts::fetch(uris),
         ["queue-many", uris] => queue_many(uris),
         ["thumbs", ref urls @ ..] => thumbs::fetch(urls),
+        ["top-cover", url] => cover::fetch_top(url),
         ["queued"] => drain(),
         [HERE, ref command @ ..] => return play_here(command, turn),
         ["sleep"] => sleep::run(),

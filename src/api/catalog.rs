@@ -725,6 +725,7 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             let mut page = search_page(&body, offset);
             if *tab == Tab::All && offset == 0 {
                 super::top::lead(&mut page.rows, query);
+                super::top::sharpen(&mut page.rows, &body);
             }
             Ok(page)
         }

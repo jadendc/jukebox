@@ -68,11 +68,13 @@ impl Spotify {
     /// With bigger targets, a row of one line has an empty one that is its own.
     fn row_lines(&self, listing: &Listing, rows: &[usize], n: usize) -> (u16, u16) {
         let (own, after) = self.row_itself(listing, rows, n);
-        (own + u16::from(self.is_top(listing, rows, n)), after)
+        let above = self.above(listing, rows, n);
+        self.card_lines(listing, rows, n)
+            .map_or((own + above, after), |card| (card + above, 0))
     }
 
     /// Whether the row is the top result of a search, which has a line above it that says so.
-    fn is_top(&self, listing: &Listing, rows: &[usize], n: usize) -> bool {
+    pub(super) fn is_top(&self, listing: &Listing, rows: &[usize], n: usize) -> bool {
         let all = matches!(listing.source, Some(Source::Search { tab: Tab::All, .. }));
         all && rows[n] == 0 && !self.screen.reordered()
     }
@@ -125,7 +127,9 @@ impl Spotify {
             let rows = visible(listing, &self.screen);
             let page = self.page_of(listing, &rows);
             let shown = self.screen.list.visible(rows.len(), page);
-            urls.extend(shown.map(|at| listing.rows[rows[at]].image.as_str()));
+            // The card has a cover of its own.
+            let small = shown.filter(|&at| !self.is_card(listing, &rows, at));
+            urls.extend(small.map(|at| listing.rows[rows[at]].image.as_str()));
         }
         urls
     }
@@ -415,17 +419,9 @@ impl Spotify {
             let (own, after) = self.row_lines(&listing, &rows, at);
             below += own + after;
             let found = &listing.rows[rows[at]];
-            let top = u16::from(self.is_top(&listing, &rows, at));
-            if top > 0 {
-                line(
-                    frame,
-                    3,
-                    row,
-                    "Top result",
-                    Style::plain().fg(accent()).bold(),
-                );
-            }
-            let row = row + top;
+            let above = self.above(&listing, &rows, at);
+            self.draw_above(frame, row, (&listing, &rows, at));
+            let row = row + above;
             let mark = self.row_mark(found, playing);
             // A pin is marked, but its row stays as the others.
             let plays = mark == Some("▸");
@@ -447,6 +443,10 @@ impl Spotify {
             if selects && found.uri.starts_with("spotify:") && marks(None).1 == "⋯" {
                 let x = frame.width.saturating_sub(1);
                 frame.print_styled(x, row, "⋯", Style::plain().fg(accent()));
+            }
+            if self.is_card(&listing, &rows, at) {
+                self.draw_card(frame, row, found, (selects, plays));
+                continue;
             }
             let cover = covers.as_ref().filter(|_| !found.kind.is_empty());
             let plan = plan
@@ -479,7 +479,7 @@ impl Spotify {
                     quiet_fill().fg(accent())
                 };
                 // Without the empty line that may be the row's own.
-                for y in row..row + tall.min(own - top) {
+                for y in row..row + tall.min(own - above) {
                     table::bar(frame, y, &fill, selects, cover.is_some(), end);
                 }
             }
@@ -706,7 +706,8 @@ impl Spotify {
         let shown = self.screen.list.visible(rows.len(), page);
         shown.enumerate().find_map(|(place, n)| {
             let (own, after) = self.row_lines(listing, rows, n);
-            let hit = (top..top + own).contains(&y).then_some((place, n, top));
+            let from = top + self.dead_lines(listing, rows, n);
+            let hit = (from..top + own).contains(&y).then_some((place, n, top));
             top += own + after;
             hit
         })
@@ -727,11 +728,14 @@ impl Spotify {
             return true;
         }
         let found = &listing.rows[rows[n]];
-        if self.row_height() < 2 || !found.album_uri.starts_with("spotify:album:") {
+        if self.row_height() < 2
+            || self.is_card(listing, rows, n)
+            || !found.album_uri.starts_with("spotify:album:")
+        {
             return false;
         }
         // Where the album is: in its column of the first line, or else in the second line.
-        let first = top + u16::from(self.is_top(listing, rows, n));
+        let first = top + self.above(listing, rows, n);
         let (line, from, room) = if table::on() {
             let plan = self.plan(listing, self.body().0);
             let Some(&(_, from, room)) = plan.iter().find(|one| one.0 == table::Col::Album) else {
