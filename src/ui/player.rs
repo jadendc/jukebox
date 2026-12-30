@@ -617,7 +617,7 @@ mod tests {
         let mut playback = song();
         playback.image = "url".to_owned();
         let pane = with(playback);
-        let cover = serde_json::json!({ "url": "url", "pixels": vec![[0, 0, 0]; 32 * 32] });
+        let cover = serde_json::json!({ "url": "url", "pixels": "A".repeat(32 * 32 * 4) });
         assert!(store::write(&store::path("cover.json"), &cover).is_ok());
         assert!(testing::screen(&pane).contains('▀'));
         assert!(!drawn(&pane, 60, 24).iter().any(|(_, _, t)| t.contains('▀')));
