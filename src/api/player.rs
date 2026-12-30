@@ -1,5 +1,6 @@
 //! What is playing, and the commands that change it.
 
+use super::catalog::year;
 use super::{clean, send, Error, API};
 use crate::{auth, cover};
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,9 @@ pub(crate) struct Playback {
     pub(crate) device_id: String,
     pub(crate) uri: String,
     pub(crate) album: String,
+    /// When the album came out. Soloist doesn't say.
+    #[serde(default)]
+    pub(crate) year: Option<u16>,
     #[serde(default)]
     pub(crate) album_uri: String,
     /// The first artist. Empty for an episode.
@@ -101,6 +105,7 @@ fn parse(body: &Value) -> Option<Playback> {
         device_id: text(&body["device"]["id"]),
         uri: text(&item["uri"]),
         album: text(&item["album"]["name"]),
+        year: year(&item["album"]),
         album_uri: text(&item["album"]["uri"]),
         artist_uri: text(&item["artists"][0]["uri"]),
         volume: body["device"]["volume_percent"]

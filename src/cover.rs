@@ -20,6 +20,8 @@ use std::{
 pub(crate) const COLUMNS: u16 = 32;
 /// Pixels down, two to a row. Cells are about twice as tall as wide, so the cover stays square.
 const PIXELS: u16 = COLUMNS;
+/// Columns of the small cover, which has half as many rows.
+pub(crate) const TINY: u16 = 4;
 /// Red, green and blue for each pixel.
 const BYTES: usize = COLUMNS as usize * PIXELS as usize * 3;
 /// Where Spotify keeps its pictures. Nothing else is fetched.
@@ -97,7 +99,6 @@ impl Cover {
             );
             frame.print(x, y, vec![Span::raw(marker)]);
         }
-        let color = |pixel: &[u8; 3]| format!("#{:02x}{:02x}{:02x}", pixel[0], pixel[1], pixel[2]);
         let across = usize::from(COLUMNS) * 3;
         for (row, pair) in (y..).zip(rgb.chunks_exact(across * 2)) {
             let (top, bottom) = pair.split_at(across);
@@ -108,7 +109,7 @@ impl Cover {
                 .chunk_by(|one, next| one == next)
                 .map(|run| {
                     let (top, bottom) = run[0];
-                    let style = Style::plain().fg(color(top)).bg(color(bottom));
+                    let style = Style::plain().fg(color(*top)).bg(color(*bottom));
                     Span::styled("▀".repeat(run.len()), style)
                 })
                 .collect();
@@ -116,10 +117,47 @@ impl Cover {
         }
     }
 
+    /// Draws the cover `TINY` cells wide, always with characters.
+    pub(crate) fn draw_tiny(&self, frame: &mut Frame, x: u16, y: u16) {
+        let rgb = self.rgb();
+        if rgb.len() != BYTES {
+            return;
+        }
+        // Stored pixels along the side of one small one.
+        let side = usize::from(COLUMNS / TINY);
+        let mean = |left: usize, top: usize| {
+            let mut sum = [0_usize; 3];
+            for down in top * side..(top + 1) * side {
+                let from = (down * usize::from(COLUMNS) + left * side) * 3;
+                for pixel in rgb[from..from + side * 3].as_chunks::<3>().0 {
+                    for (sum, &byte) in sum.iter_mut().zip(pixel) {
+                        *sum += usize::from(byte);
+                    }
+                }
+            }
+            sum.map(|sum| u8::try_from(sum / (side * side)).unwrap_or(u8::MAX))
+        };
+        for (row, y) in (y..).take(usize::from(TINY / 2)).enumerate() {
+            let cells = 0..usize::from(TINY);
+            let spans: Vec<Span> = cells
+                .map(|column| {
+                    let top = color(mean(column, row * 2));
+                    let bottom = color(mean(column, row * 2 + 1));
+                    Span::styled("▀", Style::plain().fg(top).bg(bottom))
+                })
+                .collect();
+            frame.print(x, y, spans);
+        }
+    }
+
     /// The bytes of the pixels. None if the file was not as expected.
     fn rgb(&self) -> Vec<u8> {
         STANDARD.decode(&self.pixels).unwrap_or_default()
     }
+}
+
+fn color([red, green, blue]: [u8; 3]) -> String {
+    format!("#{red:02x}{green:02x}{blue:02x}")
 }
 
 /// Writes the picture at its full size, for Rex to show. Says whether it did.

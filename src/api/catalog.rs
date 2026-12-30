@@ -175,7 +175,7 @@ fn text(value: &Value) -> String {
 }
 
 /// The year of a `release_date` such as `1997-05-21`.
-fn year(item: &Value) -> Option<u16> {
+pub(super) fn year(item: &Value) -> Option<u16> {
     item["release_date"].as_str()?.get(..4)?.parse().ok()
 }
 

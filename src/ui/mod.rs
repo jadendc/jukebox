@@ -5,6 +5,7 @@
 #![allow(clippy::redundant_pub_crate)]
 
 mod actions;
+mod chrome;
 mod columns;
 mod edit;
 mod help;
@@ -544,6 +545,12 @@ impl RexBlock for Spotify {
         {
             self.disarm();
         }
+        let in_bar = self.screen.view == View::List
+            && !matches!(self.screen.mode, Mode::Edit(_))
+            && self.click_now_bar(&event);
+        if in_bar || self.click_tabs(&event) {
+            return;
+        }
         match self.screen.view {
             View::Player => self.player_mouse(&event),
             View::List if self.click_list_footer(&event) => {}
@@ -599,8 +606,8 @@ mod tests {
     #[test]
     fn a_play_or_pause_keeps_its_button() {
         for (before, key, no, button) in [
-            (true, "pause", "resuming", "[ play"),
-            (false, "play", "pausing", "[ pause"),
+            (true, "pause", "resuming", "▸  "),
+            (false, "play", "pausing", "▮▮"),
         ] {
             let mut pane = testing::pane();
             pane.screen.player = Some(Player::App);

@@ -1,23 +1,25 @@
 //! The view of what is playing.
 //!
 //! ```text
-//! cover  status
+//! tabs
 //! cover  title
 //! cover  artist
-//! cover  progress bar     BAR_ROW
-//! cover
-//! cover  buttons          BUTTON_ROW
-//! cover  shuffle, repeat
-//! cover  device           DEVICE_ROW
-//! cover  sleep timer
-//! cover  tabs             TAB_ROW
+//! cover  album · year
+//! cover  progress bar
+//! cover  buttons, lyrics
+//! cover  shuffle, repeat, volume
+//! cover  device, sleep timer
 //! cover  problem or note
-//! cover  help and link    FOOTER_ROW
+//!        help and link, on the last line
 //! ```
 //!
-//! What Spotify disallows is left out, and its key and click do nothing.
+//! A short pane leaves out the empty rows, and then what doesn't fit. What Spotify disallows is left
+//! out, and its key and click do nothing.
 
-use super::{line, wrap, Spotify, View, ACCENT};
+use super::{
+    chrome::{accent_fill, clicked, draw_transport, progress_spans, quiet_fill, transport},
+    line, wrap, Spotify, View, ACCENT,
+};
 use crate::{
     api::{Playback, Source},
     cover::{self, Cover},
@@ -25,19 +27,48 @@ use crate::{
     state::Report,
     store::{self, now_ms},
 };
-use rexkit_block::{
-    widgets::{bar, width},
-    Frame, MouseEvent, MouseKind, Span, Style,
-};
+use rexkit_block::{widgets::width, Frame, MouseEvent, MouseKind, Style};
 use std::io;
 
-const BAR_ROW: u16 = 4;
-const BUTTON_ROW: u16 = 6;
-const DEVICE_ROW: u16 = 8;
-const TAB_ROW: u16 = 10;
-const FOOTER_ROW: u16 = 12;
-/// The first row below the cover.
-const UNDER_COVER: u16 = cover::COLUMNS / 2 + 2;
+/// Where the parts of the player are. The artist and album are under the title, and the sleep timer
+/// under the device.
+#[derive(Clone, Copy)]
+struct Rows {
+    title: u16,
+    bar: u16,
+    buttons: u16,
+    modes: u16,
+    device: u16,
+    note: u16,
+}
+
+/// The first height with room for empty rows between the parts.
+const TALL: u16 = 20;
+
+const fn rows(height: u16) -> Rows {
+    if height >= TALL {
+        Rows {
+            title: 3,
+            bar: 7,
+            buttons: 9,
+            modes: 11,
+            device: 13,
+            note: 16,
+        }
+    } else {
+        Rows {
+            title: 2,
+            bar: 5,
+            buttons: 6,
+            modes: 7,
+            device: 8,
+            note: 10,
+        }
+    }
+}
+
+/// The first row below the cover of a tall pane, with one empty.
+const UNDER_COVER: u16 = cover::COLUMNS / 2 + 4;
 /// The cover only shows when the pane is this wide.
 const COVER_FROM_WIDTH: u16 = 80;
 const SEEK_MS: u64 = 10_000;
@@ -46,37 +77,6 @@ const SPEECH_SEEK_MS: u64 = 15_000;
 /// Time before looking for the app again, if the last search said nothing.
 const DETECT_MS: u64 = 30_000;
 const VOLUME_STEP: i8 = 10;
-/// The tabs, each with its column, counted from where the player starts.
-const TABS: [(u16, &str, &str); 4] = [
-    (3, "[/ find]", "/"),
-    (12, "[b library]", "b"),
-    (24, "[q queue]", "q"),
-    (34, "[l lyrics]", "l"),
-];
-
-/// The buttons, each with its column and the command that it runs.
-const fn buttons(playing: bool) -> [(u16, &'static str, &'static str); 3] {
-    let (middle, command) = if playing {
-        ("[ pause ]", "pause")
-    } else {
-        ("[ play  ]", "play")
-    };
-    [
-        (3, "[ prev ]", "previous"),
-        (13, middle, command),
-        (24, "[ next ]", "next"),
-    ]
-}
-
-/// Which of the buttons or tabs is at `column`.
-fn clicked<T: Copy>(row: &[(u16, &str, T)], column: u16) -> Option<T> {
-    row.iter()
-        .find(|(x, label, _)| {
-            (usize::from(*x)..usize::from(*x) + width(label)).contains(&usize::from(column))
-        })
-        .map(|&(_, _, what)| what)
-}
-
 /// How far right the cover pushes everything else.
 const fn indent(pane_width: u16) -> u16 {
     if pane_width >= COVER_FROM_WIDTH {
@@ -86,7 +86,7 @@ const fn indent(pane_width: u16) -> u16 {
     }
 }
 
-fn clock(ms: u64) -> String {
+pub(super) fn clock(ms: u64) -> String {
     format!("{}:{:02}", ms / 60_000, ms / 1000 % 60)
 }
 
@@ -105,7 +105,7 @@ fn disallows(playback: &Playback, what: &str) -> bool {
 }
 
 /// Whether the button or key for `command` does anything.
-fn allowed(playback: &Playback, command: &str) -> bool {
+pub(super) fn allowed(playback: &Playback, command: &str) -> bool {
     let what = match command {
         "play" => "resuming",
         "pause" => "pausing",
@@ -156,125 +156,189 @@ fn quality(playback: &Playback) -> Option<String> {
     })
 }
 
-/// The links under the player, each with its column and the key that does the same.
+/// The links on the last line, each with its column and the key that does the same.
 fn footer(installed: bool) -> [(u16, String, &'static str); 2] {
     [
-        (3, "[? help]".to_owned(), "?"),
-        (13, format!("[{}]", desktop::label(installed)), ""),
+        (3, "? help".to_owned(), "?"),
+        (11, format!("[{}]", desktop::label(installed)), ""),
     ]
 }
 
+/// Whether the buttons are the small ones, so that the link to the lyrics still fits beside them.
+const fn compact(pane_width: u16) -> bool {
+    pane_width - indent(pane_width) < 36
+}
+
+/// The buttons of a pane this wide, and after them the one for the lyrics.
+const fn buttons(pane_width: u16, playing: bool) -> [(u16, &'static str, &'static str); 4] {
+    let small = compact(pane_width);
+    let [previous, middle, next] = transport(3, playing, small);
+    let lyrics = if small { 19 } else { 25 };
+    [previous, middle, next, (lyrics, " lyrics ", "l")]
+}
+
+/// Shuffle and repeat, each with its column, key and whether it is on. What is disallowed is left
+/// out.
+fn modes(playback: &Playback) -> Vec<(u16, &'static str, (&'static str, bool))> {
+    let repeat = match playback.repeat.as_str() {
+        "context" => (" repeat all ", ("x", true)),
+        "track" => (" repeat one ", ("x", true)),
+        _ => (" repeat ", ("x", false)),
+    };
+    let shuffle = (" shuffle ", ("s", playback.shuffle));
+    let mut x = 3;
+    [
+        (!disallows(playback, "toggling_shuffle")).then_some(shuffle),
+        repeats(playback).then_some(repeat),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|(label, what)| {
+        let at = x;
+        // No label is near the limits of `u16`.
+        x += u16::try_from(width(label)).unwrap_or(0) + 1;
+        (at, label, what)
+    })
+    .collect()
+}
+
+/// A small bar and the number, or only the number where that is all that fits.
+fn volume_text(volume: u8, room: usize) -> Option<String> {
+    let full = usize::from(volume.min(100).div_ceil(20));
+    let number = format!("{volume}%");
+    let whole = format!("{}{} {number}", "▮".repeat(full), "▯".repeat(5 - full));
+    [whole, number].into_iter().find(|text| width(text) <= room)
+}
+
+/// The device, and how good the sound is.
+fn device_text(playback: &Playback) -> String {
+    let device = format!("on {}", playback.device);
+    match quality(playback) {
+        Some(quality) => format!("{device} · {quality}"),
+        None => device,
+    }
+}
+
+/// What a key just did, or else what went wrong, and where it goes.
+struct Message<'a> {
+    x: u16,
+    y: u16,
+    first: &'a str,
+    rest: &'a str,
+}
+
 impl Spotify {
+    fn message(&self, (pane, height): (u16, u16)) -> Option<Message<'_>> {
+        let text = self.report.note.as_ref().or(self.report.problem.as_ref())?;
+        let indent = indent(pane);
+        let long = width(text) > usize::from(pane.saturating_sub(indent + 4));
+        // A link is only of use whole, so a long one goes below the cover, where there is room.
+        let (x, y) = if long && indent > 0 && height > UNDER_COVER + 2 {
+            (3, UNDER_COVER)
+        } else {
+            (indent + 3, rows(height).note)
+        };
+        let (first, rest) = wrap(text, usize::from(pane.saturating_sub(x + 1)));
+        // In a short pane it moves up, over the links if it has to.
+        let taken = if rest.is_empty() { 1 } else { 2 };
+        let y = y.min(height.saturating_sub(taken)).max(1);
+        Some(Message { x, y, first, rest })
+    }
+
+    /// The first row that the player may not use: the links', or a message's in a short pane.
+    fn controls_end(&self, size: (u16, u16)) -> u16 {
+        let links = size.1.saturating_sub(1);
+        let beside = indent(size.0) + 3;
+        match self.message(size) {
+            Some(message) if message.x == beside => message.y.min(links),
+            _ => links,
+        }
+    }
+
+    /// Whether a message is where the links are.
+    fn links_covered(&self, size: (u16, u16)) -> bool {
+        self.message(size).is_some_and(|message| {
+            let after = message.y + if message.rest.is_empty() { 1 } else { 2 };
+            (message.y..after).contains(&size.1.saturating_sub(1))
+        })
+    }
+
     pub(super) fn draw_player(&self, frame: &mut Frame) {
         let dim = Style::plain().dim();
         let indent = indent(frame.width);
         let left = indent + 3;
+        let size = (frame.width, frame.height);
+        let rows = rows(frame.height);
+        let end = self.controls_end(size);
 
-        for (x, label, _) in TABS {
-            frame.print_styled(indent + x, TAB_ROW, label, dim.clone());
-        }
-        if !self.draw_message(frame) {
-            for (x, label, _) in footer(self.installed()) {
-                frame.print_styled(indent + x, FOOTER_ROW, label, dim.clone());
+        self.draw_tabs(frame);
+        if let Some(message) = self.message(size) {
+            line(frame, message.x, message.y, message.first, dim.clone());
+            if !message.rest.is_empty() {
+                line(frame, message.x, message.y + 1, message.rest, dim.clone());
             }
         }
+        if !self.links_covered(size) {
+            for (x, label, _) in footer(self.installed()) {
+                line(
+                    frame,
+                    indent + x,
+                    frame.height.saturating_sub(1),
+                    &label,
+                    dim.clone(),
+                );
+            }
+        }
+        let text = |frame: &mut Frame, y: u16, text: &str, style: Style| {
+            if y < end {
+                line(frame, left, y, text, style);
+            }
+        };
         if let Some(minutes) = sleep::minutes_left(now_ms()) {
-            let text = format!("sleep {minutes}m");
-            line(frame, left, DEVICE_ROW + 1, &text, dim.clone());
+            let sleeps = format!("sleep {minutes}m");
+            text(frame, rows.device + 1, &sleeps, dim.clone());
         }
 
+        let title = rows.title;
         let Some(playback) = &self.report.playback else {
-            line(frame, left, 2, "Nothing is playing.", Style::plain().bold());
-            line(
-                frame,
-                left,
-                3,
-                "Start something in Spotify, or press / to search.",
-                dim.clone(),
-            );
-            line(frame, left, 4, "o opens Spotify.", dim);
+            text(frame, title, "Nothing is playing.", Style::plain().bold());
+            let how = "Start something in Spotify, or press / to search.";
+            text(frame, title + 1, how, dim.clone());
+            text(frame, title + 2, "o opens Spotify.", dim);
             return;
         };
         if indent > 0 {
             let cover = Cover::load();
             // The kept cover may still be that of the song before.
             if cover.url == playback.image {
-                cover.draw(frame, 3, 1, self.shows_pictures);
+                cover.draw(frame, 3, rows.title, self.shows_pictures);
             }
         }
-        let status = if playback.playing {
-            "NOW PLAYING"
-        } else {
-            "PAUSED"
-        };
-        line(
-            frame,
-            left,
-            1,
-            &format!("{status} · Content from Spotify"),
-            Style::plain().fg(ACCENT),
-        );
         let saved = self.report.saved.as_ref();
         let heart = if saved.is_some_and(|(uri, saved)| *saved && *uri == playback.uri) {
             " ♥"
         } else {
             ""
         };
-        line(
-            frame,
-            left,
-            2,
-            &format!("{}{heart}", playback.title),
-            Style::plain().bold(),
-        );
-        line(frame, left, 3, &playback.artist, dim.clone());
-        self.draw_progress(frame, left, playback);
-        for (x, label, command) in buttons(playback.playing) {
-            if allowed(playback, command) {
-                frame.print_styled(indent + x, BUTTON_ROW, label, Style::plain().fg(ACCENT));
-            }
+        let named = format!("{}{heart}", playback.title);
+        text(frame, title, &named, Style::plain().bold());
+        text(frame, title + 1, &playback.artist, Style::plain());
+        let year = playback.year.map(|year| format!(" · {year}"));
+        let album = playback.album.clone() + year.as_deref().unwrap_or_default();
+        text(frame, title + 2, &album, dim.clone());
+        text(frame, rows.device, &device_text(playback), dim);
+        if rows.bar < end {
+            self.draw_progress(frame, left, rows.bar, playback);
         }
-        let shuffle = if playback.shuffle { "on" } else { "off" };
-        let modes = [
-            (!disallows(playback, "toggling_shuffle")).then(|| format!("shuffle {shuffle}")),
-            repeats(playback).then(|| format!("repeat {}", playback.repeat)),
-            playback.volume.map(|volume| format!("volume {volume}%")),
-        ];
-        let modes: Vec<String> = modes.into_iter().flatten().collect();
-        line(frame, left, BUTTON_ROW + 1, &modes.join(" · "), dim.clone());
-        let device = [
-            Some(format!("on {}", playback.device)),
-            quality(playback),
-            (!disallows(playback, "transferring_playback")).then(|| "d devices".to_owned()),
-        ];
-        let device: Vec<String> = device.into_iter().flatten().collect();
-        line(frame, left, DEVICE_ROW, &device.join(" · "), dim);
-    }
-
-    /// What a key just did, or else what went wrong. `true` if it covers the links.
-    fn draw_message(&self, frame: &mut Frame) -> bool {
-        let message = self.report.note.as_ref().or(self.report.problem.as_ref());
-        let Some(message) = message else {
-            return false;
-        };
-        let indent = indent(frame.width);
-        let long = width(message) > usize::from(frame.width.saturating_sub(indent + 4));
-        // A link is only of use whole, so a long one goes below the cover or the links, where
-        // there is room. A short pane has neither, and it covers the links.
-        let (x, y) = if long && indent > 0 && frame.height > UNDER_COVER + 1 {
-            (3, UNDER_COVER)
-        } else if long && frame.height > FOOTER_ROW + 2 {
-            (indent + 3, FOOTER_ROW + 1)
-        } else {
-            (indent + 3, TAB_ROW + 1)
-        };
-        let (first, rest) = wrap(message, usize::from(frame.width.saturating_sub(x + 1)));
-        line(frame, x, y, first, Style::plain().dim());
-        if rest.is_empty() {
-            return false;
+        if rows.buttons < end {
+            let [previous, middle, next, lyrics] = buttons(frame.width, playback.playing);
+            let three = [previous, middle, next];
+            draw_transport(frame, indent, rows.buttons, three, playback);
+            frame.print_styled(indent + lyrics.0, rows.buttons, lyrics.1, quiet_fill());
         }
-        line(frame, x, y + 1, rest, Style::plain().dim());
-        y + 1 == FOOTER_ROW
+        if rows.modes < end {
+            draw_modes(frame, rows.modes, playback);
+        }
     }
 
     /// Takes away what the last key said.
@@ -315,19 +379,14 @@ impl Spotify {
         }
     }
 
-    fn draw_progress(&self, frame: &mut Frame, left: u16, playback: &Playback) {
-        let dim = Style::plain().dim();
+    fn draw_progress(&self, frame: &mut Frame, left: u16, y: u16, playback: &Playback) {
         let progress = self.report.progress_ms(now_ms());
-        #[allow(clippy::cast_precision_loss)]
-        let ratio = progress as f64 / playback.duration_ms.max(1) as f64;
         let (_, length) = bar_place(progress, playback.duration_ms, frame.width);
-        let mut spans = vec![Span::styled(format!("{} ", clock(progress)), dim.clone())];
-        spans.extend(bar(ratio, usize::from(length), Style::plain().fg(ACCENT)));
-        spans.push(Span::styled(
-            format!(" {}", clock(playback.duration_ms)),
-            dim,
-        ));
-        frame.print(left, BAR_ROW, spans);
+        frame.print(
+            left,
+            y,
+            progress_spans(progress, playback.duration_ms, length),
+        );
     }
 
     pub(super) fn player_key(&mut self, key: &str) {
@@ -387,22 +446,34 @@ impl Spotify {
         let Some(column) = event.x.checked_sub(indent(self.size.0)) else {
             return;
         };
-        match event.y {
-            BAR_ROW => self.click_bar(column),
-            BUTTON_ROW => {
-                if let Some(command) = clicked(&buttons(self.playing()), column) {
-                    self.command(command);
-                }
+        let rows = rows(self.size.1);
+        if event.y == self.size.1.saturating_sub(1) {
+            if !self.links_covered(self.size) {
+                self.click_footer(column);
             }
-            DEVICE_ROW => self.player_key("d"),
-            FOOTER_ROW => self.click_footer(column),
-            TAB_ROW => {
-                // A tab does what its key does.
-                if let Some(key) = clicked(&TABS, column) {
-                    self.player_key(key);
-                }
+            return;
+        }
+        let Some(playback) = &self.report.playback else {
+            return;
+        };
+        if event.y >= self.controls_end(self.size) {
+        } else if event.y == rows.bar {
+            self.click_bar(column);
+        } else if event.y == rows.buttons {
+            match clicked(&buttons(self.size.0, playback.playing), column) {
+                Some("l") => self.player_key("l"),
+                Some(command) => self.command(command),
+                None => {}
             }
-            _ => {}
+        } else if event.y == rows.modes {
+            if let Some((key, _)) = clicked(&modes(playback), column) {
+                self.player_key(key);
+            }
+        } else if event.y == rows.device {
+            let name = 3..3 + width(&device_text(playback));
+            if name.contains(&usize::from(column)) {
+                self.player_key("d");
+            }
         }
     }
 
@@ -521,6 +592,24 @@ impl Spotify {
     }
 }
 
+fn draw_modes(frame: &mut Frame, y: u16, playback: &Playback) {
+    let indent = indent(frame.width);
+    let mut after = 3;
+    for (x, label, (_, on)) in modes(playback) {
+        let style = if on {
+            accent_fill()
+        } else {
+            Style::plain().dim()
+        };
+        frame.print_styled(indent + x, y, label, style);
+        after = x + u16::try_from(width(label)).unwrap_or(0) + 1;
+    }
+    let room = usize::from((frame.width - indent).saturating_sub(after + 2));
+    if let Some(text) = playback.volume.and_then(|volume| volume_text(volume, room)) {
+        frame.print_styled(indent + after + 1, y, text, Style::plain().fg(ACCENT));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -596,15 +685,16 @@ mod tests {
         let mut pane = with(song());
         let screen = testing::screen(&pane);
         for text in [
-            "NOW PLAYING · Content from Spotify",
+            "Content from Spotify",
             "Title",
             "Tyler, The Creator, Other",
+            "Album",
             "0:50",
             "3:20",
-            "[ pause ]",
-            "shuffle off · repeat off · volume 50%",
-            "on PC · d devices",
-            "[? help]",
+            "▮▮",
+            " shuffle \n repeat \n▮▮▮▯▯ 50%",
+            "on PC",
+            "? help",
             "[GET SPOTIFY FREE]",
         ] {
             assert!(screen.contains(text), "{text}");
@@ -618,7 +708,7 @@ mod tests {
             now.shuffle = true;
         }
         let screen = testing::screen(&pane);
-        for text in ["PAUSED", "Title ♥", "sleep 15m", "shuffle on", "Oops."] {
+        for text in ["▸", "Title ♥", "sleep 15m", "Oops."] {
             assert!(screen.contains(text), "{text}");
         }
     }
@@ -639,12 +729,13 @@ mod tests {
         let mut pane = testing::pane();
         let screen = testing::screen(&pane);
         assert!(screen.contains("Nothing is playing."));
-        assert!(screen.contains("[? help]"));
+        assert!(screen.contains("? help"));
         press(
             &mut pane,
             &["Left", "s", "x", "y", "a", "t", "f", "Up", "o"],
         );
-        click(&mut pane, 8, BAR_ROW);
+        click(&mut pane, 8, rows(24).bar);
+        click(&mut pane, 3, rows(24).buttons);
         assert_eq!(sent(), Vec::<String>::new());
         assert_eq!(testing::opened(), ["https://open.spotify.com"]);
     }
@@ -660,7 +751,7 @@ mod tests {
         playback.device = soloist::NAME.to_owned();
         assert_eq!(quality(&playback).as_deref(), Some("hi res 24-bit"));
         let pane = with(playback.clone());
-        assert!(testing::screen(&pane).contains("on Rex · hi res 24-bit · d devices"));
+        assert!(testing::screen(&pane).contains("on Rex · hi res 24-bit"));
         playback.quality = Some(Quality {
             tier: "high".to_owned(),
             bit_depth: None,
@@ -735,29 +826,63 @@ mod tests {
     #[test]
     fn clicks_do_what_the_keys_do() {
         let mut pane = with(song());
-        click(&mut pane, 24, BUTTON_ROW);
-        click(&mut pane, 12, BUTTON_ROW);
+        let at = rows(24);
+        click(&mut pane, 17, at.buttons);
+        click(&mut pane, 10, at.buttons);
         let (start, length) = bar_place(50_000, 200_000, 80);
-        click(&mut pane, start + length / 2, BAR_ROW);
-        click(&mut pane, 1, BAR_ROW);
+        click(&mut pane, start + length / 2, at.bar);
+        click(&mut pane, 1, at.bar);
+        click(&mut pane, 3, at.modes);
+        click(&mut pane, 13, at.modes);
         let sent = sent();
-        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert_eq!(sent.len(), 5, "{sent:?}");
         // On the cover, on nothing, and not a press.
-        pane.on_mouse(testing::mouse(MouseKind::Down, 1, BUTTON_ROW));
-        click(&mut pane, 1, 0);
-        pane.on_mouse(testing::mouse(MouseKind::Up, 40, TAB_ROW));
-        click(&mut pane, 12, FOOTER_ROW);
+        pane.on_mouse(testing::mouse(MouseKind::Down, 1, at.buttons));
+        click(&mut pane, 1, at.title);
+        click(&mut pane, 9, at.device);
+        pane.on_mouse(testing::mouse(MouseKind::Up, 40, at.buttons));
+        click(&mut pane, 10, 23);
         assert_eq!(testing::opened(), Vec::<String>::new());
-        click(&mut pane, 13, FOOTER_ROW);
+        assert_eq!(pane.screen.view, View::Player);
+        click(&mut pane, 11, 23);
         assert_eq!(testing::opened(), ["https://www.spotify.com/download"]);
-        click(&mut pane, 3, FOOTER_ROW);
+        click(&mut pane, 3, 23);
         assert!(pane.screen.help);
         pane.screen.help = false;
-        click(&mut pane, 3, DEVICE_ROW);
+        click(&mut pane, 3, at.device);
         assert_eq!(pane.screen.view, View::List);
         pane.show(View::Player);
-        click(&mut pane, 34, TAB_ROW);
+        click(&mut pane, 25, at.buttons);
         assert_eq!(pane.screen.view, View::Lyrics);
+    }
+
+    #[test]
+    fn a_short_pane_has_its_buttons_higher_and_smaller_in_a_narrow_one() {
+        for (columns, height) in [(80, 14), (30, 24), (30, 12)] {
+            let mut pane = with(song());
+            pane.on_resize(columns, height);
+            let y = rows(height).buttons;
+            let before = testing::started().len();
+            for (x, _, _) in buttons(columns, true) {
+                click(&mut pane, x, y);
+                assert!(
+                    drawn(&pane, columns, height)
+                        .iter()
+                        .any(|(row, ..)| *row == y)
+                        || pane.screen.view == View::Lyrics
+                );
+            }
+            assert_eq!(pane.screen.view, View::Lyrics);
+            assert_eq!(testing::started().len(), before + 3);
+        }
+    }
+
+    #[test]
+    fn the_volume_is_a_bar_where_there_is_room() {
+        assert_eq!(volume_text(0, 20).as_deref(), Some("▯▯▯▯▯ 0%"));
+        assert_eq!(volume_text(1, 20).as_deref(), Some("▮▯▯▯▯ 1%"));
+        assert_eq!(volume_text(100, 9).as_deref(), Some("100%"));
+        assert_eq!(volume_text(100, 3), None);
     }
 
     #[test]
@@ -777,19 +902,19 @@ mod tests {
         .to_vec();
         let mut pane = with(playback);
         let screen = testing::screen(&pane);
-        for hidden in ["pause ]", "prev", "next", "shuffle", "repeat", "d devices"] {
+        for hidden in ["▮▮  ", "◂◂", "▸▸", "shuffle", "repeat"] {
             assert!(!screen.contains(hidden), "{hidden}");
         }
-        assert!(screen.contains("volume 50%"));
+        assert!(screen.contains("50%"));
         press(
             &mut pane,
             &["Space", "n", "p", "Left", "Right", "s", "x", "d"],
         );
-        for column in [3, 13, 24] {
-            click(&mut pane, column, BUTTON_ROW);
+        for column in [3, 10, 17] {
+            click(&mut pane, column, rows(24).buttons);
         }
-        click(&mut pane, 20, BAR_ROW);
-        click(&mut pane, 3, DEVICE_ROW);
+        click(&mut pane, 3, rows(24).modes);
+        click(&mut pane, 20, rows(24).bar);
         assert!(pane.on_method("next", serde_json::Value::Null).is_ok());
         assert!(pane.on_method("device", serde_json::Value::Null).is_ok());
         assert_eq!(sent(), Vec::<String>::new());
@@ -802,7 +927,7 @@ mod tests {
         playback.playing = false;
         playback.disallows = vec!["resuming".to_owned()];
         let mut pane = with(playback);
-        assert!(!testing::screen(&pane).contains("[ play"));
+        assert!(!testing::screen(&pane).contains("▸   "));
         press(&mut pane, &["Space"]);
         assert_eq!(sent(), Vec::<String>::new());
     }
@@ -835,7 +960,7 @@ mod tests {
         .is_ok());
         assert!(testing::screen(&pane).contains("[OPEN SPOTIFY]"));
         press(&mut pane, &["o", "r"]);
-        click(&mut pane, 13, FOOTER_ROW);
+        click(&mut pane, 11, 23);
         assert_eq!(testing::opened(), ["spotify:track:1", "spotify:track:1"]);
         assert_eq!(testing::started(), [["poll"]]);
         testing::break_starting();
@@ -871,21 +996,21 @@ mod tests {
             found.map(|(y, x, text)| (y, x, text == note))
         };
         assert_eq!(at(80, 24), Some((UNDER_COVER, 3, true)));
-        assert_eq!(at(79, 24), Some((TAB_ROW + 1, 3, true)));
-        // Two rows, under the links or over them.
+        assert_eq!(at(79, 24), Some((rows(24).note, 3, true)));
+        // Two rows, over the links where there is no room above them.
         for (width, height, row, hidden) in [
-            (60, 24, FOOTER_ROW + 1, false),
-            (80, 14, TAB_ROW + 1, true),
-            (50, 13, TAB_ROW + 1, true),
+            (60, 24, rows(24).note, false),
+            (80, 14, rows(14).note, false),
+            (50, 12, 10, true),
         ] {
             let drawn = drawn(&pane, width, height);
             let shown: String = drawn
                 .iter()
-                .filter(|(y, _, _)| (row..row + 2).contains(y))
+                .filter(|(y, x, _)| (row..row + 2).contains(y) && *x >= indent(width))
                 .map(|(_, _, text)| text.as_str())
                 .collect();
             assert_eq!(shown.replace(' ', ""), note.replace(' ', ""));
-            let links = drawn.iter().any(|(_, _, text)| text == "[? help]");
+            let links = drawn.iter().any(|(_, _, text)| text == "? help");
             assert_eq!(links, !hidden, "{width}x{height}");
         }
     }
@@ -911,12 +1036,11 @@ mod tests {
 
     #[test]
     fn finds_what_was_clicked() {
-        assert_eq!(clicked(&buttons(true), 3), Some("previous"));
-        assert_eq!(clicked(&buttons(true), 13), Some("pause"));
-        assert_eq!(clicked(&buttons(false), 13), Some("play"));
-        assert_eq!(clicked(&buttons(false), 12), None);
-        assert_eq!(clicked(&TABS, 17), Some("b"));
-        assert_eq!(clicked(&TABS, 34), Some("l"));
+        assert_eq!(clicked(&buttons(80, true), 3), Some("previous"));
+        assert_eq!(clicked(&buttons(80, true), 10), Some("pause"));
+        assert_eq!(clicked(&buttons(80, false), 10), Some("play"));
+        assert_eq!(clicked(&buttons(80, false), 9), None);
+        assert_eq!(clicked(&buttons(30, false), 19), Some("l"));
     }
 
     #[test]

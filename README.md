@@ -49,6 +49,8 @@ Run `rexkit-jukebox install` after every update, because it writes the block's f
 
 `?` shows the keys in the block.
 
+Tabs on top lead to what is playing (Now), search, your library and the queue. Click one, or press its key.
+
 ### Player
 
 | Key | What it does |
@@ -71,7 +73,7 @@ Run `rexkit-jukebox install` after every update, because it writes the block's f
 | `l` | Lyrics |
 | `r` | Refresh |
 
-You can also click the buttons, the tabs under them, the progress bar and the device's name.
+You can also click the buttons (lyrics among them), shuffle and repeat, the progress bar and the device's name.
 
 ### Lists
 
@@ -97,6 +99,8 @@ You can also click the buttons, the tabs under them, the progress bar and the de
 
 `space`, `n` and the other playback keys work in the player, not in lists. Go back with `esc` to use them.
 
+While something plays or is paused, a bar under a list shows it, with previous, play or pause and next to click. The row that plays is marked `▸`. In a pane narrower than 60 columns the bar is one row, and one shorter than 14 rows has none.
+
 Unfollowing a playlist of your own is how Spotify deletes it.
 
 ## Features
@@ -112,7 +116,7 @@ In the edit form, `tab`, up and down move between fields, `space` changes public
 
 ## Covers
 
-In a pane 80 columns or wider, the cover is beside the player.
+In a pane 80 columns or wider, the cover is beside the player. The bar under a list has a tiny one, drawn with colored characters, in a pane 60 columns or wider.
 
 - **macOS and Linux:** it can be Spotify's own picture. This is **experimental**: it needs Perl, and Rex's Lua has no public way to show pictures, so `install` adds [RexKit](https://github.com/ZBGC/rexkit)'s Lua kit for it. Where it isn't possible, the cover is drawn with colored characters. `rexkit-jukebox pictures off` draws it that way; `pictures on` goes back.
 - **Windows:** the cover is always drawn with colored characters.

@@ -1,6 +1,7 @@
 //! Lists of things to play, and the search box above search results.
 
 use super::{
+    chrome::{credits_on_tabs, TAB_ROW},
     columns, line,
     view::{count, visible},
     wrap, Mode, Spotify, View, ACCENT,
@@ -16,12 +17,14 @@ use rexkit_block::{
 };
 
 /// The first row of the list.
-const ROWS_FROM: u16 = 4;
+const ROWS_FROM: u16 = 5;
 
 impl Spotify {
     /// How many rows fit.
     pub(super) fn page(&self) -> usize {
-        usize::from(self.size.1.saturating_sub(ROWS_FROM + 1)).max(1)
+        // The link takes the last line, and the bar what is above it.
+        let below = self.bar_rows(self.size) + 1;
+        usize::from(self.size.1.saturating_sub(ROWS_FROM + below)).max(1)
     }
 
     /// Shows an empty search box.
@@ -102,21 +105,14 @@ impl Spotify {
     }
 
     pub(super) fn draw_list(&self, frame: &mut Frame) {
-        self.draw_list_under(frame, None);
-    }
-
-    /// Draws the list. A `heading` takes the place of its title and key hints.
-    pub(super) fn draw_list_under(&self, frame: &mut Frame, heading: Option<(Vec<Span>, &str)>) {
+        self.draw_tabs(frame);
         let dim = Style::plain().dim();
         let cells = usize::from(frame.width.saturating_sub(4));
         let listing = self.listing();
 
         let typing = !matches!(self.screen.mode, Mode::Browse);
-        let (title, help) = heading.unwrap_or_else(|| {
-            let help = self.hints(listing.source.as_ref());
-            (self.title(&listing, cells), help)
-        });
-        frame.print(3, 1, title);
+        let help = self.hints(listing.source.as_ref());
+        frame.print(3, TAB_ROW + 1, self.title(&listing, cells));
 
         let rows = visible(&listing, &self.screen);
         let search = matches!(listing.source, None | Some(Source::Search { .. }));
@@ -126,15 +122,15 @@ impl Spotify {
         match status.as_deref() {
             Some([one]) if width(&one.text) > cells => {
                 let (first, rest) = wrap(&one.text, cells);
-                line(frame, 3, 2, first, dim.clone());
-                line(frame, 3, 3, rest, dim.clone());
+                line(frame, 3, 3, first, dim.clone());
+                line(frame, 3, 4, rest, dim.clone());
             }
             _ => {
-                line(frame, 3, 2, help, dim.clone());
+                line(frame, 3, 3, help, dim.clone());
                 match status {
-                    Some(status) => frame.print(3, 3, status),
-                    None if search => frame.print(3, 3, self.tab_bar(cells)),
-                    None if empty => line(frame, 3, 3, "Nothing here.", dim.clone()),
+                    Some(status) => frame.print(3, 4, status),
+                    None if search => frame.print(3, 4, self.tab_bar(cells)),
+                    None if empty => line(frame, 3, 4, "Nothing here.", dim.clone()),
                     None => {}
                 }
             }
@@ -147,15 +143,24 @@ impl Spotify {
         let shown = self.screen.list.visible(rows.len(), self.page());
         // The list may have become shorter.
         let selected = self.screen.list.selected.min(rows.len().saturating_sub(1));
+        let playing = self.uri();
         for (row, at) in (ROWS_FROM..).zip(shown) {
+            let found = &listing.rows[rows[at]];
+            let plays = !playing.is_empty() && found.uri == playing;
+            if plays {
+                frame.print_styled(1, row, "▸", Style::plain().fg(ACCENT));
+            }
             let style = if !typing && at == selected {
                 Style::plain().fg("#101216").bg(ACCENT)
+            } else if plays {
+                Style::plain().fg(ACCENT)
             } else {
                 Style::plain()
             };
-            let text = columns::row(&listing.rows[rows[at]], frame.width);
+            let text = columns::row(found, frame.width);
             frame.print_styled(3, row, truncate(&text, cells), style);
         }
+        self.draw_now_bar(frame);
 
         let footer = self.list_footer(frame.width);
         line(frame, 3, frame.height.saturating_sub(1), &footer, dim);
@@ -168,7 +173,8 @@ impl Spotify {
         }
         let link = format!("[{}]", desktop::label(self.installed()));
         let full = format!("Content from Spotify   {link}");
-        if width(&full) <= usize::from(pane.saturating_sub(4)) {
+        // The row of the tabs says it where there is room.
+        if !credits_on_tabs(pane) && width(&full) <= usize::from(pane.saturating_sub(4)) {
             full
         } else {
             link
@@ -197,17 +203,13 @@ impl Spotify {
     /// The keys that work here.
     const fn hints(&self, source: Option<&Source>) -> &'static str {
         match (&self.screen.mode, source) {
-            (Mode::Search, _) => "enter to search · tab type · esc to go back",
-            (Mode::Filter, _) => "enter keeps the filter · esc clears it",
-            (_, Some(Source::Devices)) => "enter plays there · esc back",
-            (_, Some(Source::AddTo { .. })) => "enter adds it there · v filter · esc back",
-            (_, Some(Source::Library)) => {
-                "enter opens · c new playlist · m edit · f remove · s sort · v filter"
-            }
-            (_, Some(Source::Playlist { .. })) => {
-                "enter plays · i add to · x remove · [ ] move · f save · s sort · v filter"
-            }
-            _ => "enter opens · p plays · e queues · f saves · a album · t artist · ? more",
+            (Mode::Search, _) => "enter search · tab type · esc back",
+            (Mode::Filter, _) => "enter keeps · esc clears",
+            (_, Some(Source::Devices)) => "enter play here · ? help",
+            (_, Some(Source::AddTo { .. })) => "enter add · ? help",
+            (_, Some(Source::Library)) => "enter open · c new · ? help",
+            (_, Some(Source::Playlist { .. })) => "enter play · x remove · ? help",
+            _ => "enter play · ? help",
         }
     }
 
@@ -446,8 +448,8 @@ mod tests {
                     .collect::<String>()
             })
         };
-        assert_eq!(at(2).as_deref(), Some("Copy failed:"));
-        assert_eq!(at(3).as_deref(), Some(url));
+        assert_eq!(at(3).as_deref(), Some("Copy failed:"));
+        assert_eq!(at(4).as_deref(), Some(url));
     }
 
     #[test]
@@ -540,7 +542,9 @@ mod tests {
         });
         let text = testing::screen(&pane);
         assert!(text.contains("Name · 1997"));
-        assert!(text.contains("Content from Spotify   [GET SPOTIFY FREE]"));
+        assert!(text.contains("Content from Spotify\n") && text.contains("[GET SPOTIFY FREE]"));
+        // Under the list where the tabs have no room for it.
+        assert!(drawn(&pane, 50).contains("Content from Spotify   [GET SPOTIFY FREE]"));
         assert!(drawn(&pane, 44).contains("[GET SPOTIFY FREE]"));
         assert!(!drawn(&pane, 44).contains("Content from"));
         let narrow = drawn(&pane, 40);
@@ -553,24 +557,24 @@ mod tests {
         let named = |name: &str| (format!("spotify:x:{name}"), name.to_owned());
         let (uri, name) = named("Mine");
         for (source, title, hint) in [
-            (Source::Library, "Your library", "c new playlist"),
-            (Source::Liked, "Liked Songs", "a album"),
-            (Source::SavedAlbums, "Saved albums", "p plays"),
-            (Source::FollowedArtists, "Followed artists", "p plays"),
-            (Source::Recent, "Recently played", "p plays"),
-            (Source::TopSongs, "Your top songs", "p plays"),
-            (Source::TopArtists, "Your top artists", "p plays"),
-            (Source::Episodes, "Saved episodes", "p plays"),
-            (Source::Podcasts, "Podcasts", "p plays"),
-            (Source::Audiobooks, "Audiobooks", "p plays"),
-            (Source::Queue, "Up next", "p plays"),
-            (Source::Devices, "Devices", "enter plays there"),
+            (Source::Library, "Your library", "c new"),
+            (Source::Liked, "Liked Songs", "enter play"),
+            (Source::SavedAlbums, "Saved albums", "? help"),
+            (Source::FollowedArtists, "Followed artists", "? help"),
+            (Source::Recent, "Recently played", "? help"),
+            (Source::TopSongs, "Your top songs", "? help"),
+            (Source::TopArtists, "Your top artists", "? help"),
+            (Source::Episodes, "Saved episodes", "? help"),
+            (Source::Podcasts, "Podcasts", "? help"),
+            (Source::Audiobooks, "Audiobooks", "? help"),
+            (Source::Queue, "Up next", "? help"),
+            (Source::Devices, "Devices", "enter play here"),
             (
                 Source::AddTo { uri: uri.clone() },
                 "Add to which playlist?",
-                "adds it",
+                "enter add",
             ),
-            (Source::Playlist { uri, name }, "Mine", "[ ] move"),
+            (Source::Playlist { uri, name }, "Mine", "x remove"),
         ] {
             pane.open(source);
             let text = testing::screen(&pane);
@@ -610,16 +614,16 @@ mod tests {
     fn the_link_under_a_list_can_be_clicked() {
         let mut pane = testing::pane();
         open_with(&mut pane, Source::Liked, &["a"]);
-        // As the pane is 80 by 24, the link starts after "Content from Spotify   ".
-        for (x, y) in [(3, 23), (44, 23), (26, 22)] {
+        // The pane is 80 by 24, so the link starts the last line but one.
+        for (x, y) in [(2, 23), (21, 23), (3, 22)] {
             pane.on_mouse(testing::mouse(MouseKind::Down, x, y));
         }
-        pane.on_mouse(testing::mouse(MouseKind::ScrollDown, 26, 23));
+        pane.on_mouse(testing::mouse(MouseKind::ScrollDown, 3, 23));
         assert_eq!(testing::opened().len(), 0);
-        pane.on_mouse(testing::mouse(MouseKind::Down, 26, 23));
+        pane.on_mouse(testing::mouse(MouseKind::Down, 3, 23));
         assert_eq!(testing::opened(), ["https://www.spotify.com/download"]);
         testing::break_starting();
-        pane.on_mouse(testing::mouse(MouseKind::Down, 43, 23));
+        pane.on_mouse(testing::mouse(MouseKind::Down, 20, 23));
         assert_eq!(Listing::load().note.as_deref(), Some("can't start"));
     }
 
