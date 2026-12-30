@@ -1,7 +1,11 @@
 //! The form of a playlist: its name, and for one that exists, its description, who sees it, and a
 //! new cover.
 
-use super::{accent, line, Mode, Spotify};
+use super::{
+    accent, line,
+    nav::{draw_page_header, over_back},
+    Mode, Spotify,
+};
 use crate::api::{self, About, Details, Source};
 use rexkit_block::{
     process::home_dir,
@@ -161,15 +165,14 @@ impl Spotify {
         };
         let (accent, dim) = (Style::plain().fg(accent()), Style::plain().dim());
         let (title, help) = if form.uri.is_empty() {
-            ("New playlist", "enter saves · esc cancels")
+            ("New playlist", "esc back · enter saves")
         } else {
             (
                 "Edit playlist",
-                "tab moves · space public/private · enter saves · esc cancels",
+                "esc back · tab moves · space public/private · enter saves",
             )
         };
-        line(frame, 3, 1, title, accent.clone());
-        line(frame, 3, 2, help, dim.clone());
+        draw_page_header(frame, title, help);
         let problem = form.problem.as_deref().unwrap_or_default();
         line(frame, 3, 3, problem, Style::plain().bold());
 
@@ -241,6 +244,10 @@ impl Spotify {
     }
 
     pub(super) fn edit_mouse(&mut self, event: &MouseEvent) {
+        if over_back(event) {
+            self.screen.mode = Mode::Browse;
+            return;
+        }
         let Mode::Edit(form) = &mut self.screen.mode else {
             return;
         };
@@ -472,12 +479,14 @@ mod tests {
         assert_eq!(form(&pane).and_then(|form| form.public), Some(true));
         pane.on_mouse(mouse(MouseKind::Down, 5, FIELDS_FROM + 1));
         pane.on_mouse(mouse(MouseKind::ScrollDown, 5, FIELDS_FROM));
-        for outside in [1, FIELDS_FROM + 4] {
+        for outside in [2, FIELDS_FROM + 4] {
             pane.on_mouse(mouse(MouseKind::Down, 5, outside));
         }
         assert_eq!(form(&pane).map(|form| form.field), Some(DESCRIPTION));
         let screen = testing::screen(&pane);
         assert!(screen.contains("Words") && screen.contains("public"));
+        pane.on_mouse(mouse(MouseKind::Down, 4, 1));
+        assert!(matches!(pane.screen.mode, Mode::Browse));
     }
 
     #[test]

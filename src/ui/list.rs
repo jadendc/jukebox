@@ -5,7 +5,9 @@ use super::menu::marks;
 use super::{
     accent,
     chrome::{credits_on_tabs, TAB_ROW},
-    columns, line, recent,
+    columns, line,
+    nav::{draw_page_header, over_back},
+    recent,
     view::{count, visible},
     wrap, Mode, Spotify, View,
 };
@@ -21,8 +23,6 @@ use rexkit_block::{
 
 /// The first row of the list.
 const ROWS_FROM: u16 = 5;
-/// The row of the title, where the button that goes back is.
-const BACK_ROW: u16 = 2;
 /// From this width, and with this many lines, rows are two lines beside a small cover.
 const COVERS_FROM_WIDTH: u16 = 60;
 const COVERS_FROM_LINES: u16 = 8;
@@ -218,14 +218,26 @@ impl Spotify {
     }
 
     pub(super) fn draw_list(&self, frame: &mut Frame) {
-        self.draw_tabs(frame);
+        let page_header = self.is_page();
+        if !page_header {
+            self.draw_tabs(frame);
+        }
         let dim = Style::plain().dim();
         let cells = usize::from(frame.width.saturating_sub(4));
         let listing = self.listing();
 
         let typing = !matches!(self.screen.mode, Mode::Browse);
         let help = self.hints(listing.source.as_ref());
-        frame.print(3, TAB_ROW + 1, self.title(&listing, cells));
+        // A page has its keys where the tabs' screens have their title.
+        let title = self.title(&listing, cells);
+        let hints_row = if page_header {
+            let title: String = title.into_iter().map(|span| span.text).collect();
+            draw_page_header(frame, &title, &format!("esc back · {help}"));
+            None
+        } else {
+            frame.print(3, TAB_ROW + 1, title);
+            Some(TAB_ROW + 2)
+        };
 
         let rows = visible(&listing, &self.screen);
         let search = matches!(listing.source, None | Some(Source::Search { .. }));
@@ -239,11 +251,12 @@ impl Spotify {
                 line(frame, 3, 4, rest, dim.clone());
             }
             _ => {
-                line(frame, 3, 3, help, dim.clone());
+                if let Some(row) = hints_row {
+                    line(frame, 3, row, help, dim.clone());
+                }
                 match status {
                     Some(status) => frame.print(3, 4, status),
                     None if search => frame.print(3, 4, self.tab_bar(cells)),
-                    None if empty => line(frame, 3, 4, "Nothing here. / searches.", dim.clone()),
                     None => {}
                 }
             }
@@ -255,13 +268,14 @@ impl Spotify {
         if listing.source.is_none() {
             self.draw_recent(frame, rows_from);
         }
-        // The tabs stay, to look for another type.
-        if search && empty && listing.source.is_some() && !listing.loading {
-            line(frame, 3, rows_from, "Nothing here.", dim.clone());
-        }
-
-        if let Some(x) = self.list_back() {
-            frame.print_styled(x, BACK_ROW, " ‹ back ", accent_fill());
+        // Where the rows would be. The type tabs of a search stay, to look for another.
+        if empty && listing.source.is_some() && !listing.loading && listing.problem.is_none() {
+            let says = if search {
+                "Nothing here."
+            } else {
+                "Nothing here. / searches."
+            };
+            line(frame, 3, rows_from, says, dim.clone());
         }
 
         let page = self.page_of(&listing, &rows);
@@ -306,7 +320,7 @@ impl Spotify {
         }
 
         // Where the row of the tabs has no room to say it.
-        if !credits_on_tabs(frame.width) {
+        if page_header || !credits_on_tabs(frame.width) {
             line(
                 frame,
                 3,
@@ -557,10 +571,7 @@ impl Spotify {
         let listing = self.listing();
         let rows = visible(&listing, &self.screen);
         let (count, page) = (rows.len(), self.page_of(&listing, &rows));
-        let back = self
-            .list_back()
-            .filter(|&x| event.y == BACK_ROW && event.x >= x);
-        if event.kind == MouseKind::Down && back.is_some() {
+        if self.is_page() && over_back(event) {
             return self.back();
         }
         if self.header_mouse(event) || self.recent_mouse(event) {

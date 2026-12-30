@@ -5,7 +5,7 @@
 
 use super::{
     accent, line,
-    nav::{draw_back, over_back, AFTER_BACK},
+    nav::{draw_page_header, over_back},
     Spotify, View,
 };
 use crate::{
@@ -466,10 +466,8 @@ impl Spotify {
             info::load(self.page_uri()),
             (frame.width, frame.height),
         );
-        draw_back(frame);
-        line(frame, AFTER_BACK, 1, &page.title, Style::plain().bold());
         let keys = "esc back · tab link · enter open · y copy link · o Spotify · a article";
-        line(frame, 3, 2, keys, dim.clone());
+        draw_page_header(frame, &page.title, keys);
         let top = usize::from(self.screen.page_top);
         if let Some(photo) = page.photo.as_ref().filter(|_| top == 0) {
             photo.draw(frame, 3, TOP, self.shows_pictures);

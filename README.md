@@ -130,6 +130,8 @@ In the edit form, `tab`, up and down move between fields, `space` changes public
 
 ## Long lists
 
+The screens of the tabs (Now, Search, Library, Queue, History) have the tabs on top. Every other screen, such as an album, a playlist, Devices, the settings or the help, has `‹ back` at the top left, its title beside it and its keys below; `esc` does the same.
+
 Lists load 50 rows at a time as you scroll, and so does the playlist under the player (up to 500 rows past what plays). Spotify only tells the next few of the queue, so with shuffle off the queue list goes on with the playlist or album that plays, under a line that says those are not queued. How far back the history goes is up to Spotify.
 
 ## Explicit songs

@@ -1,10 +1,6 @@
 //! The words of the song that is playing.
 
-use super::{
-    accent, line,
-    nav::{draw_back, AFTER_BACK},
-    Spotify,
-};
+use super::{accent, line, nav::draw_page_header, Spotify};
 use crate::{
     lyrics,
     store::{self, now_ms},
@@ -43,64 +39,26 @@ impl Spotify {
 
     pub(super) fn draw_lyrics(&self, frame: &mut Frame) {
         let dim = Style::plain().dim();
-        draw_back(frame);
         if !lyrics::enabled() {
-            line(
-                frame,
-                AFTER_BACK,
-                1,
-                "Lyrics are off.",
-                Style::plain().bold(),
-            );
-            line(
-                frame,
-                3,
-                3,
+            draw_page_header(frame, "Lyrics are off.", "esc back");
+            let why = [
                 "They come from lrclib.net, which then learns what you play.",
-                dim.clone(),
-            );
-            line(
-                frame,
-                3,
-                4,
                 "Spotify's Developer Policy doesn't allow them: it may",
-                dim.clone(),
-            );
-            line(
-                frame,
-                3,
-                5,
                 "end your app's access. To turn them on anyway:",
-                dim.clone(),
-            );
-            line(
-                frame,
-                3,
-                6,
-                "Press , for the settings.",
-                Style::plain().fg(accent()),
-            );
-            line(frame, 3, 8, "esc goes back", dim);
+            ];
+            for (row, text) in (3..).zip(why) {
+                line(frame, 3, row, text, dim.clone());
+            }
+            let how = "Press , for the settings.";
+            line(frame, 3, 6, how, Style::plain().fg(accent()));
             return;
         }
         let Some(song) = &self.report.playback else {
-            line(frame, AFTER_BACK, 1, "Nothing is playing.", dim);
+            draw_page_header(frame, "Nothing is playing.", "esc back");
             return;
         };
-        line(
-            frame,
-            AFTER_BACK,
-            1,
-            &format!("{} · {}", song.title, song.artist),
-            Style::plain().bold(),
-        );
-        line(
-            frame,
-            3,
-            2,
-            "lyrics from lrclib.net · esc goes back",
-            dim.clone(),
-        );
+        let title = format!("{} · {}", song.title, song.artist);
+        draw_page_header(frame, &title, "esc back · lyrics from lrclib.net");
         let lyrics = self.lyrics();
         if lyrics.uri != song.uri {
             line(frame, 3, WORDS_ROW, "looking…", dim);

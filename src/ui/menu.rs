@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     chrome::accent_fill,
     line,
-    nav::{draw_back, over_back, AFTER_BACK},
+    nav::{draw_page_header, over_back},
     truncate, Spotify, View,
 };
 use crate::{
@@ -331,10 +331,8 @@ impl Spotify {
     }
 
     pub(super) fn draw_menu(&self, frame: &mut Frame, menu: &Menu) {
-        draw_back(frame);
-        let cells = usize::from(frame.width.saturating_sub(AFTER_BACK));
-        let name = truncate(&menu.item.name, cells);
-        line(frame, AFTER_BACK, 1, &name, Style::plain().bold());
+        let keys = "esc back · up down choose · enter pick";
+        draw_page_header(frame, &menu.item.name, keys);
         let choices = self.choices(menu);
         let room = usize::from(frame.width.saturating_sub(4));
         let shown = choices.iter().enumerate().skip(self.menu_top(menu.at));

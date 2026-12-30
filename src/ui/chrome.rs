@@ -273,7 +273,7 @@ impl Spotify {
     /// Goes where the tab under the click says. `false` if the click was not on the tabs' row.
     pub(super) fn click_tabs(&mut self, event: &MouseEvent) -> bool {
         let edits = self.screen.view == View::List && matches!(self.screen.mode, Mode::Edit(_));
-        let has_tabs = self.screen.view != View::Lyrics && !edits;
+        let has_tabs = self.screen.view != View::Lyrics && !edits && !self.is_page();
         if !has_tabs || event.kind != MouseKind::Down || event.y != TAB_ROW {
             return false;
         }
@@ -787,7 +787,8 @@ mod tests {
         };
         for (key, tab) in [
             ("w", " Now "),
-            ("d", " Now "),
+            // Devices are no tab's screen.
+            ("d", " ‹ back "),
             ("/", " Search "),
             ("b", " Library "),
             ("q", " Queue "),
@@ -796,13 +797,13 @@ mod tests {
             pane.on_key(testing::key(key));
             assert_eq!(current(&pane), tab, "{key}");
         }
-        // An album keeps the tab it was opened from.
+        // An album opened from there is a page, with the way back in place of the tabs.
         let mut pane = listed("b");
         pane.open(Source::Album {
             uri: "spotify:album:1".to_owned(),
             name: "A".to_owned(),
         });
-        assert_eq!(current(&pane), " Library ");
+        assert_eq!(current(&pane), " ‹ back ");
     }
 
     #[test]

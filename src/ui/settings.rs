@@ -2,8 +2,7 @@
 
 use super::{
     chrome::accent_fill,
-    line,
-    nav::{draw_back, over_back, AFTER_BACK},
+    nav::{draw_page_header, over_back},
     Spotify, View,
 };
 use crate::{
@@ -434,10 +433,8 @@ impl Spotify {
     }
 
     pub(super) fn draw_settings(&self, frame: &mut Frame) {
-        draw_back(frame);
-        line(frame, AFTER_BACK, 1, "Settings", Style::plain().bold());
         let keys = "esc back · up down choose · enter or left right change";
-        line(frame, 3, 2, keys, Style::plain().dim());
+        draw_page_header(frame, "Settings", keys);
         let (lines, chosen) = self.setting_lines(frame.width);
         let top = Self::settings_top(frame.height, chosen);
         for (y, spans) in (TOP..frame.height).zip(lines.into_iter().skip(top)) {

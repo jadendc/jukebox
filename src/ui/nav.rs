@@ -1,10 +1,22 @@
 //! Going back to where a page, the settings or the lyrics were opened from: the same view and
 //! list, with its selection and scroll, through any number of pages.
+//!
+//! Everything that goes back looks the same, from `draw_page_header`: the button at the top left,
+//! the title after it and the keys below. Only the screens of the tabs have the tabs there instead.
+//!
+//! ```text
+//!   ‹ back   Title
+//!   esc back · more keys
+//! ```
 
-use rexkit_block::{Frame, MouseEvent, MouseKind};
+use rexkit_block::{widgets::truncate, Frame, MouseEvent, MouseKind, Style};
 use serde::{Deserialize, Serialize};
 
-use super::{chrome::accent_fill, Mode, Spotify, View};
+use super::{
+    chrome::{accent_fill, print_to},
+    layout::Rect,
+    Mode, Spotify, View,
+};
 use crate::api::Source;
 use rexkit_block::widgets::List;
 
@@ -13,7 +25,7 @@ const DEEPEST: usize = 10;
 const BACK: &str = " ‹ back ";
 /// The column of the button, and the first one after it.
 const BACK_X: u16 = 2;
-pub(super) const AFTER_BACK: u16 = 12;
+const AFTER_BACK: u16 = 12;
 
 /// Where the user was.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,15 +40,40 @@ pub(super) struct Spot {
     picked: usize,
 }
 
-/// Draws the button, at the start of the first row. Rows count from 1.
-pub(super) fn draw_back(frame: &mut Frame) {
-    frame.print_styled(BACK_X, 1, BACK, accent_fill());
+/// The first two rows of a page: the button, the title, and the keys, where there are some. Rows
+/// count from 1.
+pub(super) fn draw_page_header(frame: &mut Frame, title: &str, keys: &str) {
+    let area = Rect {
+        x: 1,
+        y: 1,
+        width: frame.width,
+        height: frame.height,
+    };
+    draw_header_in(frame, area, title, keys);
 }
 
-/// Whether `event` is a click on it.
+/// The same at the top of a part of the pane.
+pub(super) fn draw_header_in(frame: &mut Frame, area: Rect, title: &str, keys: &str) {
+    let end = area.x + area.width - 1;
+    frame.print_styled(area.x + BACK_X - 1, area.y, BACK, accent_fill());
+    let x = area.x + AFTER_BACK - 1;
+    print_to(frame, (x, area.y), end, title, Style::plain().bold());
+    if !keys.is_empty() && area.height > 1 {
+        let keys = truncate(keys, usize::from(area.width.saturating_sub(3)));
+        frame.print_styled(area.x + 2, area.y + 1, keys, Style::plain().dim());
+    }
+}
+
+/// Whether `event` is a click on the button of a page.
 pub(super) fn over_back(event: &MouseEvent) -> bool {
-    let columns = BACK_X..BACK_X + 8;
-    event.kind == MouseKind::Down && event.y == 1 && columns.contains(&event.x)
+    over_back_in(event, (1, 1))
+}
+
+/// The same for a header that starts at column `x` and row `y`.
+pub(super) fn over_back_in(event: &MouseEvent, (x, y): (u16, u16)) -> bool {
+    let left = x + BACK_X - 1;
+    let columns = left..left + 8;
+    event.kind == MouseKind::Down && event.y == y && columns.contains(&event.x)
 }
 
 impl Spotify {
@@ -69,10 +106,18 @@ impl Spotify {
         self.screen.returns = Some(depth);
     }
 
-    /// The column of the button of a list that goes back, at the right of its title.
-    pub(super) fn list_back(&self) -> Option<u16> {
-        self.screen.returns?;
-        self.body().0.checked_sub(9).filter(|&x| x > 0)
+    /// Whether the list on screen is a page, which has the page header in place of the tabs: one
+    /// that is not the screen of a tab, such as an album or a playlist.
+    pub(super) fn is_page(&self) -> bool {
+        let screen = &self.screen;
+        match screen.trail.last() {
+            _ if screen.view != View::List || matches!(screen.mode, Mode::Edit(_)) => false,
+            None | Some(Source::Search { .. }) => false,
+            Some(Source::Library | Source::Queue | Source::Recent) => {
+                screen.trail.len() > 1 || screen.returns.is_some()
+            }
+            Some(_) => true,
+        }
     }
 
     pub(super) fn go_back(&mut self) {
@@ -161,6 +206,54 @@ mod tests {
             testing::screen(pane)
         );
         pane.on_mouse(testing::mouse(MouseKind::Down, BACK_X + 2, 1));
+    }
+
+    /// The first row of what is drawn, each text with its column.
+    fn top(pane: &Spotify) -> Vec<(u16, String)> {
+        let mut frame = Frame::new(pane.size.0, pane.size.1);
+        pane.render(&mut frame);
+        let first = frame.ops.iter().filter(|op| op.y == 1);
+        first
+            .map(|op| {
+                let text = op.spans.iter().map(|span| span.text.as_str());
+                (op.x, text.collect())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_page_has_the_same_header() {
+        let album = || Source::Album {
+            uri: "spotify:album:1".to_owned(),
+            name: "First".to_owned(),
+        };
+        let header = |pane: &Spotify, title: &str| {
+            let want = [(BACK_X, BACK.to_owned()), (AFTER_BACK, title.to_owned())];
+            assert_eq!(top(pane), want);
+        };
+        let mut pane = pane();
+        pane.open(album());
+        header(&pane, "First");
+        pane.open_settings();
+        header(&pane, "Settings");
+        pane.on_key(testing::key("?"));
+        assert_eq!(
+            top(&pane)[..2],
+            [(2, BACK.to_owned()), (12, "Help".to_owned())]
+        );
+        click_back(&mut pane);
+        assert!(!pane.screen.help);
+
+        // A list opened from the library, and its button.
+        pane.screen.trail.clear();
+        pane.open(Source::Library);
+        assert!(!pane.is_page());
+        pane.open(album());
+        header(&pane, "First");
+        click_back(&mut pane);
+        assert_eq!(pane.screen.trail.last(), Some(&Source::Library));
+        // The screens of the tabs have the tabs there.
+        assert_eq!(top(&pane)[0].1, " Now ");
     }
 
     #[test]
