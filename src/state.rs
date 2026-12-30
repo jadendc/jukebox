@@ -31,6 +31,24 @@ pub(crate) struct Report {
     /// What a key on the player just did, such as copying a link.
     #[serde(default)]
     pub(crate) note: Option<String>,
+    /// What was just set on the pane.
+    #[serde(default)]
+    pub(crate) held: Vec<Held>,
+}
+
+/// How long no reading may undo what was set. Spotify often answers with what was before.
+const HOLD_MS: u64 = 5000;
+
+/// A value that was set, such as `volume` 60.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Held {
+    what: String,
+    value: String,
+    /// Where it was set. Another device has its own.
+    device: String,
+    /// The song, which a seek is only of.
+    song: String,
+    at_ms: u64,
 }
 
 impl Report {
@@ -59,6 +77,53 @@ impl Report {
             report.save();
         }
         report
+    }
+
+    /// Keeps what the command `words` sets, if it sets a value.
+    pub(crate) fn hold(&mut self, words: &[&str], now: u64) {
+        let (&[what, value], Some(playback)) = (words, &self.playback) else {
+            return;
+        };
+        self.held
+            .retain(|held| held.what != what && now < held.at_ms + HOLD_MS);
+        self.held.push(Held {
+            what: what.to_owned(),
+            value: value.to_owned(),
+            device: playback.device_id.clone(),
+            song: playback.uri.clone(),
+            at_ms: now,
+        });
+    }
+
+    /// Puts what was set back over a reading taken at `now`.
+    pub(crate) fn keep_held(&mut self, now: u64) {
+        let Some(playback) = &mut self.playback else {
+            return;
+        };
+        let fresh = |held: &&Held| now < held.at_ms + HOLD_MS && held.device == playback.device_id;
+        for held in self.held.iter().filter(fresh) {
+            match held.what.as_str() {
+                // Not on a device that says it has none.
+                "volume" if playback.volume.is_some() => playback.volume = held.value.parse().ok(),
+                "shuffle" => playback.shuffle = held.value == "true",
+                "repeat" => playback.repeat.clone_from(&held.value),
+                "seek" if held.song == playback.uri => {
+                    let moved = if playback.playing {
+                        now.saturating_sub(held.at_ms)
+                    } else {
+                        0
+                    };
+                    let to: u64 = held.value.parse().unwrap_or_default();
+                    playback.progress_ms = to.saturating_add(moved).min(playback.duration_ms);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Lets readings count again, for what `of` picks.
+    pub(crate) fn release(&mut self, of: impl Fn(&str, &str) -> bool) {
+        self.held.retain(|held| !of(&held.what, &held.value));
     }
 
     /// How far into the song it is now. It moves on between reports while music plays.

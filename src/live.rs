@@ -136,6 +136,7 @@ fn news(report: &mut Report, now: u64, change: impl FnOnce(&mut Report)) -> bool
     let other = (report.saved.clone(), report.problem.take(), report.failures);
     report.failures = 0;
     change(report);
+    report.keep_held(now);
     let same = match (was, &report.playback) {
         (Some(was), Some(is)) => {
             let moved = Playback {

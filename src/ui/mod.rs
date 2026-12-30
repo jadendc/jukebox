@@ -44,6 +44,10 @@ const IDLE_MS: u64 = 60_000;
 const SOONEST_MS: u64 = 2000;
 /// Commands that must not overtake one another on the way to Spotify.
 const ORDERED: [&str; 5] = ["seek", "volume", "shuffle", "repeat", "move"];
+/// Commands that move the song, so that a seek from before them no longer counts.
+const MOVES: [&str; 8] = [
+    "play", "pause", "next", "previous", "start", "songs", "transfer", "device",
+];
 const ACCENT: &str = "#f5a623";
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -308,6 +312,9 @@ impl Spotify {
         if !self.logged_in {
             return;
         }
+        if words.iter().take(2).any(|word| MOVES.contains(word)) {
+            self.report = Report::update(|report| report.release(|what, _| what == "seek"));
+        }
         let ordered = words.first().is_some_and(|word| ORDERED.contains(word));
         let started = if ordered {
             Queue::push(words);
@@ -324,6 +331,8 @@ impl Spotify {
     fn start_failed(&mut self, error: &str) {
         Queue::clear();
         self.report = Report::update(|report| {
+            // Nothing was sent.
+            report.release(|_, _| true);
             report.problem = Some(error.to_owned());
             report.failures = report.failures.saturating_add(1);
         });
@@ -344,6 +353,7 @@ impl Spotify {
                 report.fetched_at_ms = now;
                 apply(playback);
             }
+            report.hold(words, now);
         });
         self.start(words);
     }

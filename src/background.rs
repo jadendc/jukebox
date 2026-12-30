@@ -84,6 +84,9 @@ pub(crate) fn run(words: &[&str]) -> bool {
             };
             if done.is_ok() {
                 requeued(words);
+            } else if let [what, value] = *words {
+                // It didn't happen, unless a later press has asked for something else.
+                Report::update(|report| report.release(|one, set| (one, set) == (what, value)));
             }
             // The last of several in a row looks for them all.
             if done.is_err() || Queue::is_empty() {
@@ -245,6 +248,7 @@ fn refresh(failed: Option<Error>) {
                 report.saved = saved.or_else(|| report.saved.take());
                 report.playback = playback;
                 report.fetched_at_ms = now_ms();
+                report.keep_held(report.fetched_at_ms);
                 report.failures = 0;
             }
             Err(err) => {
@@ -462,6 +466,106 @@ mod tests {
         );
         assert!(Queue::is_empty());
         assert!(!store::path("order.lock").exists());
+    }
+
+    /// What Spotify says of a device at this volume, playing this song.
+    fn at_volume(device: &str, volume: u8) -> String {
+        format!(
+            r#"{{"is_playing":true,"progress_ms":1000,"shuffle_state":false,"repeat_state":"off",
+            "device":{{"id":"{device}","volume_percent":{volume}}},
+            "item":{{"name":"S","uri":"spotify:track:1","duration_ms":200000}}}}"#
+        )
+    }
+
+    fn volume() -> Option<u8> {
+        Report::load().playback.and_then(|now| now.volume)
+    }
+
+    /// A pane that shows a song on device `d` at volume 50.
+    fn at_fifty() -> crate::ui::Spotify {
+        let pane = testing::pane();
+        testing::reply(200, &at_volume("d", 50));
+        testing::reply(200, "[false]");
+        assert!(run(&["poll"]));
+        drop(pane);
+        crate::ui::Spotify::load()
+    }
+
+    #[test]
+    fn a_stale_reading_leaves_the_volume_that_was_set() {
+        use rexkit_block::RexBlock;
+        let mut pane = at_fifty();
+        pane.on_key(testing::key("Up"));
+        testing::reply(204, "");
+        // Spotify still says what it said before.
+        testing::reply(200, &at_volume("d", 50));
+        assert!(run(&["queued"]));
+        assert_eq!(volume(), Some(60));
+        // So the next press counts from what was set.
+        let mut pane = crate::ui::Spotify::load();
+        pane.on_key(testing::key("Up"));
+        assert_eq!(volume(), Some(70));
+    }
+
+    #[test]
+    fn a_volume_is_held_only_for_a_while_and_on_its_device() {
+        let pane = at_fifty();
+        let set = |ago: u64| {
+            Report::update(|report| report.hold(&["volume", "80"], now_ms() - ago));
+        };
+        let poll = |device: &str| {
+            testing::reply(200, &at_volume(device, 20));
+            assert!(run(&["poll"]));
+            volume()
+        };
+        set(0);
+        assert_eq!(poll("d"), Some(80));
+        assert_eq!(poll("other"), Some(20));
+        set(60_000);
+        assert_eq!(poll("d"), Some(20));
+        // A device that has no volume gets none.
+        set(0);
+        testing::reply(200, r#"{"device":{"id":"d"},"item":{"name":"S"}}"#);
+        assert!(run(&["poll"]));
+        assert_eq!(volume(), None);
+        drop(pane);
+    }
+
+    #[test]
+    fn a_volume_that_could_not_be_set_is_not_held() {
+        use rexkit_block::RexBlock;
+        let mut pane = at_fifty();
+        pane.on_key(testing::key("Up"));
+        testing::reply_nothing();
+        testing::reply(200, &at_volume("d", 50));
+        assert!(run(&["queued"]));
+        assert_eq!(volume(), Some(50));
+        // Nor one whose command never started.
+        testing::break_starting();
+        pane.on_key(testing::key("Up"));
+        testing::reply(200, &at_volume("d", 50));
+        assert!(run(&["poll"]));
+        assert_eq!(volume(), Some(50));
+    }
+
+    #[test]
+    fn stale_readings_leave_shuffle_repeat_and_the_place_in_the_song() {
+        use rexkit_block::RexBlock;
+        let mut pane = at_fifty();
+        for key in ["s", "x", "Right"] {
+            pane.on_key(testing::key(key));
+        }
+        let poll = || {
+            testing::reply(200, &at_volume("d", 50));
+            assert!(run(&["poll"]));
+            Report::load().playback.unwrap_or_default()
+        };
+        let now = poll();
+        assert_eq!((now.shuffle, now.repeat.as_str()), (true, "context"));
+        assert!(now.progress_ms >= 11_000, "{}", now.progress_ms);
+        // Once the song has been moved on in another way, what Spotify says counts.
+        pane.on_key(testing::key("n"));
+        assert_eq!(poll().progress_ms, 1000);
     }
 
     #[test]
