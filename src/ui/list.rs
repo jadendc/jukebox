@@ -5,7 +5,9 @@ use super::menu::marks;
 use super::{
     accent,
     chrome::{credits_on_tabs, TAB_ROW},
-    columns, line,
+    columns,
+    feedback::{retry_hint, waiting},
+    line,
     nav::{draw_page_header, over_back},
     recent,
     view::{count, visible},
@@ -235,7 +237,10 @@ impl Spotify {
         let listing = self.listing();
 
         let typing = !matches!(self.screen.mode, Mode::Browse);
-        let help = self.hints(listing.source.as_ref());
+        let help = match self.screen.mode {
+            Mode::Browse if listing.problem.is_some() => retry_hint(&listing),
+            _ => self.hints(listing.source.as_ref()),
+        };
         // A page has its keys where the tabs' screens have their title.
         let title = self.title(&listing, cells);
         let hints_row = if page_header {
@@ -361,9 +366,9 @@ impl Spotify {
         if matches!(self.screen.mode, Mode::Filter) {
             let label = "filter: ";
             let loading = if listing.loading {
-                " · loading…"
+                format!(" · {}", waiting("loading"))
             } else {
-                ""
+                String::new()
             };
             let count = format!(" · {}{loading}", count(listing, shown));
             // Shows the row with the cursor, so a long filter scrolls.
@@ -380,7 +385,7 @@ impl Spotify {
                 loading: true,
                 stale: false,
                 ..
-            } => text("loading…"),
+            } => text(&waiting("loading")),
             Listing {
                 problem: Some(problem),
                 ..
@@ -389,7 +394,7 @@ impl Spotify {
             Listing {
                 note: Some(note), ..
             } => text(note),
-            Listing { loading: true, .. } => text("updating…"),
+            Listing { loading: true, .. } => text(&waiting("updating")),
             _ if self.screen.reordered() => text(&self.summary(listing, shown)),
             _ => None,
         }
@@ -876,7 +881,7 @@ mod tests {
         Listing::update(|listing| listing.problem = Some("broken".to_owned()));
         assert!(testing::screen(&pane).contains("broken"));
         Listing::update(|listing| listing.loading = true);
-        assert!(testing::screen(&pane).contains("loading…"));
+        assert!(testing::screen(&pane).contains("loading."));
         open_with(&mut pane, Source::Liked, &["a"]);
         Listing::update(|listing| listing.note = Some("Saved.".to_owned()));
         assert!(testing::screen(&pane).contains("Saved."));

@@ -368,6 +368,6 @@ mod tests {
         press(&mut pane, &["v"]);
         assert_eq!(testing::started().len(), 1);
         assert!(Listing::load().all);
-        assert!(testing::screen(&pane).contains("loading…"));
+        assert!(testing::screen(&pane).contains("loading."));
     }
 }

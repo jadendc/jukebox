@@ -4,7 +4,9 @@
 //! Addresses are written out, and wrap over as many lines as they need, each of them a link.
 
 use super::{
-    accent, line,
+    accent,
+    feedback::waiting,
+    line,
     nav::{draw_page_header, over_back},
     Spotify, View,
 };
@@ -188,7 +190,7 @@ fn layout(uri: &str, kept: Option<Page>, (columns, height): (u16, u16)) -> Layou
     }
     let looking = !asked || !page.whole && page.problem.is_empty();
     if looking {
-        facts.text(0, "looking…", &Style::plain().dim(), None);
+        facts.text(0, &waiting("looking"), &Style::plain().dim(), None);
     }
     if !page.problem.is_empty() {
         facts.at += 1;
@@ -812,7 +814,7 @@ mod tests {
         // Nothing kept yet.
         kept(&[]);
         pane.on_key(testing::key("Esc"));
-        at(&pane, "looking…");
+        at(&pane, "looking.");
     }
 
     #[test]

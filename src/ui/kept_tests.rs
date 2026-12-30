@@ -58,7 +58,7 @@ fn kept_rows_show_at_once_and_give_way_in_place() {
     let listing = pane.listing();
     assert!(listing.stale && listing.loading);
     assert_eq!(listing.rows.len(), 30);
-    assert!(testing::screen(&pane).contains("updating…"));
+    assert!(testing::screen(&pane).contains("updating."));
     let before = above(&pane);
     // Three new songs on top.
     let newer: Vec<usize> = (100..103).chain(0..30).collect();

@@ -49,7 +49,7 @@ impl Spotify {
             return self.play_selected();
         }
         match found.kind.as_str() {
-            "device" => self.move_to(&found.uri),
+            "device" => self.move_to(&found.uri, &found.name),
             "playlist" => self.open(Source::Playlist {
                 uri: found.uri,
                 name: found.name,
@@ -86,7 +86,7 @@ impl Spotify {
             return;
         };
         if found.kind == "device" {
-            return self.move_to(&found.uri);
+            return self.move_to(&found.uri, &found.name);
         }
         // A line that only says something.
         if found.uri.is_empty() && found.opens.is_none() {
@@ -109,6 +109,8 @@ impl Spotify {
                 let at = before
                     .filter(|&&at| !listing.rows[at].uri.is_empty())
                     .count();
+                // Before the list takes the place of the one held for what plays.
+                self.keep_before();
                 // Sorted or filtered, the pages after these aren't what follows.
                 let next = listing.next.filter(|_| !self.screen.reordered());
                 held::keep(source, songs.cloned().collect(), at, next);
@@ -168,10 +170,11 @@ impl Spotify {
         self.show(View::Player);
     }
 
-    fn move_to(&mut self, device: &str) {
+    fn move_to(&mut self, device: &str, name: &str) {
         self.start(&["transfer", device]);
         self.screen.trail.clear();
         self.show(View::Player);
+        self.say(format!("Moving to {name}."));
     }
 
     /// Saves or follows the row, or takes that back.

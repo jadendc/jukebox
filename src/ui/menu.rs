@@ -9,7 +9,7 @@ use super::{
     chrome::accent_fill,
     line,
     nav::{draw_page_header, over_back},
-    pins, truncate, Spotify, View,
+    pins, previous, truncate, Spotify, View,
 };
 use crate::{
     api::{Found, Source},
@@ -51,6 +51,8 @@ enum Act {
     Copy,
     Remove,
     Pin,
+    /// Back to what played before.
+    Previous,
     Close,
 }
 
@@ -204,6 +206,11 @@ impl Spotify {
         } else {
             vec![
                 (Act::Play, "Play", true),
+                (
+                    Act::Previous,
+                    "Back to what played before",
+                    item.uri == self.uri() && previous::before().is_some(),
+                ),
                 (Act::Pin, pin, kind == "playlist" && library),
                 (Act::Like, like, kind != "chapter"),
                 (Act::Queue, "Add to queue", sounds),
@@ -266,6 +273,7 @@ impl Spotify {
                 let context = item.context.unwrap_or_default();
                 self.start_playing(&["start", &item.uri, &context, "0"]);
             }
+            Act::Previous => self.play_before(),
             Act::Like => self.like(&item.uri),
             Act::Pin => self.toggle_pin(&item.uri),
             Act::Queue => {
