@@ -20,16 +20,12 @@ serde_json.workspace = true
 sha2 = "0.10"
 # Version 2 with the system's TLS: no bundled certificate list, whose license cargo-deny rejects.
 ureq = { version = "2.12", default-features = false, features = ["native-tls", "json"] }
+png = "0.18"
 zune-jpeg = "0.5"
 
-# Rex can't show pictures on Windows, so only other systems write them.
-[target.'cfg(not(windows))'.dependencies]
-png = "0.18"
-
-# The tests cover them on every system, and check the pictures against `image`.
+# The tests check the pictures against `image`.
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
-png = "0.18"
 
 [lints]
 workspace = true

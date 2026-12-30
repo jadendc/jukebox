@@ -28,8 +28,6 @@ const BYTES: usize = COLUMNS as usize * PIXELS as usize * 3;
 const HOST: &str = "https://i.scdn.co/";
 /// How the marker starts. No text from Spotify has control characters.
 pub(crate) const MARKER: &str = "\u{1}cover";
-/// Whether this system's Rex can show pictures. Tests cover that on every system.
-const CAN_SHOW: bool = cfg!(any(not(windows), test));
 
 /// The cover of what is playing. Only one is kept.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -44,7 +42,7 @@ pub(crate) struct Cover {
 
 /// Whether to get covers as pictures. On unless the user turned it off.
 pub(crate) fn pictures() -> bool {
-    CAN_SHOW && !store::path("pictures-off").is_file()
+    !store::path("pictures-off").is_file()
 }
 
 /// Turns pictures on or off, and says what that does here.
@@ -59,11 +57,7 @@ pub(crate) fn set_pictures(on: bool) -> Result<String, String> {
         store::write(&off, &true)
     };
     done.map_err(|err| err.to_string())?;
-    Ok(if cfg!(windows) {
-        "Rex can't show pictures on Windows, so the cover is drawn with characters.".to_owned()
-    } else {
-        format!("Pictures are {}.", if on { "on" } else { "off" })
-    })
+    Ok(format!("Pictures are {}.", if on { "on" } else { "off" }))
 }
 
 /// The end of the address, which tells one picture from another.
@@ -161,16 +155,10 @@ fn color([red, green, blue]: [u8; 3]) -> String {
 }
 
 /// Writes the picture at its full size, for Rex to show. Says whether it did.
-#[cfg(any(not(windows), test))]
 fn save_png(picture: &Picture) -> bool {
     picture
         .png()
         .is_some_and(|png| store::write_bytes(&store::path("cover.png"), &png).is_ok())
-}
-
-#[cfg(all(windows, not(test)))]
-const fn save_png(_: &Picture) -> bool {
-    false
 }
 
 /// Gets the cover, unless it is the one already kept. Without it, the player has no picture.

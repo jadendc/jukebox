@@ -118,8 +118,9 @@ In the edit form, `tab`, up and down move between fields, `space` changes public
 
 In a pane 80 columns or wider, the cover is beside the player. The bar under a list has a tiny one, drawn with colored characters, in a pane 60 columns or wider.
 
-- **macOS and Linux:** it can be Spotify's own picture. This is **experimental**: it needs Perl, and Rex's Lua has no public way to show pictures, so `install` adds [RexKit](https://github.com/ZBGC/rexkit)'s Lua kit for it. Where it isn't possible, the cover is drawn with colored characters. `rexkit-jukebox pictures off` draws it that way; `pictures on` goes back.
-- **Windows:** the cover is always drawn with colored characters.
+- It can be Spotify's own picture. This is **experimental**: Rex's Lua has no public way to show pictures, so `install` adds [RexKit](https://github.com/ZBGC/rexkit)'s Lua kit for it.
+- **macOS and Linux** need Perl for that. **Windows** needs a `rexkit` program that has picture support; released versions up to 0.2.11 don't yet.
+- Where it isn't possible, the cover is drawn with colored characters. `rexkit-jukebox pictures off` draws it that way; `pictures on` goes back.
 
 ## Play on this computer with Soloist
 

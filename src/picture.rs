@@ -86,7 +86,6 @@ impl Picture {
     }
 
     /// The picture as it is, in a PNG file.
-    #[cfg(any(not(windows), test))]
     pub(crate) fn png(&self) -> Option<Vec<u8>> {
         let side = |pixels: usize| u32::try_from(pixels).ok();
         let mut file = Vec::new();

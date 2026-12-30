@@ -1,7 +1,7 @@
 //! `rexkit-jukebox install`: the block's plugin, as rexkit-block writes it, and then changed so that
 //! the cover can be a real picture. Rex's Lua can't show one, but `RexKit`'s can (`lua/rexkit.lua`,
-//! MIT, see `lua/LICENSE`), by way of a helper it starts in place of the plugin. Where that isn't
-//! possible, such as on Windows, the block loads and draws as before.
+//! MIT, see `lua/LICENSE`), by way of a helper it starts in place of the plugin: Perl on macOS and
+//! Linux, the `rexkit` program on Windows. Where that isn't possible, the block draws as before.
 
 // Clippy wants `pub`, which `unreachable_pub` rejects.
 #![allow(clippy::redundant_pub_crate)]

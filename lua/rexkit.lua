@@ -1,4 +1,4 @@
--- RexKit for blocks written in Lua. Version 8.
+-- RexKit for blocks written in Lua. Version 9.
 -- https://github.com/ZBGC/rexkit/blob/main/docs/lua-kit.md (MIT license)
 --
 -- Copy this file beside your block. It adds what Rex's own functions don't have: programs that
@@ -8,7 +8,7 @@
 -- the background work, and with `rex do`, as that background work.
 ---@diagnostic disable
 
-local kit = { version = 8 }
+local kit = { version = 9 }
 local MODULE, SHARED = ...
 MODULE = MODULE or ""
 local ACTION = "rexkit_live_" .. MODULE:gsub("%.rexkit$", ""):gsub("[^%w_]", "_")
@@ -701,14 +701,43 @@ while (1) {
 }
 ]=]
 
+-- On Windows, `rexkit` itself does what the launcher does for pictures. This returns where one is that
+-- can, and where Rex's program is.
+local function picture_proxy()
+  local places, installed = {}, os.getenv("LOCALAPPDATA")
+  if os.getenv("REXKIT_BIN") then places[#places + 1] = os.getenv("REXKIT_BIN") end
+  if installed then places[#places + 1] = installed .. "\\Programs\\rexkit\\rexkit.exe" end
+  for dir in (os.getenv("PATH") or ""):gmatch("[^;]+") do
+    places[#places + 1] = dir:gsub('"', ""):gsub("[\\/]+$", "") .. "\\rexkit.exe"
+  end
+  local tried = {}
+  for _, place in ipairs(places) do
+    local file = not tried[place:lower()] and io.open(place, "rb")
+    tried[place:lower()] = true
+    if file then
+      file:close()
+      -- One that is too old says how to use it, and fails.
+      local ran, found = pcall(rex.exec, { place, "__internal", "picture-proxy", "--check", "--rex", rex_program() },
+        { timeout = 5 })
+      local program = ran and found and found.code == 0 and found.stdout:match("^picture%-proxy 1\r?\n([^\r\n]+)")
+      if program then return place, program end
+    end
+  end
+end
+
 -- Like `rex.plugin`, for a block with `opens`, `drops`, `drags`, `kit.image`, `kit.play` or `kit.canvas`. Where that isn't possible,
--- such as on Windows or in a version of Rex that works differently, the block loads as always, without
--- them. Returns whether it is possible.
+-- such as in a version of Rex that works differently, the block loads as always, without them. On Windows
+-- only `kit.image` works, and only with `rexkit` installed. Returns whether all that the block has is possible.
 function kit.plugin(options)
   local root = ROOT
   local file = root .. "/" .. (options.module or ""):gsub("%.", "/") .. ".lua"
-  local source, can, program = io.open(file, "rb"), false, nil
-  if source and not WINDOWS then
+  local source, can, program, proxy = io.open(file, "rb"), false, nil, nil
+  if source and WINDOWS then
+    local text = source:read("*a") or ""
+    if text:find("kit%.image%(") then proxy, program = picture_proxy() end
+    -- Not for files and dragging, which the proxy doesn't add.
+    can = proxy and not (text:find("opens%s*=") or text:find("drops%s*=") or text:find("drags%s*="))
+  elseif source then
     -- The whole path, because a plugin has another PATH.
     local look = 'command -v "$1" && perl -MIO::Select -MIO::Socket::UNIX -MMIME::Base64 -MPOSIX -e 1 '
       .. '&& "$1" __internal lua-plugin --help'
@@ -718,7 +747,7 @@ function kit.plugin(options)
     can = program and help:find("--root ", 1, true) and help:find("--file ", 1, true)
       and help:find("--endpoint ", 1, true)
   end
-  if source and can then
+  if source and (can or proxy) then
     local mine, sum, images = {}, 0, ""
     for key, value in pairs(options) do mine[key] = value end
     -- Rex starts the plugin again when this changes. It follows Lua files only for `module`.
@@ -733,7 +762,8 @@ function kit.plugin(options)
     end
     mine.module, mine.env = nil, { REXKIT_SOURCE = tostring(sum) }
     for key, value in pairs(options.env or {}) do mine.env[key] = value end
-    mine.command = { "/usr/bin/env", "perl", "-e", LAUNCHER, program, root, file, images }
+    mine.command = proxy and { proxy, "__internal", "picture-proxy", "--rex", program, "--root", root, "--file", file }
+      or { "/usr/bin/env", "perl", "-e", LAUNCHER, program, root, file, images }
     options = mine
   end
   if source then source:close() end
@@ -1135,6 +1165,8 @@ function prepare(self, path, picture)
     if data then data:close() end
     if start == "\137PNG\r\n\26\n" then
       picture.png = path
+    elseif WINDOWS then
+      picture.error = NO_PICTURES -- converting needs programs that Windows doesn't have
     else
       picture.converting = true
       convert(self, path, picture)
@@ -1239,7 +1271,7 @@ i=0; while [ -f "$out$i.png" ]; do awk "BEGIN { print 1 / $fps }"; i=$((i + 1));
 -- `kit.image`. `at` can also have `fps` (12 unless you say so), `from` and `seconds` for the part to play (the
 -- first 10 seconds), `paused`, and `once = true` to stop at the end. It needs macOS, or `ffmpeg`.
 function kit.play(self, frame, path, at)
-  if not os.getenv("REXKIT_IMAGES") then return nil, NO_PICTURES end
+  if WINDOWS or not os.getenv("REXKIT_IMAGES") then return nil, NO_PICTURES end
   at = at or {}
   local x, y, width, height = space(frame, at)
   if width < 1 or height < 1 then return nil, "there is no space" end
@@ -1487,7 +1519,7 @@ sips -s format png $size "$1" --out "$2" >/dev/null && sips -c "$4" "$3" "$2" >/
 -- have no fill. nil takes it away. It's behind the next picture or canvas that changes, so it needs one.
 -- Returns whether it's there, and if not, why.
 function kit.background(self, frame, picture)
-  if not os.getenv("REXKIT_IMAGES") then return false, NO_PICTURES end
+  if WINDOWS or not os.getenv("REXKIT_IMAGES") then return false, NO_PICTURES end
   if not picture then self.cache.rexkit_behind, self.cache.rexkit_back = nil, nil return true end
   local size = cell(self)
   local columns, rows = frame.width, frame.height -- `frame` is only for now
@@ -1643,7 +1675,7 @@ function kit.canvas(self, frame, at)
     parts = {}, buttons = {}, shapes = {},
   }, Canvas)
   canvas.width, canvas.height = canvas.columns * 8, canvas.rows * 8 * size.tall / size.wide
-  if not os.getenv("REXKIT_IMAGES") then canvas.show = function() return nil, NO_PICTURES end end
+  if WINDOWS or not os.getenv("REXKIT_IMAGES") then canvas.show = function() return nil, NO_PICTURES end end
   if columns < 1 or rows < 1 then canvas.show = function() return nil, "there is no space" end end
   return canvas
 end
