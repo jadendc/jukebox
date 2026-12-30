@@ -24,6 +24,8 @@ use rexkit_block::{widgets::truncate, Frame, KeyEvent, MouseEvent, MouseKind, St
 use serde::{Deserialize, Serialize};
 use std::fs;
 
+mod page;
+
 /// From this height, the page has the keys under its title and room around the tabs.
 const ROOMY: u16 = 10;
 /// Where the values start.
@@ -684,10 +686,17 @@ impl Spotify {
             }
             MouseKind::Down => {
                 let (columns, height) = self.body();
+                let paged = page::fits(columns, height);
                 let (tabs, top) = places(height);
+                let top = if paged { page::TOP } else { top };
                 // The empty row under the tabs is theirs with bigger targets.
                 let under = event.y == tabs + 1 && tabs + 1 < top;
-                if event.y == tabs || under && settings::get().big_targets {
+                if paged {
+                    if let Some(section) = page::section_at(event.x, event.y) {
+                        self.show_section(section);
+                        return;
+                    }
+                } else if event.y == tabs || under && settings::get().big_targets {
                     let shown = section_tabs(columns, self.screen.section);
                     if let Some(section) = clicked(&shown, event.x) {
                         self.show_section(section);
@@ -697,8 +706,14 @@ impl Spotify {
                 let Some(row) = event.y.checked_sub(top) else {
                     return;
                 };
-                let (lines, chosen) = self.setting_lines(columns);
-                let at = Self::settings_top(height, chosen) + usize::from(row);
+                let (lines, at) = if paged {
+                    let (lines, chosen) = self.page_lines(columns);
+                    (lines, Self::page_top(height, chosen))
+                } else {
+                    let (lines, chosen) = self.setting_lines(columns);
+                    (lines, Self::settings_top(height, chosen))
+                };
+                let at = at + usize::from(row);
                 let Some(&(.., clicked)) = lines.get(at).and_then(|line| line.first()) else {
                     return;
                 };
@@ -723,6 +738,9 @@ impl Spotify {
             ""
         };
         draw_page_header(frame, "Settings", keys);
+        if page::fits(frame.width, frame.height) {
+            return self.draw_page(frame);
+        }
         for (x, label, section) in section_tabs(frame.width, self.screen.section) {
             let style = if section == self.screen.section {
                 accent_fill()
