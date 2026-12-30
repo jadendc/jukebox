@@ -13,6 +13,9 @@ use std::{fs, path::Path, time::Duration};
 /// The argument with which the changed Lua starts the program when Rex can show pictures.
 pub(crate) const PICTURES: &str = "--pictures";
 
+/// The program without a console, which is installed beside this one.
+const QUIET: &str = "rexkit-jukeboxw.exe";
+
 const KIT: &str = include_str!("../lua/rexkit.lua");
 
 /// What rexkit-block 0.2 writes in `init.lua`, and what goes in its place.
@@ -172,6 +175,14 @@ fn patch_file(file: &Path, changes: &[(&str, &str)]) -> Result<(), String> {
     fs::write(file, patch(&lua, changes)?).map_err(|err| err.to_string())
 }
 
+/// Has the Lua in `file` run `quiet` where it would run `program`.
+fn run_instead(file: &Path, program: &Path, quiet: &Path) -> Result<(), String> {
+    // As rexkit-block writes a path into the Lua.
+    let written = |path: &Path| format!("{:?}", path.display().to_string());
+    let lua = fs::read_to_string(file).map_err(|err| err.to_string())?;
+    fs::write(file, lua.replace(&written(program), &written(quiet))).map_err(|err| err.to_string())
+}
+
 /// Installs the plugin in Rex's configuration directory.
 pub(crate) fn install(config_dir: &Path) -> Result<String, String> {
     let spec = ui::Spotify::load().spec();
@@ -180,6 +191,15 @@ pub(crate) fn install(config_dir: &Path) -> Result<String, String> {
     fs::write(dir.join("rexkit.lua"), KIT).map_err(|err| err.to_string())?;
     patch_file(&dir.join("init.lua"), &INIT)?;
     patch_file(&dir.join("block.lua"), &BLOCK)?;
+    if cfg!(windows) {
+        let program = std::env::current_exe().map_err(|err| err.to_string())?;
+        let quiet = program.with_file_name(QUIET);
+        if quiet.is_file() {
+            for file in ["init.lua", "block.lua"] {
+                run_instead(&dir.join(file), &program, &quiet)?;
+            }
+        }
+    }
     Ok(format!("Installed in {}", dir.display()))
 }
 
@@ -221,6 +241,16 @@ mod tests {
         assert_eq!(pane.spec().daemon_args, [] as [String; 0]);
         pane.shows_pictures = true;
         assert_eq!(pane.spec().daemon_args, [PICTURES]);
+    }
+
+    #[test]
+    fn the_lua_can_be_made_to_run_another_program() {
+        let file = testing::dir().join("paths.lua");
+        assert!(crate::store::write_bytes(&file, br#"return "C:\\a\\one.exe""#).is_ok());
+        let paths = (Path::new(r"C:\a\one.exe"), Path::new(r"C:\a\two.exe"));
+        assert!(run_instead(&file, paths.0, paths.1).is_ok());
+        let lua = fs::read_to_string(&file).unwrap_or_default();
+        assert_eq!(lua, r#"return "C:\\a\\two.exe""#);
     }
 
     #[test]
