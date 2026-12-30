@@ -118,7 +118,9 @@ fn lines(pane: &Spotify) -> Vec<String> {
     pane.render(&mut frame);
     let mut cells = vec![vec![' '; usize::from(frame.width)]; usize::from(frame.height)];
     let mut taken = std::collections::BTreeSet::new();
-    for op in &frame.ops {
+    // Blank rows, such as the tint's, are there to be drawn over.
+    let words = |op: &&rexkit_block::DrawOp| !testing::text_of(op).trim().is_empty();
+    for op in frame.ops.iter().filter(words) {
         for (x, c) in (op.x..).zip(testing::text_of(op).chars()) {
             assert!(taken.insert((x, op.y)), "drawn twice at {x},{}", op.y);
             cells[usize::from(op.y - 1)][usize::from(x - 1)] = c;

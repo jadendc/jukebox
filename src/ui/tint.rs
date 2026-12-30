@@ -1,7 +1,7 @@
 //! The accent color taken from the cover of what plays, when the user asks for that.
 //!
 //! The strongest color of the cover is made lighter or darker until text in it reads on the
-//! background. A cover without color leaves the color that was chosen.
+//! background. A cover that is mostly white, gray or black gives its average instead.
 //!
 //! The same color, mixed into the background, is put behind what plays.
 
@@ -47,7 +47,7 @@ pub(super) fn accent(settings: &Settings) -> String {
     }
     let background = settings.palette().background.unwrap_or(DARK);
     let tint = TINT.with_borrow_mut(|tint| {
-        let read = || strongest(&Cover::load().rgb()).map(|color| readable(color, background));
+        let read = || color_of(&Cover::load().rgb()).map(|color| readable(color, background));
         tint.get_or_insert_with(|| Read(read())).0.clone()
     });
     tint.unwrap_or_else(|| settings.accent())
@@ -91,7 +91,7 @@ pub(super) fn wash(frame: &mut Frame, width: u16, rows: u16) {
     if off || rows == 0 {
         return;
     }
-    let Some(color) = strongest(&Cover::load().rgb()) else {
+    let Some(color) = color_of(&Cover::load().rgb()) else {
         return;
     };
     let palette = set.palette();
@@ -174,7 +174,7 @@ pub(super) fn fade_marker() -> Option<String> {
     }
     let palette = set.palette();
     let base = palette.background.unwrap_or(DARK);
-    let color = strongest(&Cover::load().rgb());
+    let color = color_of(&Cover::load().rgb());
     let to = color
         .and_then(|color| Some(hex(mix(channels(base), color, strength(&set, color)?))))
         .unwrap_or_else(|| base.to_owned());
@@ -258,6 +258,17 @@ fn strongest(rgb: &[u8]) -> Option<[u8; 3]> {
     })
 }
 
+/// The color that stands for a cover. `None` without a cover.
+fn color_of(rgb: &[u8]) -> Option<[u8; 3]> {
+    let pixels = rgb.as_chunks::<3>().0;
+    let mean = || {
+        let sum = |at: usize| pixels.iter().map(|one| usize::from(one[at])).sum::<usize>();
+        let part = |at| u8::try_from(sum(at) / pixels.len()).unwrap_or(u8::MAX);
+        (!pixels.is_empty()).then(|| [part(0), part(1), part(2)])
+    };
+    strongest(rgb).or_else(mean)
+}
+
 /// `color`, moved toward white or black until text in it reads on `background`.
 fn readable(color: [u8; 3], background: &str) -> String {
     let under = lightness(background);
@@ -294,9 +305,10 @@ mod tests {
         settings.accent_from_cover = true;
         let red = accent(&settings);
         assert!(red.starts_with("#d") || red.starts_with("#e"), "{red}");
-        // A gray one has none to give.
-        cover([120, 120, 130]);
-        assert_eq!(accent(&settings), settings.accent());
+        // A white one gives white, and no cover nothing.
+        cover([250, 250, 250]);
+        assert_eq!(accent(&settings), "#fafafa");
+        assert_eq!(color_of(&[]), None);
     }
 
     #[test]
@@ -331,9 +343,15 @@ mod tests {
         let blue = words();
         assert_eq!(blue[1], red[2]);
         assert_ne!(blue[2], blue[1]);
-        // A gray cover leaves the background as the theme has it.
-        cover([120, 120, 130]);
-        assert_eq!(words()[2], words()[3]);
+        // A white cover lightens it, without a hue.
+        cover([250, 250, 250]);
+        let white = words();
+        let [red, green, blue] = channels(&white[2]);
+        assert!(
+            red == green && green == blue && red > channels(&white[3])[0],
+            "{}",
+            white[2]
+        );
     }
 
     #[test]
