@@ -1167,6 +1167,26 @@ mod tests {
     }
 
     #[test]
+    fn loads_pages_up_to_the_row_that_is_wanted_and_no_further() {
+        testing::login();
+        opened(Source::Liked, &[]);
+        Listing::update(|listing| listing.until = 2);
+        for uri in ["a", "b", "c"] {
+            testing::reply(
+                200,
+                &format!(
+                    r#"{{"next":"more","items":[{{"track":{{"type":"track","uri":"{uri}"}}}}]}}"#
+                ),
+            );
+        }
+        let source = serde_json::to_string(&Source::Liked).unwrap_or_default();
+        let generation = Listing::load().generation.to_string();
+        assert!(run(&["list", &source, "0", &generation]));
+        assert_eq!(Listing::load().rows.len(), 2);
+        assert_eq!(urls().len(), 2);
+    }
+
+    #[test]
     fn a_reload_keeps_every_page_that_was_loaded() {
         testing::login();
         let source = Source::Liked;
