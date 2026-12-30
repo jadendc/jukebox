@@ -32,6 +32,7 @@ mod store;
 mod sys;
 #[cfg(test)]
 mod testing;
+mod theme;
 mod thumbs;
 mod ui;
 

@@ -54,6 +54,11 @@ struct Rows {
 /// The first height with room for empty rows between the parts.
 const TALL: u16 = 20;
 
+/// The row of the song's title.
+pub(super) const fn title_row(height: u16) -> u16 {
+    rows(height).title
+}
+
 const fn rows(height: u16) -> Rows {
     if height >= TALL {
         Rows {
@@ -514,6 +519,12 @@ impl Spotify {
             if name.contains(&usize::from(column)) {
                 self.player_key("d");
             }
+        } else if event.y == rows.buttons + 1 && crate::settings::get().big_targets {
+            // Buttons of two rows, where nothing else is on the second.
+            self.player_mouse(&MouseEvent {
+                y: rows.buttons,
+                ..event.clone()
+            });
         }
     }
 

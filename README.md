@@ -160,12 +160,13 @@ They get the name and version of this app, and nothing about you or your account
 
 ## Settings
 
-Press `,`, or click `⚙` at the top right. Up and down choose, `enter` or left and right change, `esc` goes back. A change applies at once.
+Press `,`, or click `⚙` at the top right. The sections have a tab each: click one, or press `tab` and `shift+tab`. Up and down choose, `enter` or left and right change (a right click goes the other way), `esc` goes back. A change applies at once.
 
-- **Outside Spotify**: MusicBrainz, Wikipedia and lyrics, each off until you turn it on, and each saying what it sends. While one is off, nothing is sent to it.
-- **Looks**: accent color (presets, or six hex digits), high contrast (no dim text), plain ASCII symbols, words on the transport buttons, compact rows without covers, pictures.
-- **Playing**: volume step, Spotify app or Soloist, Soloist loudness, sleep timer.
-- **Restore defaults** takes two presses. It doesn't log out.
+- **Looks**: theme (the usual colors, Spotify, Nord, Dracula, Gruvbox or a light paper one; all but the first paint the whole pane), accent color (presets, or six hex digits), terminal colors (none of Jukebox's own, but for the covers), high contrast (white on black, no dim text), plain ASCII symbols, words on the transport buttons, compact rows without covers, bigger click targets (room between rows, and a click beside or below a button counts), pictures.
+- **Playing**: volume step, hide explicit songs, Spotify app or Soloist, Soloist loudness, sleep timer.
+- **Lyrics**: how they look (see [Lyrics](#lyrics)).
+- **Online**: MusicBrainz, Wikipedia and lyrics, each off until you turn it on, and each saying what it sends. While one is off, nothing is sent to it.
+- **More**: recent searches, and restoring the defaults, which takes two presses. It doesn't log out.
 
 They are kept in `settings.json`, which `pictures`, `lyrics`, `player` and `normalize` also write. Where Soloist is stays apart. Font size and screen readers are up to your terminal. Soloist has no setting for audio quality: choose it in a Spotify app, under the device's quality settings ([how](https://support.spotify.com/us/article/lossless-audio-quality/)). The player shows the quality that Soloist reports.
 

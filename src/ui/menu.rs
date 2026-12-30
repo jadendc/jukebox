@@ -96,6 +96,12 @@ pub(super) fn after(
         .collect()
 }
 
+/// The rows from one choice to the next: with bigger targets, an empty one between, which counts
+/// for the one above.
+fn menu_step() -> u16 {
+    1 + u16::from(settings::get().big_targets)
+}
+
 impl Spotify {
     /// Whether the song that plays is saved, once that is known.
     pub(super) fn liked(&self) -> Option<bool> {
@@ -339,7 +345,8 @@ impl Spotify {
 
     /// The first choice that shows, so that the chosen one does.
     fn menu_top(&self, at: usize) -> usize {
-        at.saturating_sub(usize::from(self.body().1.saturating_sub(FROM + 1)))
+        let fit = self.body().1.saturating_sub(FROM).div_ceil(menu_step());
+        at.saturating_sub(usize::from(fit.saturating_sub(1)))
     }
 
     pub(super) fn menu_mouse(&mut self, event: &MouseEvent) {
@@ -350,7 +357,8 @@ impl Spotify {
             MouseKind::Down => {
                 let at = self.screen.menu.as_ref().map_or(0, |menu| menu.at);
                 if let Some(row) = event.y.checked_sub(FROM) {
-                    self.choose_in_menu(self.menu_top(at) + usize::from(row));
+                    let row = usize::from(row / menu_step());
+                    self.choose_in_menu(self.menu_top(at) + row);
                 }
             }
             _ => {}
@@ -374,7 +382,7 @@ impl Spotify {
                 Style::plain()
             };
             frame.print_styled(3, y, truncate(says, room), style);
-            y += 1;
+            y += menu_step();
         }
         let says = self.report.note.as_deref();
         if let Some(says) = says.or(self.report.problem.as_deref()) {

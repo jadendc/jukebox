@@ -243,7 +243,7 @@ mod tests {
     #[test]
     fn the_settings_turn_them_off_and_clear_them() {
         let mut pane = pane(&["a"]);
-        press(&mut pane, &["Down", ","]);
+        press(&mut pane, &["Down", ",", "BackTab"]);
         // Down until it shows, then a click on its line.
         let click = |pane: &mut Spotify, label: &str| {
             for _ in 0..30 {

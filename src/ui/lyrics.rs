@@ -167,7 +167,9 @@ impl Spotify {
     pub(super) fn draw_overlay(&self, frame: &mut Frame, area: Rect) {
         let look = settings::get().lyric_look.clone();
         let panel = look.background();
-        let panel = panel.map(|color| fade(&color, PANE, look.opacity()));
+        let palette = settings::get().palette();
+        let pane = palette.background.unwrap_or(PANE);
+        let panel = panel.map(|color| fade(&color, pane, look.opacity()));
         let from = frame.ops.len();
         if panel.is_some() {
             let blank = " ".repeat(usize::from(area.width));
@@ -175,7 +177,7 @@ impl Spotify {
                 frame.print_styled(area.x, y, blank.clone(), Style::plain());
             }
         }
-        self.draw_words(frame, area, &look, panel.as_deref().unwrap_or(PANE));
+        self.draw_words(frame, area, &look, panel.as_deref().unwrap_or(pane));
         // Whatever has no background of its own is on the panel.
         if let Some(panel) = panel {
             for span in frame.ops[from..].iter_mut().flat_map(|op| &mut op.spans) {
@@ -250,11 +252,13 @@ impl Spotify {
             }
         };
         let marked = look.current_color().unwrap_or_else(accent);
-        let marked = styled(Some(marked), TEXT, Style::plain()).bold();
+        let palette = settings::get().palette();
+        let text = palette.text.unwrap_or(TEXT);
+        let marked = styled(Some(marked), text, Style::plain()).bold();
         let (stands_in, plain) = if timed {
-            (DIM, dim)
+            (palette.muted.unwrap_or(DIM), dim)
         } else {
-            (TEXT, Style::plain())
+            (text, Style::plain())
         };
         let other = styled(look.other_color(), stands_in, plain);
         let mut y = words_row(area);

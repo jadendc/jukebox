@@ -116,7 +116,7 @@ impl Spotify {
             |key, label, value: String, notes: &[&str]| row(Key::Lyric(key), label, value, notes);
         let on = |on| switch(on).to_owned();
         vec![
-            heading("Lyrics: l shows them"),
+            heading("l shows them. LRCLIB is turned on under Online."),
             lyric(
                 Lyric::Mode,
                 "Shown as",
@@ -160,7 +160,7 @@ impl Spotify {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::settings::Section, *};
     use crate::testing;
     use rexkit_block::RexBlock;
 
@@ -172,6 +172,7 @@ mod tests {
     }
 
     fn choose(pane: &mut Spotify, key: Lyric) {
+        pane.screen.section = Section::Lyrics;
         for at in 0..60 {
             pane.screen.setting = at;
             pane.screen.hex.clear();

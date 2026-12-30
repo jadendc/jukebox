@@ -54,8 +54,12 @@ impl Spotify {
 
     /// The lines of the row at `n` of those that show, and the empty ones after it. An entry of
     /// the library's menu takes one line, and an empty one sets the playlists off from the menu.
+    /// With bigger targets, a row of one line has an empty one that is its own.
     fn row_lines(&self, listing: &Listing, rows: &[usize], n: usize) -> (u16, u16) {
         let tall = self.row_height();
+        if tall == 1 && crate::settings::get().big_targets {
+            return (2, 0);
+        }
         let menu = |n: usize| listing.rows[rows[n]].kind.is_empty();
         if tall == 1 || !menu(n) {
             return (tall, 0);
