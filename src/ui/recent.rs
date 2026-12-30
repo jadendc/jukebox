@@ -18,6 +18,11 @@ pub(super) fn kept() -> Vec<String> {
     if settings::get().recent_off {
         return Vec::new();
     }
+    stored()
+}
+
+/// What is on disk, which turning them off doesn't remove.
+pub(super) fn stored() -> Vec<String> {
     store::read(&store::path(FILE)).unwrap_or_default()
 }
 

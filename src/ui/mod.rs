@@ -751,11 +751,11 @@ impl RexBlock for Spotify {
             return;
         }
         match self.screen.view {
-            View::Player => {
+            View::Player if !self.view_hidden() => {
                 self.want_app();
                 self.want_up_next();
             }
-            View::List | View::Info | View::Settings => {}
+            View::Player | View::List | View::Info | View::Settings => {}
         }
         if self.screen.lyrics_open {
             self.want_lyrics();
@@ -798,6 +798,10 @@ impl RexBlock for Spotify {
     }
 
     fn on_paste(&mut self, text: &str) {
+        // Not into what the lyrics hide.
+        if self.view_hidden() {
+            return;
+        }
         if self.screen.view == View::Settings && !self.screen.help {
             return self.type_color(text.trim());
         }

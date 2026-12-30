@@ -24,9 +24,14 @@ impl Spotify {
         }
     }
 
-    /// Whether the keys are being typed into a box.
-    fn typing(&self) -> bool {
+    /// Whether there is a box to type into, in view or not.
+    fn boxed(&self) -> bool {
         self.screen.view == View::List && !matches!(self.screen.mode, Mode::Browse)
+    }
+
+    /// Whether the keys are being typed into one. Nothing is typed into what can't be seen.
+    fn typing(&self) -> bool {
+        self.boxed() && !self.view_hidden()
     }
 
     /// `l` opens and closes them on every screen. `true` if the key did.
@@ -76,8 +81,11 @@ impl Spotify {
             "Down" => self.scroll_lyrics(1, false),
             "Pageup" => self.scroll_lyrics(-1, true),
             "Pagedown" => self.scroll_lyrics(1, true),
-            // These open something, which closes the lyrics.
-            "," | "g" | "w" | "?" => return false,
+            // The settings are under them already.
+            "," if self.screen.view == View::Settings => self.close_overlay(),
+            // These open something, which closes the lyrics or lies over them.
+            "?" if !self.boxed() => return false,
+            "," | "g" | "w" if !self.boxed() && self.screen.view != View::Settings => return false,
             _ => {}
         }
         true
@@ -241,6 +249,61 @@ mod tests {
             (pane.screen.view, pane.screen.lyrics_open),
             (View::Settings, false)
         );
+    }
+
+    #[test]
+    fn nothing_is_typed_or_done_where_they_hide_the_view() {
+        // Opened from the bar while a search was being typed.
+        let mut hidden = pane(LyricMode::Full, (80, 24));
+        hidden.on_key(testing::key("/"));
+        hidden.toggle_overlay();
+        for key in ["a", ",", "g", "w", "?"] {
+            hidden.on_key(testing::key(key));
+        }
+        hidden.on_paste("pasted");
+        assert_eq!(hidden.screen.input.text(), "");
+        assert!(hidden.screen.lyrics_open && !hidden.screen.help);
+        hidden.on_key(testing::key("l"));
+        assert!(!hidden.screen.lyrics_open);
+
+        // Over the settings, the comma shows them rather than going back from them.
+        let mut hidden = pane(LyricMode::Full, (80, 24));
+        hidden.on_key(testing::key(","));
+        hidden.on_key(testing::key("l"));
+        hidden.on_key(testing::key("g"));
+        hidden.on_paste("#112233");
+        assert!(hidden.screen.lyrics_open && hidden.screen.hex.is_empty());
+        hidden.on_key(testing::key(","));
+        assert_eq!(
+            (hidden.screen.view, hidden.screen.lyrics_open),
+            (View::Settings, false)
+        );
+    }
+
+    #[test]
+    fn a_filter_never_runs_under_the_side_panel() {
+        let mut pane = pane(LyricMode::Side, (80, 24));
+        pane.open(Source::Liked);
+        fill();
+        pane.screen.mode = Mode::Filter;
+        pane.screen.filter.set("very long ".repeat(12));
+        pane.screen.lyrics_open = true;
+        assert_keeps_out(&pane);
+        assert!(testing::screen_of(&pane, 80, 24).contains("0 of 40"));
+    }
+
+    #[test]
+    fn a_tick_asks_for_nothing_that_they_hide() {
+        for (mode, asks) in [(LyricMode::Full, false), (LyricMode::Side, true)] {
+            crate::once::forget();
+            let mut pane = pane(mode, (100, 30));
+            pane.toggle_overlay();
+            let before = testing::started().len();
+            pane.on_tick(1000);
+            let next = testing::started().split_off(before);
+            let up_next = next.iter().any(|words| words[0] == "up-next");
+            assert_eq!(up_next, asks, "{mode:?} {next:?}");
+        }
     }
 
     #[test]

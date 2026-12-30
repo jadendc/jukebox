@@ -243,7 +243,7 @@ impl Spotify {
         let rows = visible(&listing, &self.screen);
         let search = matches!(listing.source, None | Some(Source::Search { .. }));
         let empty = listing.rows.is_empty();
-        let status = self.status(&listing, rows.len());
+        let status = self.status(&listing, rows.len(), cells);
         // A long note, such as a link that could not be copied, takes the row of the hints too.
         match status.as_deref() {
             Some([one]) if width(&one.text) > cells => {
@@ -348,19 +348,22 @@ impl Spotify {
     }
 
     /// What goes above the rows. `None` when there is nothing to say.
-    fn status(&self, listing: &Listing, shown: usize) -> Option<Vec<Span>> {
+    fn status(&self, listing: &Listing, shown: usize, cells: usize) -> Option<Vec<Span>> {
         let dim = Style::plain().dim();
         let text = |text: &str| Some(vec![Span::styled(text, dim.clone())]);
         if matches!(self.screen.mode, Mode::Filter) {
-            let mut spans = vec![Span::styled("filter: ", Style::plain().fg(accent()))];
-            let (rows, at) = self.screen.filter.rows(usize::MAX);
-            spans.extend(rows.into_iter().nth(at).unwrap_or_default());
+            let label = "filter: ";
             let loading = if listing.loading {
                 " · loading…"
             } else {
                 ""
             };
             let count = format!(" · {}{loading}", count(listing, shown));
+            // Shows the row with the cursor, so a long filter scrolls.
+            let room = cells.saturating_sub(label.len() + width(&count)).max(1);
+            let (rows, at) = self.screen.filter.rows(room);
+            let mut spans = vec![Span::styled(label, Style::plain().fg(accent()))];
+            spans.extend(rows.into_iter().nth(at).unwrap_or_default());
             spans.push(Span::styled(count, dim));
             return Some(spans);
         }

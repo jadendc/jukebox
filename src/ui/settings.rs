@@ -226,7 +226,7 @@ impl Spotify {
                 switch(!now.recent_off),
                 &["The last ten, kept on this computer only."],
             ),
-            row(Key::Forget, "Clear searches", format!("{} kept", recent::kept().len()), &[]),
+            row(Key::Forget, "Clear searches", format!("{} kept", recent::stored().len()), &[]),
             row(Key::Player, "Plays on", player, &overridden),
             row(Key::Loudness, "Soloist loudness", loudness, &["From the next Soloist start."]),
             row(
@@ -380,14 +380,14 @@ impl Spotify {
             }
             Some(key) => {
                 self.save(|settings| change(settings, key, by));
-                // A mode that takes all would hide this page.
-                self.uncover();
                 if key == Key::Explicit {
                     forget_lists();
                 }
             }
             None => {}
         }
+        // A mode that takes all would hide this page, and restoring the defaults may choose one.
+        self.uncover();
     }
 
     /// Takes a digit of a color that can be typed, and uses it as soon as it is whole.
@@ -504,6 +504,7 @@ const fn ascii(glyph: char) -> char {
         '↑' => '^',
         '⇄' => 'x',
         '↻' => '@',
+        '−' => '-',
         other => other,
     }
 }
@@ -696,6 +697,39 @@ mod tests {
         press(&mut pane, &["Enter"]);
         assert_eq!(*settings::get(), Settings::default());
         assert!(crate::store::path("tokens.json").is_file());
+    }
+
+    #[test]
+    fn plain_symbols_reach_the_volume_buttons() {
+        let pane = pane();
+        assert!(settings::update(|now| now.plain = true).is_ok());
+        let shown = testing::screen_of(&pane, 80, 60);
+        assert!(shown.contains("- 50% +") && !shown.contains('−'), "{shown}");
+    }
+
+    #[test]
+    fn restoring_the_defaults_is_never_hidden_by_the_lyrics() {
+        let mut pane = pane();
+        assert!(settings::update(|now| {
+            now.lyric_look.mode = settings::LyricMode::Strip;
+        })
+        .is_ok());
+        // Room for a strip, and none for the usual side panel.
+        pane.on_resize(70, 30);
+        press(&mut pane, &[",", "l"]);
+        choose(&mut pane, "Restore defaults");
+        press(&mut pane, &["Enter", "Enter"]);
+        assert!(!pane.screen.lyrics_open);
+    }
+
+    #[test]
+    fn counts_the_searches_that_are_on_disk_while_they_are_off() {
+        let pane = pane();
+        recent::keep("abc");
+        assert!(settings::update(|now| now.recent_off = true).is_ok());
+        let rows = pane.setting_rows();
+        let row = rows.iter().find(|row| row.label == "Clear searches");
+        assert_eq!(row.map(|row| row.value.as_str()), Some("1 kept"));
     }
 
     #[test]
