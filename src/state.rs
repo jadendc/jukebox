@@ -276,7 +276,12 @@ impl Listing {
         self.loading = false;
         match answer {
             Ok(page) => {
-                self.rows.extend(page.rows);
+                let mut rows = page.rows;
+                // A song that was played again is on a later page too.
+                if self.source == Some(Source::Recent) {
+                    rows.retain(|new| self.rows.iter().all(|row| row.uri != new.uri));
+                }
+                self.rows.extend(rows);
                 self.hidden += page.hidden;
                 self.next = page.next;
                 // Only the first page brings it.

@@ -11,7 +11,7 @@
 use super::{accent, columns, line, Spotify, View};
 use crate::{
     api::{Found, Playback, Window},
-    background::{self, UP_NEXT},
+    background::{self, MOST, UP_NEXT},
     state::UpNext,
     store::{self, now_ms},
     thumbs,
@@ -22,6 +22,8 @@ use rexkit_block::{widgets::width, Frame, Style};
 const COVERS_FROM_WIDTH: u16 = 60;
 /// With fewer lines, nothing shows.
 const FEWEST: u16 = 3;
+/// With this few items left below the first one shown, the next page is asked for.
+const NEARLY: usize = 12;
 /// The most songs that a click has played one after another.
 const SENT: usize = 30;
 
@@ -262,6 +264,26 @@ impl Spotify {
         let by = |at: usize| i16::try_from(at).unwrap_or(0);
         self.screen.scroll = by(to) - by(section.start);
         self.screen.scrolled = self.uri().to_owned();
+        if later && to + NEARLY >= section.items.len() {
+            self.want_more();
+        }
+    }
+
+    /// Asks for the songs after the last one kept of the playlist or album, if it has more.
+    fn want_more(&mut self) {
+        let next = self.up_next.get(self.one_shot, UpNext::load);
+        let playing = self.report.playback.as_ref();
+        if playing.is_none_or(|now| now.shuffle) || next.window.rows.len() >= MOST {
+            return;
+        }
+        let last = next.window.rows.last();
+        let Some(from) = last
+            .map(|row| row.at + 1)
+            .filter(|&end| end < next.window.total)
+        else {
+            return;
+        };
+        self.start(&["more", &next.window.context, &from.to_string()]);
     }
 
     /// Whether row `y` is of the timeline.
@@ -397,6 +419,31 @@ impl Spotify {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scrolling_near_the_end_brings_the_next_page_once() {
+        let mut pane = timeline(30, 300, &[], |_| {});
+        for _ in 0..40 {
+            pane.on_key(testing::key("j"));
+        }
+        let asked: Vec<String> = testing::started()
+            .iter()
+            .map(|words| words.join(" "))
+            .filter(|words| words.starts_with("more"))
+            .collect();
+        assert_eq!(asked, [format!("more {MIX} 50")]);
+        testing::login();
+        let item = |n: u32| format!(r#"{{"item":{{"type":"track","uri":"spotify:track:{n}"}}}}"#);
+        let items = [item(51), item(52)].join(",");
+        testing::reply(200, &format!(r#"{{"total":300,"items":[{items}]}}"#));
+        assert!(background::run(&["more", MIX, "50"]));
+        let rows = UpNext::load().window.rows;
+        assert_eq!(rows.last().map(|row| row.at), Some(51));
+        assert!(testing::requests()[0].url.ends_with("limit=50&offset=50"));
+        // Of another list, nothing is added.
+        assert!(background::run(&["more", "spotify:playlist:other", "0"]));
+        assert_eq!(testing::requests().len(), 1);
+    }
+
     use super::*;
     use crate::{
         api::{Found, Playback, Source, Window},

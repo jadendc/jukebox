@@ -22,6 +22,8 @@ const LOOKS: u32 = 3;
 
 /// The most songs kept of what plays next.
 pub(crate) const UP_NEXT: usize = 20;
+/// The most rows that scrolling on brings of a playlist after what plays.
+pub(crate) const MOST: usize = 500;
 
 /// Put before a command that plays music, to play it with Soloist. It goes first, where no text of
 /// the user's can be, such as a playlist's name.
@@ -65,6 +67,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
             settle(done.err());
         }
         ["up-next", after] => up_next(after),
+        ["more", context, ..] => more(context),
         ["info", uri] => info::fetch(uri),
         ["thumbs", ref urls @ ..] => thumbs::fetch(urls),
         ["queued"] => drain(),
@@ -207,6 +210,49 @@ fn up_next(after: &str) {
         Report::update(|report| report.wait_until_ms = now_ms() + seconds * 1000);
         UpNext::stale();
     }
+}
+
+/// Adds the next page of the playlist or album to what shows under the player.
+fn more(context: &str) {
+    let end = |next: &UpNext| {
+        let kept = next.window.context == context;
+        next.window
+            .rows
+            .last()
+            .filter(|_| kept)
+            .map(|row| row.at + 1)
+    };
+    let Some(from) = end(&UpNext::load()) else {
+        return;
+    };
+    let Ok(page) = api::continued(context, from) else {
+        return;
+    };
+    // Another song may have started meanwhile.
+    let mut next = UpNext::load();
+    if end(&next) == Some(from) {
+        next.window.rows.extend(page.rows);
+        next.save();
+    }
+}
+
+/// A page of a list. The queue goes on with what plays, as far as that can be told.
+fn page_of(source: &Source, offset: u32, last: Option<&Found>) -> Result<api::Page, Error> {
+    if *source != Source::Queue {
+        return api::list(source, offset);
+    }
+    if offset > 0 {
+        let context = last.and_then(|row| row.context.as_deref());
+        return api::continued(context.unwrap_or_default(), offset);
+    }
+    let mut page = api::list(source, 0)?;
+    if let Some(now) = Report::load().playback {
+        // The queue still shows where the rest can't be read.
+        if let Err(Error::Wait(seconds)) = api::after_queue(&mut page, &now) {
+            return Err(Error::Wait(seconds));
+        }
+    }
+    Ok(page)
 }
 
 /// The song that plays, as a row.
@@ -494,13 +540,13 @@ fn reload(before: &Listing) {
     };
     // Spotify takes a moment to show what it was told.
     sys::sleep(SETTLE);
-    let mut answer = api::list(source, 0);
+    let mut answer = page_of(source, 0, None);
     while let Ok(page) = &mut answer {
         let loaded = |next| before.next.is_none_or(|end| next < end);
         let Some(next) = page.next.filter(|&next| loaded(next)) else {
             break;
         };
-        match api::list(source, next) {
+        match page_of(source, next, page.rows.last()) {
             Ok(more) => {
                 page.rows.extend(more.rows);
                 page.hidden += more.hidden;
@@ -524,7 +570,8 @@ fn reload(before: &Listing) {
 fn list(source: &Source, offset: u32, generation: u64) {
     let mut from = Some(offset);
     while let Some(offset) = from.take() {
-        let answer = api::list(source, offset).map_err(|err| err.to_string());
+        let last = Listing::load().rows.pop();
+        let answer = page_of(source, offset, last.as_ref()).map_err(|err| err.to_string());
         // A page of nothing but explicit ones leaves nothing to scroll to.
         let none = matches!(&answer, Ok(page) if page.rows.is_empty() && page.hidden > 0);
         Listing::update(|listing| {
@@ -535,7 +582,8 @@ fn list(source: &Source, offset: u32, generation: u64) {
                     || listing.all && listing.rows.len() < ALL
                     || listing.rows.len() < listing.until;
                 if wanted && listing.problem.is_none() {
-                    from = listing.next;
+                    let queue = *source == Source::Queue && listing.rows.len() >= MOST;
+                    from = listing.next.filter(|_| !queue);
                     listing.loading = from.is_some();
                 }
             }

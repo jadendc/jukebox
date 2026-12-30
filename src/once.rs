@@ -54,6 +54,7 @@ fn what(words: &[&str]) -> Option<(String, String)> {
         ["queue", uri] => (format!("queue {uri}"), ""),
         // So that opening a page again doesn't ask beside the first.
         ["info", uri] => (format!("info {uri}"), ""),
+        ["more", context, from] => (format!("more {context} {from}"), ""),
         _ => return None,
     };
     Some((slot, key.to_owned()))

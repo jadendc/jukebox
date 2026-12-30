@@ -90,6 +90,10 @@ impl Spotify {
         if found.kind == "device" {
             return self.move_to(&found.uri);
         }
+        // A line that only says something.
+        if found.uri.is_empty() && found.opens.is_none() {
+            return;
+        }
         if let Some(source) = &listing.source {
             self.note_pick(source, &found.uri, from_here[0]);
         }
@@ -109,8 +113,9 @@ impl Spotify {
             // These send the ones after it too, to go on with.
             let uris: Vec<&str> = from_here
                 .iter()
-                .take(SENT_AT_ONCE)
                 .map(|&at| listing.rows[at].uri.as_str())
+                .filter(|uri| !uri.is_empty())
+                .take(SENT_AT_ONCE)
                 .collect();
             let uris = uris.join(",");
             let from = found.resume_ms.to_string();

@@ -124,6 +124,10 @@ Unfollowing a playlist of your own is how Spotify deletes it.
 
 In the edit form, `tab`, up and down move between fields, `space` changes public or private, `enter` saves and `esc` cancels. A cover is the full path of a JPEG file (`~` and quotes are fine), up to 192 KB. A description can't be emptied here. Opened from your library, the form doesn't know the description or who sees the playlist, and keeps them unless you set them.
 
+## Long lists
+
+Lists load 50 rows at a time as you scroll, and so does the playlist under the player (up to 500 rows past what plays). Spotify only tells the next few of the queue, so with shuffle off the queue list goes on with the playlist or album that plays, under a line that says those are not queued. How far back the history goes is up to Spotify.
+
 ## Explicit songs
 
 "Hide explicit songs" in the settings (off at first) leaves explicit songs and episodes out of every list, and skips one that Spotify starts by itself, pausing after several in a row. It only works while Jukebox is open, and a second or two may be heard, up to ten if the song was started elsewhere. Spotify's own explicit filter, in its app, is the reliable block.

@@ -1,5 +1,6 @@
 //! Lists of things to play (search results, the library, the queue).
 
+use super::Playback;
 use super::{clean, is_saved, player, send, thumb_url, Error, API};
 use crate::auth;
 use crate::explicit;
@@ -370,10 +371,13 @@ fn followed_artists() -> Result<Page, Error> {
     })
 }
 
-/// What was played last, each song once.
+/// What was played last, each song once. The next page is of what played before a second.
 fn recent_page(body: &Value) -> Page {
     let mut page = library_page(body, Some("track"), 0, LIBRARY_PAGE);
-    page.next = None;
+    let before = body["cursors"]["before"].as_str();
+    page.next = before
+        .filter(|_| body["next"].is_string())
+        .and_then(|ms| (ms.parse::<u64>().ok()? / 1000).try_into().ok());
     let mut seen = std::collections::HashSet::new();
     page.rows.retain(|row| seen.insert(row.uri.clone()));
     page
@@ -572,6 +576,70 @@ pub(crate) fn looked_up(context: &str, uri: &str) -> bool {
     kept.is_some_and(|kept| kept.context == context && kept.uris.iter().any(|one| one == uri))
 }
 
+/// A page of the songs of `context` from `from` on, in its own order.
+pub(crate) fn continued(context: &str, from: u32) -> Result<Page, Error> {
+    let Some(path) = songs_of(context) else {
+        return Ok(Page::default());
+    };
+    let (total, mut rows) = songs_at(&path, from)?;
+    rows.retain(|row| !row.uri.is_empty());
+    for row in &mut rows {
+        row.context = Some(context.to_owned());
+    }
+    let next = from.saturating_add(LIBRARY_PAGE);
+    Ok(Page {
+        rows,
+        next: (next < total).then_some(next),
+        ..Page::default()
+    })
+}
+
+/// A line of a list that only says something.
+fn says(text: String) -> Found {
+    Found {
+        name: text,
+        ..Found::default()
+    }
+}
+
+/// Goes on after the queue, which Spotify cuts short, with the songs of the playlist or album
+/// that plays. Under a line of its own, as they are not queued.
+pub(crate) fn after_queue(page: &mut Page, now: &Playback) -> Result<(), Error> {
+    if now.shuffle {
+        let text = "Shuffle is on: Spotify only tells the next few.";
+        page.rows.push(says(text.to_owned()));
+        return Ok(());
+    }
+    if now.repeat == "track" || songs_of(&now.context).is_none() {
+        return Ok(());
+    }
+    let window = window(&now.context, &now.uri, &Window::default())?;
+    let ahead = |uri: &str| {
+        let mut rows = window.rows.iter();
+        rows.find(|row| row.at > window.at && row.uri == uri)
+    };
+    // After the last of the queue that is in it.
+    let told = page.rows.iter().rev().find_map(|queued| ahead(&queued.uri));
+    let from = told.map_or(window.at, |row| row.at) + 1;
+    let mut rest: Vec<Found> = window
+        .rows
+        .iter()
+        .filter(|row| row.at >= from)
+        .cloned()
+        .collect();
+    let Some(end) = rest.last().map(|row| row.at + 1) else {
+        return Ok(());
+    };
+    for row in &mut rest {
+        row.context = Some(now.context.clone());
+    }
+    page.rows
+        .push(says(format!("Next in {}, not queued", window.name)));
+    page.rows.append(&mut rest);
+    page.next = (end < window.total).then_some(end);
+    Ok(())
+}
+
 /// The pages of a playlist or album that are looked through for a song.
 const PAGES_LOOKED_THROUGH: u32 = 4;
 
@@ -642,9 +710,15 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             Ok(library_page(&body, Some("album"), offset, LIBRARY_PAGE))
         }
         Source::FollowedArtists => followed_artists(),
-        Source::Recent => Ok(recent_page(&get(format!(
-            "me/player/recently-played?limit={LIBRARY_PAGE}"
-        ))?)),
+        Source::Recent => {
+            let before = if offset > 0 {
+                format!("&before={offset}000")
+            } else {
+                String::new()
+            };
+            let path = format!("me/player/recently-played?limit={LIBRARY_PAGE}{before}");
+            Ok(recent_page(&get(path)?))
+        }
         Source::TopSongs => {
             let body = get(format!(
                 "me/top/tracks?limit={LIBRARY_PAGE}&offset={offset}"
@@ -747,6 +821,64 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn history_goes_on_from_the_time_that_spotify_gives() {
+        let body = json!({ "next": "url", "cursors": { "before": "1700000000123" }, "items": [] });
+        assert_eq!(recent_page(&body).next, Some(1_700_000_000));
+        assert_eq!(
+            recent_page(&json!({ "next": null, "items": [] })).next,
+            None
+        );
+    }
+
+    #[test]
+    fn the_queue_goes_on_with_the_playlist_under_a_line_of_its_own() {
+        crate::testing::login();
+        let song = |n: u32| {
+            format!(r#"{{"item":{{"type":"track","name":"S{n}","uri":"spotify:track:{n}"}}}}"#)
+        };
+        let all: Vec<String> = (0..6).map(song).collect();
+        let songs = format!(r#"{{"total":6,"items":[{}]}}"#, all.join(","));
+        let queue = |ids: &[u32]| Page {
+            rows: ids
+                .iter()
+                .map(|n| Found {
+                    uri: format!("spotify:track:{n}"),
+                    ..Found::default()
+                })
+                .collect(),
+            ..Page::default()
+        };
+        let mut now = Playback {
+            uri: "spotify:track:1".to_owned(),
+            context: "spotify:playlist:p".to_owned(),
+            ..Playback::default()
+        };
+        crate::testing::reply(200, r#"{"name":"Mix"}"#);
+        crate::testing::reply(200, &songs);
+        crate::testing::reply(200, &songs);
+        let mut page = queue(&[9, 2, 3]);
+        assert!(after_queue(&mut page, &now).is_ok());
+        let names: Vec<&str> = page.rows[3..].iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(names, ["Next in Mix, not queued", "S4", "S5"]);
+        assert_eq!(page.rows[4].context.as_deref(), Some("spotify:playlist:p"));
+        // With shuffle on, only that it can't be told.
+        now.shuffle = true;
+        let mut page = queue(&[2]);
+        assert!(after_queue(&mut page, &now).is_ok());
+        assert!(page.rows[1].name.starts_with("Shuffle is on"));
+        // Without a list that has an order, nothing is added.
+        now.shuffle = false;
+        now.context.clear();
+        let mut page = queue(&[2]);
+        assert!(after_queue(&mut page, &now).is_ok());
+        assert_eq!(page.rows.len(), 1);
+        crate::testing::reply(200, &songs);
+        let page = continued("spotify:playlist:p", 0).unwrap_or_default();
+        assert_eq!((page.rows.len(), page.next), (6, None));
+        assert_eq!(continued("", 0).map(|page| page.rows.len()).ok(), Some(0));
+    }
+
     use super::*;
     use crate::testing;
     use serde_json::json;
@@ -884,7 +1016,7 @@ mod tests {
             (Source::Liked, "/me/tracks?limit=50&offset=5"),
             (Source::Library, "/me/playlists?limit=50&offset=5"),
             (Source::Queue, "/me/player/queue"),
-            (Source::Recent, "/me/player/recently-played?limit=50"),
+            (Source::Recent, "/me/player/recently-played?limit=50&before=5000"),
             (
                 Source::Search {
                     query: "a b".to_owned(),
