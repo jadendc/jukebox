@@ -26,6 +26,8 @@ pub(super) struct Slider {
     pub(super) y: u16,
     /// The cells of its bar. 0 where only the number fits.
     pub(super) cells: u16,
+    /// Whether the number follows the bar.
+    pub(super) percent: bool,
     pub(super) volume: u8,
 }
 
@@ -50,8 +52,10 @@ impl Slider {
         if self.cells == 0 {
             // At most "100%".
             u16::try_from(self.number().len()).unwrap_or(4)
-        } else {
+        } else if self.percent {
             self.cells + AROUND
+        } else {
+            self.cells + 2
         }
     }
 
@@ -90,7 +94,9 @@ impl Slider {
         } else {
             spans.push(rest);
         }
-        spans.push(Span::styled(format!(" {:>4}", self.number()), dim));
+        if self.percent {
+            spans.push(Span::styled(format!(" {:>4}", self.number()), dim));
+        }
         frame.print(self.x, self.y, spans);
     }
 }
@@ -212,6 +218,7 @@ mod tests {
             x: 0,
             y: 0,
             cells: 0,
+            percent: true,
             volume: 0,
         })
     }
@@ -223,6 +230,7 @@ mod tests {
                 x: 3,
                 y: 1,
                 cells,
+                percent: true,
                 volume: 0,
             };
             for cell in 0..cells {
@@ -243,6 +251,7 @@ mod tests {
             x: 1,
             y: 1,
             cells,
+            percent: true,
             volume,
         }
         .draw(&mut frame);
@@ -304,7 +313,12 @@ mod tests {
             assert_eq!(queued(), ["volume 0"]);
             // The wheel, anywhere over it.
             mouse(&mut pane, MouseKind::ScrollUp, slider.x, y);
-            mouse(&mut pane, MouseKind::ScrollUp, end + 3, y);
+            mouse(
+                &mut pane,
+                MouseKind::ScrollUp,
+                slider.x + slider.width() - 1,
+                y,
+            );
             mouse(&mut pane, MouseKind::ScrollDown, bar, y);
             assert_eq!(volume(&pane), Some(5));
             // Not beside it, and not a release or a move that began elsewhere.
@@ -331,7 +345,7 @@ mod tests {
         assert_eq!(volume(&narrow), Some(65));
         // No room for the number either, and no slider in the bar of a list this narrow.
         assert!(pane(Some(60), 26).slider((26, 24)).is_none());
-        for columns in [50, 60] {
+        for columns in [44, 59] {
             let mut listed = pane(Some(60), columns);
             listed.on_key(testing::key("b"));
             assert!(listed.slider(listed.size).is_none(), "{columns}");

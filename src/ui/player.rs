@@ -103,7 +103,7 @@ fn bar_place(duration_ms: u64, pane_width: u16) -> (u16, u16) {
     (small(4 + time), small(length))
 }
 
-fn disallows(playback: &Playback, what: &str) -> bool {
+pub(super) fn disallows(playback: &Playback, what: &str) -> bool {
     playback.disallows.iter().any(|no| no == what)
 }
 
@@ -121,7 +121,7 @@ pub(super) fn allowed(playback: &Playback, command: &str) -> bool {
 }
 
 /// Whether repeat may change at all.
-fn repeats(playback: &Playback) -> bool {
+pub(super) fn repeats(playback: &Playback) -> bool {
     !disallows(playback, "toggling_repeat_context") || !disallows(playback, "toggling_repeat_track")
 }
 
@@ -543,6 +543,7 @@ impl Spotify {
             x,
             y,
             cells: volume::cells(room),
+            percent: true,
             volume: playback.volume?,
         };
         (y < self.controls_end(size) && slider.width() <= room).then_some(slider)

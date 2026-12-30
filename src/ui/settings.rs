@@ -434,6 +434,8 @@ const fn ascii(glyph: char) -> char {
         '░' | '…' => '.',
         '↓' => 'v',
         '↑' => '^',
+        '⇄' => 'x',
+        '↻' => '@',
         other => other,
     }
 }

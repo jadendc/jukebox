@@ -9,9 +9,9 @@
 
 use super::{
     accent,
-    player::{allowed, clock},
+    player::{allowed, clock, disallows, quality, repeats},
     seek::Bar,
-    volume::{self, Slider},
+    volume::Slider,
     Mode, Spotify, View,
 };
 use crate::{
@@ -31,8 +31,24 @@ const BAR_FROM_HEIGHT: u16 = 14;
 const CREDIT: &str = "Content from Spotify";
 /// Where the title and artist of the wide bar start.
 pub(super) const BAR_TEXT: u16 = 3 + cover::TINY + 1;
-/// The columns of the title that the volume slider leaves at least.
-const BAR_TITLE: u16 = 28;
+/// The columns that the title and artist of the bar keep at least, where there is a choice.
+const BAR_NAMES: u16 = 12;
+/// The words at the right of the bar, each with the player's key that does the same.
+const EXTRAS: [(&str, &str); 3] = [("lyrics", "l"), ("queue", "q"), ("devices", "d")];
+/// What shows at the right, the fullest first: which of the words, then the cells of the volume
+/// and whether it has its number.
+const RIGHT: [(&[usize], u16, bool); 10] = [
+    (&[0, 1, 2], 10, true),
+    (&[0, 1, 2], 8, true),
+    (&[0, 1, 2], 5, false),
+    (&[1, 2], 8, true),
+    (&[1, 2], 5, false),
+    (&[1], 5, false),
+    (&[], 10, true),
+    (&[], 5, true),
+    (&[], 5, false),
+    (&[], 0, true),
+];
 /// Each tab: its name, its name in a narrow pane, and the player's key that does the same. The
 /// player itself has none.
 const TABS: [(&str, &str, &str); 5] = [
@@ -228,13 +244,16 @@ impl Spotify {
     }
 
     /// How many rows the bar takes under a list, with the empty one above it.
-    pub(super) const fn bar_rows(&self, (pane, height): (u16, u16)) -> u16 {
-        if self.report.playback.is_none() || height < BAR_FROM_HEIGHT {
+    pub(super) fn bar_rows(&self, (pane, height): (u16, u16)) -> u16 {
+        let Some(playback) = &self.report.playback else {
+            return 0;
+        };
+        if height < BAR_FROM_HEIGHT {
             0
         } else if pane < NARROW {
             2
         } else {
-            3
+            3 + u16::from(quality(playback).is_some())
         }
     }
 
@@ -245,31 +264,53 @@ impl Spotify {
         Some(playback.thumb.as_str()).filter(|url| !url.is_empty())
     }
 
-    /// The buttons of the bar. They are on its first row.
+    /// Previous, play or pause, and next, on the first row of the bar: in the middle of a wide
+    /// pane, and at the right of a narrow one.
     fn bar_buttons(&self, pane: u16) -> [(u16, &'static str, &'static str); 3] {
-        transport(pane.saturating_sub(15), self.playing(), true)
-    }
-
-    /// The volume slider of the bar, left of its buttons, where the title keeps room enough.
-    pub(super) fn bar_slider(&self, (pane, height): (u16, u16)) -> Option<Slider> {
-        let rows = self.bar_rows((pane, height));
-        let volume = self.report.playback.as_ref()?.volume?;
-        if rows == 0 || pane < NARROW {
-            return None;
-        }
-        let end = self.bar_buttons(pane)[0].0 - 2;
-        let cells = volume::cells(end.saturating_sub(BAR_TEXT + BAR_TITLE));
-        let mut slider = Slider {
-            x: 0,
-            y: height - rows,
-            cells,
-            volume,
+        let x = if pane < NARROW {
+            pane.saturating_sub(15)
+        } else {
+            pane.saturating_sub(14) / 2
         };
-        slider.x = end.checked_sub(slider.width())?;
-        (cells > 0).then_some(slider)
+        transport(x, self.playing(), true)
     }
 
-    /// Where the progress bar under a list is, which only the wide one has.
+    /// Shuffle and repeat, on both sides of those, where the title keeps room. Each with its
+    /// column, label, key and whether it is on.
+    fn bar_modes(&self, pane: u16) -> Vec<(u16, &'static str, &'static str, bool)> {
+        let Some(playback) = self.report.playback.as_ref().filter(|_| pane >= NARROW) else {
+            return Vec::new();
+        };
+        let settings = crate::settings::get();
+        let words = settings.labels || settings.plain;
+        let shuffle = if words { "shuf" } else { " ⇄ " };
+        let repeat = match (playback.repeat.as_str(), words) {
+            ("track", true) => "rep1",
+            (_, true) => "rep ",
+            ("track", false) => " ↻1",
+            (_, false) => " ↻ ",
+        };
+        let middle = self.bar_buttons(pane)[0].0;
+        let before = u16::try_from(width(shuffle)).unwrap_or(0) + 1;
+        let Some(left) = middle.checked_sub(before) else {
+            return Vec::new();
+        };
+        if left < BAR_TEXT + BAR_NAMES + 2 {
+            return Vec::new();
+        }
+        let on = playback.repeat == "context" || playback.repeat == "track";
+        let mut modes = Vec::with_capacity(2);
+        if !disallows(playback, "toggling_shuffle") {
+            modes.push((left, shuffle, "s", playback.shuffle));
+        }
+        if repeats(playback) {
+            modes.push((middle + 15, repeat, "x", on));
+        }
+        modes
+    }
+
+    /// Where the progress bar under a list is, which only the wide one has: in the middle, under
+    /// the buttons, between its two times.
     pub(super) fn now_bar_progress(&self, (pane, height): (u16, u16)) -> Option<Bar> {
         let rows = self.bar_rows((pane, height));
         let playback = self.report.playback.as_ref()?;
@@ -277,13 +318,98 @@ impl Spotify {
             return None;
         }
         let time = u16::try_from(width(&clock(playback.duration_ms))).unwrap_or(0);
-        let cells = (pane / 4).min(30);
-        // Two times, a space beside each, and one at the edge.
+        let around = 2 * (BAR_TEXT + BAR_NAMES + 1) + 2 * time + 2;
+        let cells = (pane / 4).min(30).min(pane.saturating_sub(around)).max(5);
         Some(Bar {
-            x: pane.saturating_sub(2 * time + cells + 3) + time + 1,
+            x: pane.saturating_sub(2 * time + cells + 2) / 2 + time + 1,
             y: height - rows + 1,
             cells,
         })
+    }
+
+    /// The words and the volume at the right of the second row, as many as fit beside the bar.
+    fn bar_right(
+        &self,
+        size: (u16, u16),
+    ) -> (Vec<(u16, &'static str, &'static str)>, Option<Slider>) {
+        let Some(bar) = self.now_bar_progress(size) else {
+            return (Vec::new(), None);
+        };
+        let playback = self.report.playback.as_ref();
+        let time = playback.map_or(0, |now| width(&clock(now.duration_ms)));
+        let from = bar.x + bar.cells + 1 + u16::try_from(time).unwrap_or(0) + 2;
+        let edge = size.0.saturating_sub(1);
+        let volume = playback.and_then(|now| now.volume);
+        for (words, cells, percent) in RIGHT {
+            let mut slider = volume.map(|volume| Slider {
+                x: 0,
+                y: bar.y,
+                cells,
+                percent,
+                volume,
+            });
+            let named = words.iter().map(|&at| EXTRAS[at]);
+            let mut all: u16 = named
+                .clone()
+                .map(|(name, _)| u16::try_from(name.len()).unwrap_or(0) + 2)
+                .sum();
+            all += slider.map_or(0, |slider| slider.width() + 2);
+            // No gap after the last.
+            let Some(mut x) = edge
+                .checked_sub(all.saturating_sub(2))
+                .filter(|&x| x >= from)
+            else {
+                continue;
+            };
+            let words = named
+                .map(|(name, key)| {
+                    let at = x;
+                    x += u16::try_from(name.len()).unwrap_or(0) + 2;
+                    (at, name, key)
+                })
+                .collect();
+            if let Some(slider) = &mut slider {
+                slider.x = x;
+            }
+            return (words, slider);
+        }
+        (Vec::new(), None)
+    }
+
+    /// The volume slider of the bar.
+    pub(super) fn bar_slider(&self, size: (u16, u16)) -> Option<Slider> {
+        self.bar_right(size).1
+    }
+
+    /// Where the title and the artist of the bar must end.
+    fn bar_text_end(&self, pane: u16, line: u16) -> u16 {
+        if line == 0 {
+            let first = self.bar_modes(pane).first().map(|mode| mode.0);
+            first
+                .unwrap_or_else(|| self.bar_buttons(pane)[0].0)
+                .saturating_sub(2)
+        } else {
+            let size = (pane, self.size.1.max(BAR_FROM_HEIGHT));
+            let bar = self.now_bar_progress(size);
+            let playback = self.report.playback.as_ref();
+            let time = playback.map_or(0, |now| width(&clock(now.duration_ms)));
+            let time = u16::try_from(time).unwrap_or(0);
+            bar.map_or(pane, |bar| bar.x.saturating_sub(time + 3))
+        }
+    }
+
+    /// Whether the song in the bar is saved.
+    fn bar_saved(&self) -> bool {
+        let saved = self.report.saved.as_ref();
+        saved.is_some_and(|(uri, saved)| *saved && uri == self.uri())
+    }
+
+    /// The column of the mark of a saved song, after its title.
+    fn bar_heart(&self, pane: u16) -> Option<u16> {
+        let playback = self.report.playback.as_ref()?;
+        let room = self.bar_text_end(pane, 0).saturating_sub(BAR_TEXT + 2);
+        let title = u16::try_from(width(&playback.title)).unwrap_or(u16::MAX);
+        (self.bar_saved() && pane >= NARROW).then(|| BAR_TEXT + title.min(room) + 1)
     }
 
     /// Draws what is playing, above the last line of a list.
@@ -311,22 +437,42 @@ impl Spotify {
             print_to(frame, (3, y), end, &text, bold);
             return;
         }
-        let text_from = BAR_TEXT;
-        let slider = self.bar_slider((frame.width, frame.height));
-        let slider = slider.filter(|_| self.screen.view == View::List);
-        let title_end = slider.map_or(start - 2, |slider| slider.x - 2);
-        print_to(frame, (text_from, y), title_end, &playback.title, bold);
-        if let Some(slider) = slider {
-            slider.draw(frame);
+        let accented = Style::plain().fg(accent());
+        let heart = self.bar_heart(frame.width);
+        let end = self.bar_text_end(frame.width, 0);
+        let title_end = end - if heart.is_some() { 2 } else { 0 };
+        print_to(frame, (BAR_TEXT, y), title_end, &playback.title, bold);
+        if let Some(x) = heart {
+            frame.print_styled(x, y, "♥", accented.clone());
         }
+        for (x, label, _, on) in self.bar_modes(frame.width) {
+            let style = if on { accented.clone() } else { dim.clone() };
+            frame.print_styled(x, y, label, style);
+        }
+        let end = self.bar_text_end(frame.width, 1);
+        print_to(frame, (BAR_TEXT, y + 1), end, &playback.artist, dim.clone());
         if let Some(bar) = self.now_bar_progress((frame.width, frame.height)) {
             // The time so far goes before the bar.
             let time = width(&clock(playback.duration_ms));
             let from = bar.x.saturating_sub(u16::try_from(time).unwrap_or(0) + 1);
-            let end = from.saturating_sub(2);
-            print_to(frame, (text_from, bar.y), end, &playback.artist, dim);
             let spans = progress_spans(progress, playback.duration_ms, bar.cells);
             frame.print(from, bar.y, spans);
+        }
+        let (words, slider) = self.bar_right((frame.width, frame.height));
+        for (x, name, _) in words {
+            frame.print_styled(x, y + 1, name, dim.clone());
+        }
+        if let Some(slider) = slider {
+            slider.draw(frame);
+        }
+        if let Some(quality) = quality(playback) {
+            print_to(
+                frame,
+                (BAR_TEXT, y + 2),
+                frame.width - 1,
+                &quality,
+                accented,
+            );
         }
         let thumb = &playback.thumb;
         let drawn = !thumb.is_empty()
@@ -350,11 +496,36 @@ impl Spotify {
         if event.kind != MouseKind::Down || !(top..last).contains(&event.y) {
             return false;
         }
-        if event.y == self.size.1 - rows {
-            if let Some(command) = clicked(&self.bar_buttons(self.size.0), event.x) {
+        let pane = self.size.0;
+        let line = event.y.checked_sub(self.size.1 - rows);
+        let at = |x: u16, label: &str| {
+            (usize::from(x)..usize::from(x) + width(label)).contains(&usize::from(event.x))
+        };
+        if line == Some(0) {
+            if let Some(command) = clicked(&self.bar_buttons(pane), event.x) {
                 self.command(command);
                 return true;
             }
+            let mode = self
+                .bar_modes(pane)
+                .into_iter()
+                .find(|mode| at(mode.0, mode.1));
+            let heart = self.bar_heart(pane).filter(|&x| x == event.x);
+            if let Some(key) = mode.map(|mode| mode.2).or_else(|| heart.map(|_| "f")) {
+                self.player_key(key);
+                return true;
+            }
+        }
+        if line == Some(1) {
+            let words = self.bar_right(self.size).0;
+            if let Some(&(.., key)) = words.iter().find(|word| at(word.0, word.1)) {
+                self.player_key(key);
+                return true;
+            }
+        }
+        // Names are only where they show.
+        if pane >= NARROW && line.is_some_and(|line| event.x >= self.bar_text_end(pane, line)) {
+            return true;
         }
         self.click_bar_names(event.x, event.y);
         true
@@ -790,6 +961,198 @@ mod tests {
             assert!(started.iter().any(|words| words == &["previous"]));
             assert!(!pane.playing());
             assert_eq!(pane.screen.view, View::List);
+        }
+    }
+}
+
+#[cfg(test)]
+mod bar_tests {
+    use super::*;
+    use crate::{
+        api::{Quality, Source},
+        state::Report,
+        testing,
+    };
+    use rexkit_block::{MouseKind, RexBlock};
+
+    fn playing(columns: u16, quality: bool, duration_ms: u64) -> Spotify {
+        let mut pane = testing::pane();
+        Report::update(|report| {
+            report.playback = Some(Playback {
+                title: "A Very Long Song Title That Goes On And On (Remastered 2011)".to_owned(),
+                artist: "An Artist With A Rather Long Name, And Another One".to_owned(),
+                playing: true,
+                uri: "spotify:track:t".to_owned(),
+                duration_ms,
+                progress_ms: 158_000,
+                volume: Some(43),
+                device: "Rex".to_owned(),
+                quality: quality.then(|| Quality {
+                    tier: "LOSSLESS".to_owned(),
+                    bit_depth: Some(24),
+                }),
+                ..Playback::default()
+            });
+            report.saved = Some(("spotify:track:t".to_owned(), true));
+            report.fetched_at_ms = u64::MAX / 2;
+        });
+        pane.report = Report::load();
+        pane.on_resize(columns, 30);
+        pane.on_key(testing::key("b"));
+        pane
+    }
+
+    /// The rows of the bar as they would show.
+    fn bar(pane: &Spotify) -> Vec<String> {
+        let (columns, height) = pane.size;
+        let mut frame = Frame::new(columns, height);
+        pane.render(&mut frame);
+        let from = height - pane.bar_rows(pane.size);
+        let mut rows = vec![vec![' '; usize::from(columns)]; usize::from(height - 1 - from)];
+        for op in frame
+            .ops
+            .iter()
+            .filter(|op| (from..height - 1).contains(&op.y))
+        {
+            let letters = op.spans.iter().flat_map(|span| span.text.chars());
+            for (x, c) in (usize::from(op.x)..).zip(letters) {
+                let row = &mut rows[usize::from(op.y - from)];
+                assert!(x < row.len(), "{columns}: past the edge at {}", op.y);
+                // The cover is drawn on its own.
+                let free = row[x] == ' ' || c == ' ' || op.x < BAR_TEXT;
+                assert!(free, "{columns}: overlap at column {x} of {}", op.y - from);
+                if c != ' ' {
+                    row[x] = c;
+                }
+            }
+        }
+        rows.into_iter().map(String::from_iter).collect()
+    }
+
+    fn column(row: &str, part: &str) -> Option<u16> {
+        let at = row.find(part)?;
+        u16::try_from(row[..at].chars().count()).ok()
+    }
+
+    #[test]
+    fn nothing_in_the_bar_overlaps_at_any_width() {
+        for columns in 30..=200 {
+            for duration in [198_000, 4_000_000] {
+                for quality in [false, true] {
+                    let pane = playing(columns, quality, duration);
+                    let rows = bar(&pane);
+                    let lines = if columns < 60 {
+                        1
+                    } else {
+                        2 + usize::from(quality)
+                    };
+                    assert_eq!(rows.len(), lines, "{columns}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn centres_the_buttons_over_the_bar_and_ends_the_right_side_at_the_edge() {
+        for columns in [80, 100, 120, 160] {
+            let pane = playing(columns, true, 434_000);
+            let rows = bar(&pane);
+            let play = column(&rows[0], "▮▮").unwrap_or(0);
+            assert_eq!(play + 1, columns / 2, "{columns}: {}", rows[0]);
+            let start = column(&rows[1], "2:38").unwrap_or(0);
+            let end = column(&rows[1], "7:14").unwrap_or(0) + 4;
+            assert!(
+                (start + end).abs_diff(columns) <= 1,
+                "{columns}: {}",
+                rows[1]
+            );
+            let shown = rows[1].trim_end().chars().count();
+            assert_eq!(shown, usize::from(columns) - 1, "{columns}: {}", rows[1]);
+            assert!(rows[2].contains("lossless 24-bit"));
+            assert!(rows[0].contains('♥') && rows[0].contains('⇄') && rows[0].contains('↻'));
+        }
+        // The right side goes first, then shuffle and repeat.
+        let wide = bar(&playing(160, false, 434_000))[1].clone();
+        for word in ["lyrics", "queue", "devices", "♪", "43%"] {
+            assert!(wide.contains(word), "{wide}");
+        }
+        let medium = bar(&playing(100, false, 434_000))[1].clone();
+        assert!(
+            !medium.contains("lyrics") && medium.contains('♪'),
+            "{medium}"
+        );
+        let small = bar(&playing(60, false, 434_000));
+        assert!(
+            !small[1].contains("devices") && !small[0].contains('⇄'),
+            "{small:?}"
+        );
+    }
+
+    #[test]
+    fn every_part_of_the_bar_is_where_it_is_clicked() {
+        for columns in [80, 120, 160] {
+            let probe = playing(columns, false, 434_000);
+            let rows = bar(&probe);
+            let y = probe.size.1 - probe.bar_rows(probe.size);
+            let click = |line: u16, part: &str| {
+                let x = column(&rows[usize::from(line)], part)?;
+                let mut pane = playing(columns, false, 434_000);
+                while crate::state::Queue::pop().is_some() {}
+                let before = testing::started().len();
+                pane.on_mouse(testing::mouse(MouseKind::Down, x, y + line));
+                let queued = crate::state::Queue::pop().map(|words| words[0].clone());
+                let started = testing::started().split_off(before);
+                let started = started.first().map(|words| words[0].clone());
+                Some((pane, queued.or(started)))
+            };
+            let said = |line, part| click(line, part).and_then(|(_, said)| said);
+            assert_eq!(said(0, "⇄").as_deref(), Some("shuffle"), "{columns}");
+            assert_eq!(said(0, "↻").as_deref(), Some("repeat"), "{columns}");
+            assert_eq!(said(0, "▮▮").as_deref(), Some("pause"), "{columns}");
+            assert_eq!(said(0, "◂◂").as_deref(), Some("previous"), "{columns}");
+            assert_eq!(said(0, "♥").as_deref(), Some("save"), "{columns}");
+            if let Some((pane, _)) = click(1, "queue") {
+                assert_eq!(pane.screen.trail, [Source::Queue], "{columns}");
+            }
+            if let Some((pane, _)) = click(1, "devices") {
+                assert_eq!(pane.screen.trail, [Source::Devices], "{columns}");
+            }
+            if let Some((pane, _)) = click(1, "lyrics") {
+                assert_eq!(pane.screen.view, View::Lyrics, "{columns}");
+            }
+            // The wheel and a press on the slider.
+            let mut pane = playing(columns, false, 434_000);
+            let slider = pane.bar_slider(pane.size);
+            let (x, row, cells) = slider.map_or((0, 0, 0), |s| (s.x, s.y, s.cells));
+            assert_eq!(row, y + 1);
+            pane.on_mouse(testing::mouse(MouseKind::ScrollUp, x + 1, row));
+            assert_eq!(
+                pane.report.playback.as_ref().and_then(|now| now.volume),
+                Some(48)
+            );
+            pane.on_mouse(testing::mouse(MouseKind::Down, x + 2 + cells - 1, row));
+            assert_eq!(
+                pane.report.playback.as_ref().and_then(|now| now.volume),
+                Some(100)
+            );
+            // And on the progress bar.
+            let found = pane.now_bar_progress(pane.size);
+            let (x, row) = found.map_or((0, 0), |found| (found.x, found.y));
+            while crate::state::Queue::pop().is_some() {}
+            pane.on_mouse(testing::mouse(MouseKind::Down, x, row));
+            pane.on_mouse(testing::mouse(MouseKind::Up, x, row));
+            let sought = crate::state::Queue::pop().map(|words| words[0].clone());
+            assert_eq!(sought.as_deref(), Some("seek"), "{columns}");
+        }
+    }
+
+    #[test]
+    fn prints_the_bar() {
+        for columns in [160, 100, 80, 60] {
+            println!(
+                "== {columns}\n{}",
+                bar(&playing(columns, true, 434_000)).join("\n")
+            );
         }
     }
 }

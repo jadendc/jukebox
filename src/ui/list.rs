@@ -29,7 +29,7 @@ const TEXT_X: u16 = 3 + thumbs::COLUMNS + 1;
 
 impl Spotify {
     /// The lines that the rows may take.
-    const fn lines(&self) -> u16 {
+    fn lines(&self) -> u16 {
         // The link takes the last line, and the bar what is above it.
         let below = self.bar_rows(self.size) + 1;
         self.size.1.saturating_sub(ROWS_FROM + below)
