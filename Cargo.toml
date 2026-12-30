@@ -1,0 +1,26 @@
+[package]
+name = "rexkit-jukebox"
+description = "Jukebox: a Rex block that is a terminal client for Spotify"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["rex", "superlogical", "terminal", "spotify", "music"]
+categories.workspace = true
+
+[dependencies]
+base64 = "0.22"
+getrandom = "0.3"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+native-tls = "0.2"
+rexkit-block.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+# Version 2 with the system's TLS: no bundled certificate list, whose license cargo-deny rejects.
+ureq = { version = "2.12", default-features = false, features = ["native-tls", "json"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,422 @@
+//! Lists of things to play (search results, the library, the queue).
+
+use super::{player, send, Error, API};
+use crate::auth;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// The most of each kind that Spotify gives for one search.
+const SEARCH_PAGE: u32 = 10;
+const LIBRARY_PAGE: u32 = 50;
+/// The most albums that Spotify gives at once for an artist.
+const ARTIST_PAGE: u32 = 10;
+
+/// Where a list comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Source {
+    Search(String),
+    /// The parts of the library, then the playlists.
+    Library,
+    SavedAlbums,
+    FollowedArtists,
+    Recent,
+    TopSongs,
+    TopArtists,
+    /// Saved podcast episodes.
+    Episodes,
+    Podcasts,
+    Podcast {
+        uri: String,
+        name: String,
+    },
+    Audiobooks,
+    Audiobook {
+        uri: String,
+        name: String,
+    },
+    /// The playlists, to add this song to one.
+    AddTo {
+        uri: String,
+    },
+    Liked,
+    /// What plays next.
+    Queue,
+    /// Where music can play.
+    Devices,
+    Playlist {
+        uri: String,
+        name: String,
+    },
+    Album {
+        uri: String,
+        name: String,
+    },
+    /// Their albums and singles.
+    Artist {
+        uri: String,
+        name: String,
+    },
+}
+
+/// A row of a list.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Found {
+    /// `song`, `episode`, `album`, `artist`, `playlist`, `podcast`, `book`,
+    /// `chapter`, `device`, or empty for a part of the library.
+    pub(crate) kind: String,
+    pub(crate) name: String,
+    /// The artists, or the owner of a playlist.
+    pub(crate) by: String,
+    pub(crate) uri: String,
+    /// What a song plays within, so that music goes on after it.
+    pub(crate) context: Option<String>,
+    /// The list that this row stands for.
+    #[serde(default)]
+    pub(crate) opens: Option<Source>,
+    /// Where an episode was left.
+    #[serde(default)]
+    pub(crate) resume_ms: u64,
+    /// Where it is in its list, counting the rows that aren't shown.
+    #[serde(default)]
+    pub(crate) at: u32,
+}
+
+/// The rows above the playlists.
+fn library_parts() -> Vec<Found> {
+    [
+        ("Liked Songs", Source::Liked),
+        ("Saved albums", Source::SavedAlbums),
+        ("Followed artists", Source::FollowedArtists),
+        ("Recently played", Source::Recent),
+        ("Your top songs", Source::TopSongs),
+        ("Your top artists", Source::TopArtists),
+        ("Saved episodes", Source::Episodes),
+        ("Podcasts", Source::Podcasts),
+        ("Audiobooks", Source::Audiobooks),
+    ]
+    .into_iter()
+    .map(|(name, source)| Found {
+        name: name.to_owned(),
+        opens: Some(source),
+        ..Found::default()
+    })
+    .collect()
+}
+
+/// Some rows, and where the ones after them start.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Page {
+    pub(crate) rows: Vec<Found>,
+    pub(crate) next: Option<u32>,
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_owned()
+}
+
+/// A song, album, artist or playlist. `None` where Spotify puts `null`, or hides one.
+fn row(item: &Value) -> Option<Found> {
+    let uri = item["uri"].as_str()?;
+    // A song or album has artists, and an audiobook authors.
+    let artists: Vec<&str> = item["artists"]
+        .as_array()
+        .or_else(|| item["authors"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|artist| artist["name"].as_str())
+        .collect();
+    let by = if artists.is_empty() {
+        text(&item["owner"]["display_name"])
+    } else {
+        artists.join(", ")
+    };
+    let kind = match item["type"].as_str()? {
+        "track" => "song",
+        "show" => "podcast",
+        "audiobook" => "book",
+        other => other,
+    };
+    Some(Found {
+        kind: kind.to_owned(),
+        name: text(&item["name"]),
+        by,
+        uri: uri.to_owned(),
+        context: item["album"]["uri"].as_str().map(str::to_owned),
+        opens: None,
+        // A finished one starts again.
+        resume_ms: item["resume_point"]["resume_position_ms"]
+            .as_u64()
+            .filter(|_| item["resume_point"]["fully_played"].as_bool() != Some(true))
+            .unwrap_or_default(),
+        at: 0,
+    })
+}
+
+fn search_page(body: &Value, offset: u32) -> Page {
+    let groups = [
+        "tracks",
+        "albums",
+        "artists",
+        "playlists",
+        "shows",
+        "episodes",
+        "audiobooks",
+    ];
+    let rows = groups
+        .iter()
+        .flat_map(|group| body[group]["items"].as_array().into_iter().flatten())
+        .filter_map(row)
+        .collect();
+    let more = groups.iter().any(|group| body[group]["next"].is_string());
+    Page {
+        rows,
+        next: more.then_some(offset + SEARCH_PAGE),
+    }
+}
+
+/// A page of the library. Songs are under `field`, inside each item.
+fn library_page(body: &Value, field: Option<&str>, offset: u32, size: u32) -> Page {
+    let rows = body["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .zip(offset..)
+        .filter_map(|(item, at)| {
+            let found = row(field.map_or(item, |field| &item[field]))?;
+            Some(Found { at, ..found })
+        })
+        .collect();
+    Page {
+        rows,
+        next: body["next"].is_string().then_some(offset + size),
+    }
+}
+
+/// The ID in a URI such as `spotify:album:abc`.
+pub(super) fn id(uri: &str) -> String {
+    auth::encode(uri.rsplit(':').next().unwrap_or_default())
+}
+
+fn queue_page(body: &Value) -> Page {
+    let rows = body["queue"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(row)
+        .collect();
+    Page { rows, next: None }
+}
+
+/// Each device as a row, with its ID where a song has its URI.
+fn device_page() -> Result<Page, Error> {
+    let rows = player::devices()?
+        .into_iter()
+        .map(|device| Found {
+            kind: "device".to_owned(),
+            name: device.name,
+            by: if device.active { "playing here" } else { "" }.to_owned(),
+            uri: device.id,
+            context: None,
+            opens: None,
+            resume_ms: 0,
+            at: 0,
+        })
+        .collect();
+    Ok(Page { rows, next: None })
+}
+
+/// Spotify gives followed artists after the last one seen, not from a number, so get them all.
+fn followed_artists() -> Result<Page, Error> {
+    let mut rows = Vec::new();
+    let mut after = String::new();
+    // Stops after 500, in case Spotify never says that it is done.
+    for _ in 0..10 {
+        let url = format!("{API}/me/following?type=artist&limit={LIBRARY_PAGE}{after}");
+        let body = send("GET", &url, None)?;
+        let artists = &body["artists"];
+        rows.extend(
+            artists["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(row),
+        );
+        let Some(last) = artists["cursors"]["after"].as_str() else {
+            break;
+        };
+        after = format!("&after={}", auth::encode(last));
+    }
+    Ok(Page { rows, next: None })
+}
+
+/// What was played last, each song once.
+fn recent_page(body: &Value) -> Page {
+    let mut page = library_page(body, Some("track"), 0, LIBRARY_PAGE);
+    page.next = None;
+    let mut seen = std::collections::HashSet::new();
+    page.rows.retain(|row| seen.insert(row.uri.clone()));
+    page
+}
+
+/// The rows of `source` from `offset` on.
+pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
+    let get = |path: String| send("GET", &format!("{API}/{path}"), None);
+    match source {
+        Source::Search(query) => {
+            let body = get(format!(
+                "search?type=track,album,artist,playlist,show,episode,audiobook&limit={SEARCH_PAGE}&offset={offset}&q={}",
+                auth::encode(query)
+            ))?;
+            Ok(search_page(&body, offset))
+        }
+        Source::Library => {
+            let body = get(format!("me/playlists?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            let mut page = library_page(&body, None, offset, LIBRARY_PAGE);
+            if offset == 0 {
+                page.rows.splice(0..0, library_parts());
+            }
+            Ok(page)
+        }
+        Source::Devices => device_page(),
+        Source::Queue => Ok(queue_page(&get("me/player/queue".to_owned())?)),
+        Source::SavedAlbums => {
+            let body = get(format!("me/albums?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            Ok(library_page(&body, Some("album"), offset, LIBRARY_PAGE))
+        }
+        Source::FollowedArtists => followed_artists(),
+        Source::Recent => Ok(recent_page(&get(format!(
+            "me/player/recently-played?limit={LIBRARY_PAGE}"
+        ))?)),
+        Source::TopSongs => {
+            let body = get(format!(
+                "me/top/tracks?limit={LIBRARY_PAGE}&offset={offset}"
+            ))?;
+            Ok(library_page(&body, None, offset, LIBRARY_PAGE))
+        }
+        Source::TopArtists => {
+            let body = get(format!(
+                "me/top/artists?limit={LIBRARY_PAGE}&offset={offset}"
+            ))?;
+            Ok(library_page(&body, None, offset, LIBRARY_PAGE))
+        }
+        Source::Episodes => {
+            let body = get(format!("me/episodes?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            Ok(library_page(&body, Some("episode"), offset, LIBRARY_PAGE))
+        }
+        Source::Podcasts => {
+            let body = get(format!("me/shows?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            Ok(library_page(&body, Some("show"), offset, LIBRARY_PAGE))
+        }
+        Source::Podcast { uri, .. } => {
+            let path = format!("shows/{}/episodes", id(uri));
+            let body = get(format!("{path}?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            Ok(library_page(&body, None, offset, LIBRARY_PAGE))
+        }
+        Source::Audiobooks => {
+            let body = get(format!(
+                "me/audiobooks?limit={LIBRARY_PAGE}&offset={offset}"
+            ))?;
+            Ok(library_page(&body, None, offset, LIBRARY_PAGE))
+        }
+        Source::Audiobook { uri, .. } => {
+            let path = format!("audiobooks/{}/chapters", id(uri));
+            let body = get(format!("{path}?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            let mut page = library_page(&body, None, offset, LIBRARY_PAGE);
+            for row in &mut page.rows {
+                row.context = Some(uri.clone());
+            }
+            Ok(page)
+        }
+        Source::AddTo { .. } => {
+            let body = get(format!("me/playlists?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            Ok(library_page(&body, None, offset, LIBRARY_PAGE))
+        }
+        Source::Liked => {
+            let body = get(format!("me/tracks?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            Ok(library_page(&body, Some("track"), offset, LIBRARY_PAGE))
+        }
+        Source::Playlist { uri, .. } => {
+            let path = format!("playlists/{}/items", id(uri));
+            let body = get(format!("{path}?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            let mut page = library_page(&body, Some("item"), offset, LIBRARY_PAGE);
+            // A song plays within the playlist, not within its album.
+            for row in &mut page.rows {
+                row.context = Some(uri.clone());
+            }
+            Ok(page)
+        }
+        Source::Album { uri, .. } => {
+            let path = format!("albums/{}/tracks", id(uri));
+            let body = get(format!("{path}?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            let mut page = library_page(&body, None, offset, LIBRARY_PAGE);
+            // Spotify leaves the album out of its own songs.
+            for row in &mut page.rows {
+                row.context = Some(uri.clone());
+            }
+            Ok(page)
+        }
+        Source::Artist { uri, .. } => {
+            let path = format!("artists/{}/albums", id(uri));
+            let query = format!("include_groups=album,single&limit={ARTIST_PAGE}&offset={offset}");
+            let body = get(format!("{path}?{query}"))?;
+            let mut page = library_page(&body, None, offset, ARTIST_PAGE);
+            // The artist leads, to play or follow them from here.
+            if let Source::Artist { uri, name } = source {
+                if offset == 0 {
+                    let artist = Found {
+                        kind: "artist".to_owned(),
+                        name: name.clone(),
+                        uri: uri.clone(),
+                        ..Found::default()
+                    };
+                    page.rows.insert(0, artist);
+                }
+            }
+            Ok(page)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn shows_a_song_played_twice_once() {
+        let song = json!({ "track": { "type": "track", "uri": "spotify:track:1" } });
+        let page = recent_page(&json!({ "next": "url", "items": [song, song] }));
+        assert_eq!((page.rows.len(), page.next), (1, None));
+    }
+
+    #[test]
+    fn reads_songs_from_a_playlist_page() {
+        let song = json!({ "type": "track", "name": "S", "uri": "spotify:track:1" });
+        let body = json!({ "next": null, "items": [{ "item": song }, { "item": null }] });
+        let page = library_page(&body, Some("item"), 50, LIBRARY_PAGE);
+        assert_eq!((page.rows.len(), page.next), (1, None));
+        assert_eq!(id("spotify:playlist:abc"), "abc");
+    }
+
+    #[test]
+    fn reads_search_results_and_knows_if_there_are_more() {
+        let body = json!({
+            "tracks": { "next": "url", "items": [{ "type": "track", "name": "S",
+                "uri": "spotify:track:1", "artists": [{ "name": "A" }],
+                "album": { "uri": "spotify:album:2" } }] },
+            "playlists": { "items": [null, { "type": "playlist", "name": "P",
+                "uri": "spotify:playlist:3", "owner": { "display_name": "O" } }] },
+        });
+        let page = search_page(&body, 0);
+        assert_eq!(page.next, Some(10));
+        assert_eq!(page.rows.len(), 2);
+        assert_eq!(
+            (page.rows[0].kind.as_str(), page.rows[0].context.as_deref()),
+            ("song", Some("spotify:album:2"))
+        );
+        assert_eq!(
+            (page.rows[1].kind.as_str(), page.rows[1].by.as_str()),
+            ("playlist", "O")
+        );
+    }
+}

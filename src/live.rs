@@ -1,0 +1,242 @@
+//! What Soloist says as it happens. One background process listens to it, so that nothing has to
+//! ask Spotify what is playing on this computer.
+//! <https://developer.spotify.com/personal/documentation/soloist/reference/soloist-ctl>
+
+// Clippy wants `pub`, which `unreachable_pub` rejects.
+#![allow(clippy::redundant_pub_crate)]
+
+use crate::{
+    api::Playback,
+    background, soloist,
+    state::Report,
+    store::{self, now_ms},
+};
+use serde_json::Value;
+use std::{
+    io::{BufRead, BufReader},
+    process::Child,
+    sync::mpsc::{self, RecvTimeoutError},
+    thread,
+    time::Duration,
+};
+
+/// Soloist is stopped after this long without music.
+const IDLE_MS: u64 = 10 * 60_000;
+/// How often the listener says that it is still there.
+const BEAT: Duration = Duration::from_secs(3);
+/// A listener that hasn't said so for this long is gone.
+const STALE_MS: u64 = 10_000;
+
+/// Says that someone listens, and whether this computer is the one that plays.
+fn beat(active: bool) {
+    let now = now_ms();
+    let _ = store::write(&store::path("live.json"), &(now, active));
+    if active {
+        // Keeps the panes from asking Spotify.
+        let _ = store::write(&store::path("polled.json"), &(now + 5000));
+    }
+}
+
+fn last_beat() -> Option<bool> {
+    let (at, active): (u64, bool) = store::read(&store::path("live.json"))?;
+    (now_ms() < at + STALE_MS).then_some(active)
+}
+
+/// Whether a process listens already.
+pub(crate) fn listening() -> bool {
+    last_beat().is_some()
+}
+
+/// Whether this computer plays, and someone listens to it.
+pub(crate) fn active() -> bool {
+    last_beat() == Some(true)
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_owned()
+}
+
+fn name_of(entity: &Value) -> String {
+    text(&entity["decorations"]["identity"]["name"])
+}
+
+/// Where the song is at `now`, from where Soloist last saw it.
+fn progress(position: &Value, now: u64) -> u64 {
+    let at = position["position_ms"].as_u64().unwrap_or_default();
+    let moving = position["speed"].as_f64().unwrap_or_default() > 0.0;
+    let since = position["timestamp_ms"].as_u64().unwrap_or(now);
+    at + if moving { now.saturating_sub(since) } else { 0 }
+}
+
+/// Reads a `playback_state` event.
+fn snapshot(state: &Value, device_id: &str, now: u64) -> Option<Playback> {
+    let item = &state["item"];
+    // Right after it starts, a song can come before anything is known about it.
+    let uri = item["uri"].as_str().filter(|uri| !uri.is_empty())?;
+    let shown = &item["decorations"];
+    let parent = &shown["parent"]["entity"];
+    let creators = shown["creators"].as_array().map_or(&[][..], Vec::as_slice);
+    let artists: Vec<String> = creators.iter().map(|one| name_of(&one["entity"])).collect();
+    let album_uri = text(&parent["uri"]);
+    let covers = shown["visual_identity"]["cover"].as_array();
+    Some(Playback {
+        title: name_of(item),
+        // An episode has a show, and no artists.
+        artist: if artists.is_empty() {
+            name_of(parent)
+        } else {
+            artists.join(", ")
+        },
+        playing: matches!(state["status"].as_str(), Some("playing" | "buffering")),
+        progress_ms: progress(&state["position"], now),
+        duration_ms: shown["playback"]["duration_ms"]
+            .as_u64()
+            .unwrap_or_default(),
+        device: soloist::NAME.to_owned(),
+        device_id: device_id.to_owned(),
+        uri: uri.to_owned(),
+        album: name_of(parent),
+        album_uri: if album_uri.starts_with("spotify:album:") {
+            album_uri
+        } else {
+            String::new()
+        },
+        artist_uri: creators
+            .first()
+            .map(|one| text(&one["entity"]["uri"]))
+            .unwrap_or_default(),
+        volume: state["volume"]
+            .as_u64()
+            .and_then(|volume| u8::try_from(volume).ok()),
+        shuffle: state["options"]["shuffle"].as_bool().unwrap_or_default(),
+        repeat: text(&state["options"]["repeat"]),
+        // The smallest comes first.
+        image: covers
+            .and_then(|all| all.first())
+            .map(|cover| text(&cover["url"]))
+            .unwrap_or_default(),
+    })
+}
+
+/// Writes down what an event changed.
+fn apply(event: &Value, device_id: &str) {
+    let now = now_ms();
+    let mut report = Report::load();
+    match event["type"].as_str() {
+        Some("playback_state") => {
+            let Some(playback) = snapshot(event, device_id, now) else {
+                return;
+            };
+            background::decorate(&mut report, &playback);
+            report.playback = Some(playback);
+        }
+        Some("position_sync") => {
+            if let Some(playback) = &mut report.playback {
+                playback.progress_ms = progress(&event["position"], now);
+            }
+        }
+        // These don't say enough, so ask for the whole state. Others come with one.
+        Some("volume_changed" | "options_changed" | "device_changed") => {
+            if let Some(state) = soloist::state() {
+                apply(&state, device_id);
+            }
+            return;
+        }
+        _ => return,
+    }
+    report.problem = None;
+    report.fetched_at_ms = now;
+    report.save();
+}
+
+/// Listens until Soloist ends. Stops the `child` that this process started once it sits idle.
+pub(crate) fn follow(mut child: Option<Child>, device_id: &str) {
+    let Some(mut trace) = soloist::trace() else {
+        // Nothing to listen to, so only keep the child's parent alive.
+        if let Some(mut child) = child {
+            let _ = child.wait();
+        }
+        return;
+    };
+    let (send, events) = mpsc::channel::<Value>();
+    if let Some(out) = trace.stdout.take() {
+        thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                // Each line is a time and an event.
+                let event = line.split_once(' ').map(|(_, json)| json);
+                let Some(event) = event.and_then(|json| serde_json::from_str(json).ok()) else {
+                    continue;
+                };
+                if send.send(event).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    let mut active = false;
+    let mut last_music = now_ms();
+    loop {
+        match events.recv_timeout(BEAT) {
+            Ok(event) => {
+                if let Some(now) = event["is_active"].as_bool() {
+                    active = now;
+                }
+                // While another device plays, what Spotify says counts.
+                if active {
+                    apply(&event, device_id);
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        beat(active);
+        let playing = Report::load().playback.is_some_and(|now| now.playing);
+        if active && playing {
+            last_music = now_ms();
+        }
+        if now_ms() > last_music + IDLE_MS {
+            if let Some(child) = &mut child {
+                let _ = child.kill();
+                break;
+            }
+        }
+    }
+    let _ = trace.kill();
+    let _ = trace.wait();
+    let _ = std::fs::remove_file(store::path("live.json"));
+    if let Some(mut child) = child {
+        let _ = child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reads_what_soloist_says() {
+        let artist = json!({ "entity": { "uri": "spotify:artist:3",
+            "decorations": { "identity": { "name": "A" } } } });
+        let state = json!({
+            "type": "playback_state", "status": "playing", "volume": 40,
+            "position": { "position_ms": 1000, "timestamp_ms": 5000, "speed": 1 },
+            "options": { "shuffle": true, "repeat": "off" },
+            "item": { "uri": "spotify:track:1", "decorations": {
+                "identity": { "name": "S" },
+                "creators": [artist],
+                "parent": { "entity": { "uri": "spotify:album:2",
+                    "decorations": { "identity": { "name": "L" } } } },
+                "playback": { "duration_ms": 9000 } } },
+        });
+        let playback = snapshot(&state, "d", 7000).unwrap_or_default();
+        assert_eq!(
+            (playback.title.as_str(), playback.artist.as_str()),
+            ("S", "A")
+        );
+        assert_eq!((playback.progress_ms, playback.playing), (3000, true));
+        assert_eq!(playback.album_uri, "spotify:album:2");
+        assert_eq!(playback.volume, Some(40));
+        assert_eq!(snapshot(&json!({}), "d", 0), None);
+    }
+}

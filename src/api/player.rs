@@ -1,0 +1,288 @@
+//! What is playing, and the commands that change it.
+
+use super::{send, Error, API};
+use crate::auth;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+/// What is playing, and where.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Playback {
+    pub(crate) title: String,
+    pub(crate) artist: String,
+    pub(crate) playing: bool,
+    pub(crate) progress_ms: u64,
+    pub(crate) duration_ms: u64,
+    pub(crate) device: String,
+    pub(crate) device_id: String,
+    pub(crate) uri: String,
+    pub(crate) album: String,
+    #[serde(default)]
+    pub(crate) album_uri: String,
+    /// The first artist. Empty for an episode.
+    #[serde(default)]
+    pub(crate) artist_uri: String,
+    /// `None` when the device can't change it.
+    pub(crate) volume: Option<u8>,
+    pub(crate) shuffle: bool,
+    /// `off`, `context` or `track`.
+    pub(crate) repeat: String,
+    /// The cover, at Spotify's smallest size.
+    #[serde(default)]
+    pub(crate) image: String,
+}
+
+/// `None` when nothing is playing anywhere.
+fn parse(body: &Value) -> Option<Playback> {
+    // A device that just started can send a song before anything is known about it.
+    let item = body
+        .get("item")
+        .filter(|item| item["name"].as_str().is_some_and(|name| !name.is_empty()))?;
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    // A song has artists, and a podcast episode has a show.
+    let artists: Vec<&str> = item["artists"]
+        .as_array()
+        .map(|artists| {
+            artists
+                .iter()
+                .filter_map(|artist| artist["name"].as_str())
+                .collect()
+        })
+        .unwrap_or_default();
+    let artist = if artists.is_empty() {
+        text(&item["show"]["name"])
+    } else {
+        artists.join(", ")
+    };
+    Some(Playback {
+        title: text(&item["name"]),
+        artist,
+        playing: body["is_playing"].as_bool().unwrap_or_default(),
+        progress_ms: body["progress_ms"].as_u64().unwrap_or_default(),
+        duration_ms: item["duration_ms"].as_u64().unwrap_or_default(),
+        device: text(&body["device"]["name"]),
+        device_id: text(&body["device"]["id"]),
+        uri: text(&item["uri"]),
+        album: text(&item["album"]["name"]),
+        album_uri: text(&item["album"]["uri"]),
+        artist_uri: text(&item["artists"][0]["uri"]),
+        volume: body["device"]["volume_percent"]
+            .as_u64()
+            .filter(|_| body["device"]["supports_volume"].as_bool() != Some(false))
+            .and_then(|volume| u8::try_from(volume).ok()),
+        shuffle: body["shuffle_state"].as_bool().unwrap_or_default(),
+        repeat: text(&body["repeat_state"]),
+        // The largest comes first. An episode has its own pictures.
+        image: item["album"]["images"]
+            .as_array()
+            .or_else(|| item["images"].as_array())
+            .and_then(|images| images.last())
+            .map(|image| text(&image["url"]))
+            .unwrap_or_default(),
+    })
+}
+
+pub(crate) fn playback() -> Result<Option<Playback>, Error> {
+    let body = send(
+        "GET",
+        &format!("{API}/me/player?additional_types=episode"),
+        None,
+    )?;
+    Ok(parse(&body))
+}
+
+/// A device that takes commands.
+pub(crate) struct Device {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) active: bool,
+}
+
+pub(crate) fn devices() -> Result<Vec<Device>, Error> {
+    let body = send("GET", &format!("{API}/me/player/devices"), None)?;
+    Ok(body["devices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|device| !device["is_restricted"].as_bool().unwrap_or_default())
+        .filter_map(|device| {
+            Some(Device {
+                id: device["id"].as_str()?.to_owned(),
+                name: device["name"].as_str().unwrap_or_default().to_owned(),
+                active: device["is_active"].as_bool().unwrap_or_default(),
+            })
+        })
+        .collect())
+}
+
+pub(crate) fn device_named(name: &str) -> Result<Option<String>, Error> {
+    Ok(devices()?
+        .into_iter()
+        .find(|device| device.name == name)
+        .map(|device| device.id))
+}
+
+/// The request for a command that needs no answer, such as `["seek", "1000"]`.
+fn request_for(words: &[&str]) -> Option<(&'static str, String)> {
+    let value = |name: &str, value: &str| format!("{API}/me/player/{name}={}", auth::encode(value));
+    Some(match *words {
+        ["pause"] => ("PUT", format!("{API}/me/player/pause")),
+        ["next"] => ("POST", format!("{API}/me/player/next")),
+        ["previous"] => ("POST", format!("{API}/me/player/previous")),
+        ["seek", ms] => ("PUT", value("seek?position_ms", ms)),
+        ["volume", percent] => ("PUT", value("volume?volume_percent", percent)),
+        ["shuffle", on] => ("PUT", value("shuffle?state", on)),
+        ["repeat", state] => ("PUT", value("repeat?state", state)),
+        ["queue", uri] => ("POST", value("queue?uri", uri)),
+        _ => return None,
+    })
+}
+
+/// Sends such a command. `None` if `words` aren't one.
+pub(crate) fn control(words: &[&str]) -> Option<Result<(), Error>> {
+    let (method, url) = request_for(words)?;
+    Some(send(method, &url, None).map(drop))
+}
+
+/// Goes on with the music, on `device`. With none given and none active, on the first there is.
+pub(crate) fn play(device: Option<&str>) -> Result<(), Error> {
+    if let Some(id) = device {
+        return transfer(id, true);
+    }
+    match send("PUT", &format!("{API}/me/player/play"), None) {
+        Err(Error::NoDevice) => transfer(&first_device()?, true),
+        other => other.map(drop),
+    }
+}
+
+fn first_device() -> Result<String, Error> {
+    devices()?
+        .into_iter()
+        .next()
+        .map(|device| device.id)
+        .ok_or(Error::NoDevice)
+}
+
+/// What to send to play a search result. A song plays within its album, so music goes on after it.
+fn start_body(uri: &str, album_uri: Option<&str>) -> Value {
+    let song = ["spotify:track:", "spotify:episode:", "spotify:chapter:"]
+        .iter()
+        .any(|kind| uri.starts_with(kind));
+    if !song {
+        return json!({ "context_uri": uri });
+    }
+    album_uri.map_or_else(
+        || json!({ "uris": [uri] }),
+        |album| json!({ "context_uri": album, "offset": { "uri": uri } }),
+    )
+}
+
+/// Plays a song, album, artist or playlist, on `device` if given.
+pub(crate) fn start(
+    uri: &str,
+    context: Option<&str>,
+    from_ms: u64,
+    device: Option<&str>,
+) -> Result<(), Error> {
+    let mut body = start_body(uri, context);
+    if from_ms > 0 {
+        body["position_ms"] = from_ms.into();
+    }
+    put_on(&body, device)
+}
+
+/// Plays these songs, one after another.
+pub(crate) fn play_songs(uris: &[&str], device: Option<&str>) -> Result<(), Error> {
+    put_on(&json!({ "uris": uris }), device)
+}
+
+fn put_on(body: &Value, device: Option<&str>) -> Result<(), Error> {
+    let on = |id: &str| {
+        let url = format!("{API}/me/player/play?device_id={}", auth::encode(id));
+        send("PUT", &url, Some(body)).map(drop)
+    };
+    if let Some(id) = device {
+        return on(id);
+    }
+    match send("PUT", &format!("{API}/me/player/play"), Some(body)) {
+        Err(Error::NoDevice) => on(&first_device()?),
+        other => other.map(drop),
+    }
+}
+
+/// Moves playback to another device.
+pub(crate) fn transfer(id: &str, play: bool) -> Result<(), Error> {
+    let body = json!({ "device_ids": [id], "play": play });
+    send("PUT", &format!("{API}/me/player"), Some(&body)).map(drop)
+}
+
+/// The device after `current`, going round.
+fn following<'a>(ids: &'a [String], current: &str) -> Option<&'a String> {
+    let next = ids
+        .iter()
+        .position(|id| id == current)
+        .map_or(0, |at| at + 1);
+    ids.get(next % ids.len().max(1))
+}
+
+/// Moves playback to the next device.
+pub(crate) fn next_device(current: &str, playing: bool) -> Result<(), Error> {
+    let ids: Vec<String> = devices()?.into_iter().map(|device| device.id).collect();
+    transfer(following(&ids, current).ok_or(Error::NoDevice)?, playing)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_song_and_an_episode() {
+        let song = json!({
+            "is_playing": true, "progress_ms": 1000, "device": { "id": "d", "name": "PC" },
+            "item": { "name": "Song", "duration_ms": 2000,
+                      "artists": [{ "name": "A" }, { "name": "B" }] },
+        });
+        let playback = parse(&song).unwrap_or_default();
+        assert_eq!((playback.artist.as_str(), playback.playing), ("A, B", true));
+        let episode = json!({ "item": { "name": "Ep", "show": { "name": "Show" } } });
+        assert_eq!(parse(&episode).unwrap_or_default().artist, "Show");
+        assert_eq!(parse(&Value::Null), None);
+    }
+
+    #[test]
+    fn a_song_plays_within_its_album() {
+        let song = start_body("spotify:track:1", Some("spotify:album:2"));
+        assert_eq!(song["context_uri"], "spotify:album:2");
+        assert_eq!(song["offset"]["uri"], "spotify:track:1");
+        assert_eq!(
+            start_body("spotify:track:1", None)["uris"][0],
+            "spotify:track:1"
+        );
+        assert_eq!(
+            start_body("spotify:artist:3", None)["context_uri"],
+            "spotify:artist:3"
+        );
+    }
+
+    #[test]
+    fn commands_become_requests() {
+        let url = |words: &[&str]| request_for(words).map(|(_, url)| url);
+        assert_eq!(url(&["pause"]), Some(format!("{API}/me/player/pause")));
+        assert_eq!(
+            url(&["seek", "1000"]),
+            Some(format!("{API}/me/player/seek?position_ms=1000"))
+        );
+        let queued = format!("{API}/me/player/queue?uri=spotify%3Atrack%3A1");
+        assert_eq!(url(&["queue", "spotify:track:1"]), Some(queued));
+        assert_eq!(url(&["install"]), None);
+    }
+
+    #[test]
+    fn devices_go_round() {
+        let ids = ["a".to_owned(), "b".to_owned()];
+        assert_eq!(following(&ids, "a"), Some(&ids[1]));
+        assert_eq!(following(&ids, "b"), Some(&ids[0]));
+        assert_eq!(following(&ids, "gone"), Some(&ids[0]));
+        assert_eq!(following(&[], "a"), None);
+    }
+}
