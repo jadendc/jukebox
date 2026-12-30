@@ -128,9 +128,9 @@ fn request_line(from: impl Read, deadline: Instant) -> Option<String> {
     None
 }
 
-fn wait_for_code(listener: &TcpListener, state: &str) -> io::Result<String> {
+fn wait_for_code(listener: &TcpListener, state: &str, timeout: Duration) -> io::Result<String> {
     listener.set_nonblocking(true)?;
-    let deadline = Instant::now() + LOGIN_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         let stream = match listener.accept() {
             Ok((stream, _)) => stream,
@@ -194,9 +194,21 @@ fn tokens(answer: &Value, client_id: &str, old_refresh: Option<&str>) -> Result<
 
 /// Logs in through the browser, and saves the tokens.
 pub(crate) fn login(client_id: &str) -> Result<(), String> {
-    let text = |err: io::Error| err.to_string();
     let listener =
         TcpListener::bind("127.0.0.1:8888").map_err(|err| format!("port 8888: {err}"))?;
+    login_on(&listener, client_id, |url| {
+        println!("Log in to Spotify in your browser. If it didn't open, go to:\n{url}");
+        let _ = sys::open_url(url);
+    })
+}
+
+/// The login itself, apart from the fixed port and the browser, so that tests can stand in for both.
+fn login_on(
+    listener: &TcpListener,
+    client_id: &str,
+    open: impl FnOnce(&str),
+) -> Result<(), String> {
+    let text = |err: io::Error| err.to_string();
     let verifier = random::<48>().map_err(text)?;
     let state = random::<16>().map_err(text)?;
     let url = format!(
@@ -207,9 +219,8 @@ pub(crate) fn login(client_id: &str) -> Result<(), String> {
         encode(REDIRECT),
         challenge(&verifier)
     );
-    println!("Log in to Spotify in your browser. If it didn't open, go to:\n{url}");
-    let _ = sys::open_url(&url);
-    let code = wait_for_code(&listener, &state).map_err(text)?;
+    open(&url);
+    let code = wait_for_code(listener, &state, LOGIN_TIMEOUT).map_err(text)?;
     let answer = token_request(&[
         ("grant_type", "authorization_code"),
         ("code", &code),
@@ -217,11 +228,10 @@ pub(crate) fn login(client_id: &str) -> Result<(), String> {
         ("client_id", client_id),
         ("code_verifier", &verifier),
     ])?;
-    store::write(
-        &store::path("tokens.json"),
-        &tokens(&answer, client_id, None)?,
-    )
-    .map_err(text)
+    let new = tokens(&answer, client_id, None)?;
+    // A refresh that is under way would write the old login over this one.
+    let _lock = refresh_lock();
+    store::write(&store::path("tokens.json"), &new).map_err(text)
 }
 
 /// An access token that is good for at least another minute, and isn't the one that Spotify just
@@ -267,6 +277,159 @@ mod tests {
     use super::*;
     use crate::testing;
     use serde_json::json;
+    use std::{sync::mpsc, thread};
+
+    const NEW: &str = r#"{"access_token":"new","refresh_token":"r2","expires_in":3600}"#;
+
+    fn expired() {
+        let old = json!({ "client_id": "c", "access_token": "old",
+            "refresh_token": "r", "expires_at_ms": 0 });
+        assert!(store::write(&store::path("tokens.json"), &old).is_ok());
+    }
+
+    fn saved() -> Option<Tokens> {
+        store::read(&store::path("tokens.json"))
+    }
+
+    /// Logs in on a free local port. The "browser" sends these requests, in which `STATE` stands
+    /// for the login's state. Returns the outcome, the page opened and what was answered.
+    fn log_in(requests: &[&[u8]]) -> (Result<(), String>, String, Vec<String>) {
+        let Ok(listener) = TcpListener::bind("127.0.0.1:0") else {
+            return (Err("no port".to_owned()), String::new(), Vec::new());
+        };
+        let address = listener.local_addr().ok();
+        let (mut page, mut browser) = (String::new(), Vec::new());
+        let done = login_on(&listener, "my client", |url| {
+            url.clone_into(&mut page);
+            let state = url
+                .split("&state=")
+                .nth(1)
+                .and_then(|s| s.split('&').next());
+            for request in requests {
+                let stream = address.and_then(|to| TcpStream::connect(to).ok());
+                let Some(mut stream) = stream else { continue };
+                let request = String::from_utf8(request.to_vec()).map_or_else(
+                    std::string::FromUtf8Error::into_bytes,
+                    |text| {
+                        text.replace("STATE", state.unwrap_or_default())
+                            .into_bytes()
+                    },
+                );
+                assert!(stream.write_all(&request).is_ok());
+                browser.push(stream);
+            }
+        });
+        let answers = browser.into_iter().map(|mut stream| {
+            let mut answer = String::new();
+            let _ = stream.read_to_string(&mut answer);
+            answer
+        });
+        (done, page, answers.collect())
+    }
+
+    const CALLBACK: &[u8] = b"GET /callback?code=abc&state=STATE HTTP/1.1\r\n";
+
+    #[test]
+    fn a_login_saves_the_tokens() {
+        testing::reply(200, NEW);
+        let (done, page, answers) =
+            log_in(&[b"\xff\n", b"GET /favicon.ico HTTP/1.1\r\n", CALLBACK]);
+        assert_eq!(done, Ok(()));
+        assert!(page.starts_with("https://accounts.spotify.com/authorize?"));
+        assert!(page.contains("client_id=my%20client&"));
+        assert_eq!(answers.len(), 3);
+        assert!(answers[1].ends_with("Nothing here."));
+        assert!(answers[2].ends_with("Logged in. You can close this tab."));
+        assert_eq!(testing::requests()[0].url, TOKEN_URL);
+        let tokens = saved().map(|t| (t.client_id, t.access_token, t.refresh_token));
+        let expected = ("my client".to_owned(), "new".to_owned(), "r2".to_owned());
+        assert_eq!(tokens, Some(expected));
+    }
+
+    #[test]
+    fn a_login_that_fails_saves_nothing() {
+        let denied: &[u8] = b"GET /callback?error=access_denied&state=STATE HTTP/1.1\r\n";
+        let (done, _, answers) = log_in(&[denied]);
+        assert_eq!(done, Err("Spotify said: access_denied".to_owned()));
+        assert!(answers[0].ends_with("Not logged in. You can close this tab."));
+        assert!(testing::requests().is_empty());
+
+        testing::reply(400, r#"{"error":"invalid_client"}"#);
+        assert_eq!(log_in(&[CALLBACK]).0, Err("invalid_client".to_owned()));
+        testing::reply(200, "{}");
+        assert_eq!(log_in(&[CALLBACK]).0, Err("no access token".to_owned()));
+        testing::reply(200, r#"{"access_token":"a"}"#);
+        assert_eq!(log_in(&[CALLBACK]).0, Err("no refresh token".to_owned()));
+        assert!(!logged_in());
+    }
+
+    #[test]
+    fn a_login_is_not_waited_for_forever() {
+        let waited = TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| wait_for_code(&listener, "s", Duration::from_millis(20)));
+        assert_eq!(
+            waited.map_err(|err| err.kind()),
+            Err(io::ErrorKind::TimedOut)
+        );
+    }
+
+    #[test]
+    fn a_refresh_that_fails_keeps_the_login() {
+        expired();
+        testing::reply(503, "busy");
+        assert_eq!(access_token(None), Err("HTTP 503".to_owned()));
+        testing::reply(200, "not JSON");
+        assert!(access_token(None).is_err());
+        testing::reply_nothing();
+        assert!(access_token(None).is_err_and(|error| error.contains("no network")));
+        assert_eq!(saved().map(|t| t.refresh_token), Some("r".to_owned()));
+    }
+
+    #[test]
+    fn a_refresh_waits_for_the_one_before_it() {
+        expired();
+        let lock = refresh_lock();
+        // Never let go of, and the fake sleep doesn't wait.
+        assert_eq!(access_token(None), Err("busy logging in".to_owned()));
+        let other = testing::elsewhere(|| access_token(None));
+        thread::sleep(Duration::from_millis(50));
+        testing::login();
+        drop(lock);
+        // It takes what the holder of the lock saved, and sends nothing.
+        assert!(other.join().is_ok_and(|got| got == Ok("token".to_owned())));
+    }
+
+    /// Runs `other` on another thread while a refresh is waiting for Spotify, then lets the refresh
+    /// finish, and waits for both.
+    fn during_a_refresh(other: impl FnOnce() + Send + 'static) {
+        expired();
+        testing::reply(200, NEW);
+        let (send, receive) = mpsc::channel();
+        testing::while_sending(move || {
+            let other = testing::elsewhere(other);
+            // Time enough to finish, if it doesn't wait for the refresh.
+            thread::sleep(Duration::from_millis(200));
+            assert!(send.send(other).is_ok());
+        });
+        assert_eq!(access_token(None), Ok("new".to_owned()));
+        assert!(receive.recv().is_ok_and(|other| other.join().is_ok()));
+    }
+
+    #[test]
+    fn logout_during_a_refresh_stays_logged_out() {
+        during_a_refresh(logout);
+        assert!(!logged_in());
+        assert!(!store::path("refresh.lock").exists());
+    }
+
+    #[test]
+    fn a_login_during_a_refresh_is_kept() {
+        during_a_refresh(|| {
+            testing::reply(200, r#"{"access_token":"theirs","refresh_token":"t"}"#);
+            assert_eq!(log_in(&[CALLBACK]).0, Ok(()));
+        });
+        assert_eq!(saved().map(|t| t.access_token), Some("theirs".to_owned()));
+    }
 
     /// The example in RFC 7636, appendix B.
     #[test]

@@ -48,6 +48,8 @@ struct Fake {
     processes: VecDeque<sys::Process>,
     /// Makes starting anything fail.
     broken: bool,
+    /// Run while the next request is in flight.
+    during: Option<Box<dyn FnOnce()>>,
 }
 
 /// The folder that stands in for the block's own. Removed when the test's thread ends.
@@ -75,6 +77,8 @@ impl Drop for Folder {
 thread_local! {
     static FAKE: RefCell<Fake> = RefCell::default();
     static FOLDER: Folder = Folder::new();
+    /// Set on a thread made by `elsewhere`: the folder of the test that made it.
+    static SHARED: RefCell<Option<PathBuf>> = RefCell::default();
 }
 
 fn fake<T>(with: impl FnOnce(&mut Fake) -> T) -> T {
@@ -83,7 +87,26 @@ fn fake<T>(with: impl FnOnce(&mut Fake) -> T) -> T {
 
 /// Where `store::path` puts files under test.
 pub(crate) fn dir() -> PathBuf {
-    FOLDER.with(|folder| folder.0.clone())
+    SHARED
+        .with_borrow(Clone::clone)
+        .unwrap_or_else(|| FOLDER.with(|folder| folder.0.clone()))
+}
+
+/// Runs `work` on another thread, as another process would: it shares this test's folder, its
+/// sleeps are real, so that it can wait for a lock, and the rest of its fakes are its own.
+pub(crate) fn elsewhere<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> thread::JoinHandle<T> {
+    let shared = dir();
+    thread::spawn(move || {
+        SHARED.set(Some(shared));
+        work()
+    })
+}
+
+/// Runs `during` while the next request is in flight.
+pub(crate) fn while_sending(during: impl FnOnce() + 'static) {
+    fake(|fake| fake.during = Some(Box::new(during)));
 }
 
 /// Saves tokens that are good for a long time: the access token is `token`.
@@ -157,6 +180,10 @@ pub(crate) fn http(
     request: ureq::Request,
     _: ureq::MiddlewareNext<'_>,
 ) -> Result<ureq::Response, ureq::Error> {
+    // Taken out first, because it may use the fakes itself.
+    if let Some(during) = fake(|fake| fake.during.take()) {
+        during();
+    }
     let reply = fake(|fake| {
         fake.requests.push(Request {
             method: request.method().to_owned(),
@@ -229,7 +256,7 @@ pub(crate) fn break_starting() {
 
 /// Stands in for `crate::sys`.
 pub(crate) mod sys {
-    use super::{fake, Fake};
+    use super::{fake, Fake, SHARED};
     use std::{
         io::{self, Read},
         path::Path,
@@ -237,9 +264,13 @@ pub(crate) mod sys {
         time::Duration,
     };
 
-    /// No test waits.
-    pub(crate) fn sleep(_: Duration) {
-        thread::yield_now();
+    /// No test waits, except on a thread made by `elsewhere`.
+    pub(crate) fn sleep(time: Duration) {
+        if SHARED.with_borrow(Option::is_some) {
+            thread::sleep(time);
+        } else {
+            thread::yield_now();
+        }
     }
 
     fn check(fake: &Fake) -> io::Result<()> {

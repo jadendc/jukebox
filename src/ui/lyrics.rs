@@ -133,3 +133,177 @@ impl Spotify {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{api::Playback, state::Report, testing};
+    use rexkit_block::RexBlock;
+
+    fn playing(uri: &str) {
+        let playback = Playback {
+            title: "Title".to_owned(),
+            artist: "Artist".to_owned(),
+            uri: uri.to_owned(),
+            duration_ms: 100_000,
+            ..Playback::default()
+        };
+        Report {
+            playback: Some(playback),
+            ..Report::default()
+        }
+        .save();
+    }
+
+    fn words(uri: &str, lines: &[(Option<u64>, &str)], problem: Option<&str>) {
+        let lyrics = Lyrics {
+            uri: uri.to_owned(),
+            lines: lines.iter().map(|&(at, l)| (at, l.to_owned())).collect(),
+            problem: problem.map(str::to_owned),
+        };
+        assert!(store::write(&store::path("lyrics.json"), &lyrics).is_ok());
+    }
+
+    /// A pane that shows the lyrics.
+    fn open() -> Spotify {
+        let mut pane = testing::pane();
+        pane.on_key(testing::key("l"));
+        pane
+    }
+
+    /// The words drawn, each with whether it is highlighted and whether it is dim.
+    fn drawn(pane: &Spotify, height: u16) -> Vec<(String, bool, bool)> {
+        let mut frame = Frame::new(80, height);
+        pane.draw_lyrics(&mut frame);
+        let accent = Style::plain().fg(ACCENT).bold();
+        let dim = Style::plain().dim();
+        frame
+            .ops
+            .iter()
+            .skip(2)
+            .flat_map(|op| &op.spans)
+            .map(|span| {
+                let is =
+                    |style: &Style| format!("{:?}", span.style) == format!("{:?}", Some(style));
+                (span.text.clone(), is(&accent), is(&dim))
+            })
+            .collect()
+    }
+
+    fn texts(pane: &Spotify, height: u16) -> Vec<String> {
+        drawn(pane, height).into_iter().map(|line| line.0).collect()
+    }
+
+    #[test]
+    fn says_how_to_turn_them_on() {
+        playing("song");
+        let pane = open();
+        let screen = testing::screen(&pane);
+        assert!(screen.contains("Lyrics are off."));
+        assert!(screen.contains("rexkit-jukebox lyrics on"));
+        assert_eq!(testing::started(), Vec::<Vec<String>>::new());
+    }
+
+    #[test]
+    fn asks_for_the_words_of_the_song_once_in_a_while() {
+        assert!(lyrics::set_enabled(true).is_ok());
+        let mut pane = open();
+        assert!(testing::screen(&pane).contains("Nothing is playing."));
+        assert_eq!(testing::started(), Vec::<Vec<String>>::new());
+
+        playing("song");
+        pane = open();
+        assert!(testing::screen(&pane).contains("Title · Artist"));
+        assert!(testing::screen(&pane).contains("looking…"));
+        pane.want_lyrics();
+        assert_eq!(testing::started(), [["lyrics-fetch"]]);
+
+        // Asked long enough ago.
+        let stamp = store::path("lyrics-asked.json");
+        assert!(store::write(&stamp, &("song", now_ms() - RETRY_MS)).is_ok());
+        pane.on_tick(1000);
+        // And not once they are here.
+        words("song", &[], None);
+        assert!(store::write(&stamp, &("song", 0)).is_ok());
+        pane.want_lyrics();
+        let fetches = testing::started()
+            .into_iter()
+            .filter(|words| words == &["lyrics-fetch"]);
+        assert_eq!(fetches.count(), 2);
+    }
+
+    #[test]
+    fn says_why_there_are_no_words() {
+        assert!(lyrics::set_enabled(true).is_ok());
+        playing("song");
+        words("song", &[], None);
+        let pane = open();
+        assert!(testing::screen(&pane).contains("No lyrics found."));
+        words("song", &[], Some("LRCLIB: HTTP 500"));
+        assert!(testing::screen(&pane).contains("LRCLIB: HTTP 500"));
+    }
+
+    #[test]
+    fn timed_words_follow_the_music() {
+        assert!(lyrics::set_enabled(true).is_ok());
+        playing("song");
+        let lines = [
+            (Some(0), "a"),
+            (Some(0), "b"),
+            (Some(0), "c"),
+            (Some(90_000), "d"),
+        ];
+        words("song", &lines, None);
+        let pane = open();
+        let line = |text: &str, sung, dim| (text.to_owned(), sung, dim);
+        assert_eq!(
+            drawn(&pane, 24),
+            [
+                line("a", false, true),
+                line("b", false, true),
+                line("c", true, false),
+                line("d", false, true),
+            ]
+        );
+        // Two rows, with the line being sung in the middle.
+        assert_eq!(texts(&pane, 5), ["b", "c"]);
+    }
+
+    #[test]
+    fn words_without_times_scroll_with_the_arrows() {
+        assert!(lyrics::set_enabled(true).is_ok());
+        playing("song");
+        words("song", &[(None, "a"), (None, "b"), (None, "c")], None);
+        let mut pane = open();
+        assert_eq!(drawn(&pane, 24)[0], ("a".to_owned(), false, false));
+        pane.on_key(testing::key("Down"));
+        assert_eq!(texts(&pane, 5), ["b", "c"]);
+        for _ in 0..5 {
+            pane.on_key(testing::key("Down"));
+        }
+        assert_eq!(pane.screen.list.selected, 2);
+        for _ in 0..5 {
+            pane.on_key(testing::key("Up"));
+        }
+        assert_eq!(texts(&pane, 5), ["a", "b"]);
+    }
+
+    #[test]
+    fn keys_play_and_go_back() {
+        playing("song");
+        for back in ["Esc", "l"] {
+            let mut pane = open();
+            pane.on_key(testing::key("x"));
+            assert_eq!(pane.screen.view, View::Lyrics);
+            pane.on_key(testing::key(back));
+            assert_eq!(pane.screen.view, View::Player);
+        }
+        let mut pane = open();
+        pane.screen.player = Some(crate::soloist::Player::App);
+        pane.on_key(testing::key("Space"));
+        assert!(pane.playing());
+        pane.on_key(testing::key(" "));
+        assert!(!pane.playing());
+        assert_eq!(testing::started(), [["play"], ["pause"]]);
+    }
+}

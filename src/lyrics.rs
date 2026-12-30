@@ -124,6 +124,79 @@ pub(crate) fn fetch(song: &Playback) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing;
+
+    fn song() -> Playback {
+        Playback {
+            title: "A & B".to_owned(),
+            artist: "One, Two".to_owned(),
+            album: "C".to_owned(),
+            uri: "song".to_owned(),
+            duration_ms: 61_500,
+            ..Playback::default()
+        }
+    }
+
+    #[test]
+    fn a_look_up_is_saved() {
+        assert!(set_enabled(true).is_ok());
+        testing::reply(200, r#"{"syncedLyrics":"[00:01.00] a","plainLyrics":"x"}"#);
+        fetch(&song());
+        let lyrics = Lyrics::load();
+        assert!(lyrics.has("song"));
+        assert_eq!(lyrics.lines, [(Some(1000), "a".to_owned())]);
+        assert_eq!(
+            testing::requests()[0].url,
+            "https://lrclib.net/api/get?track_name=A%20%26%20B&artist_name=One&album_name=C\
+             &duration=61"
+        );
+    }
+
+    #[test]
+    fn a_song_without_lyrics_is_not_a_problem() {
+        assert!(set_enabled(true).is_ok());
+        for (status, body) in [(404, ""), (200, "{}")] {
+            testing::reply(status, body);
+            fetch(&song());
+            let lyrics = Lyrics::load();
+            assert!(lyrics.has("song") && lyrics.lines.is_empty());
+        }
+    }
+
+    #[test]
+    fn says_why_a_look_up_failed() {
+        assert!(set_enabled(true).is_ok());
+        let problem = || {
+            fetch(&song());
+            Lyrics::load().problem.unwrap_or_default()
+        };
+        testing::reply(500, "");
+        assert_eq!(problem(), "LRCLIB: HTTP 500");
+        testing::reply(200, "not JSON");
+        assert_ne!(problem(), "");
+        testing::reply_nothing();
+        assert!(problem().contains("no network"));
+    }
+
+    #[test]
+    fn nothing_is_asked_or_kept_while_off() {
+        fetch(&song());
+        assert!(testing::requests().is_empty());
+        // Already off.
+        assert!(set_enabled(false).is_ok());
+        assert!(set_enabled(true).is_ok());
+        testing::reply(404, "");
+        fetch(&song());
+        assert!(set_enabled(false).is_ok());
+        assert!(!store::path("lyrics.json").exists());
+    }
+
+    #[test]
+    fn says_when_it_cannot_be_turned_off() {
+        // A folder can't be removed as a file.
+        assert!(fs::create_dir_all(store::path("lyrics-on")).is_ok());
+        assert!(set_enabled(false).is_err());
+    }
 
     #[test]
     fn reads_timed_lines() {
