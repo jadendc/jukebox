@@ -146,6 +146,8 @@ impl Spotify {
 
     pub(super) fn go_back(&mut self) {
         self.forget_note();
+        // Picked in the list that is left.
+        self.screen.marked.clear();
         let Some(spot) = self.screen.past.pop() else {
             return self.show(View::Player);
         };

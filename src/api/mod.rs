@@ -7,12 +7,14 @@
 mod catalog;
 mod edit;
 mod player;
+mod releases;
 
+pub(crate) use catalog::year;
 pub(crate) use catalog::{
     after_queue, continued, holds, list, looked_up, window, About, Found, Page, Source, Tab, Window,
 };
 pub(crate) use edit::{
-    add, check_cover, create, is_saved, remove, rename, reorder, save_details, toggle_saved,
+    add, check_cover, create, is_saved, remove, rename, reorder, save_details, saved, toggle_saved,
     Details,
 };
 pub(crate) use player::{

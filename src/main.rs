@@ -18,6 +18,7 @@ mod cover;
 mod desktop;
 mod doctor;
 mod explicit;
+mod hearts;
 mod held;
 mod info;
 mod install;

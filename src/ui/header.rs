@@ -22,7 +22,7 @@ const SHUFFLE_X: u16 = 12;
 
 /// The line that says how much is in the list. The count and the time are only known once every
 /// row is here.
-fn amount(listing: &Listing) -> String {
+pub(super) fn amount(listing: &Listing) -> String {
     let songs = listing.rows.len();
     if listing.next.is_some() {
         return format!("{songs}+ songs");

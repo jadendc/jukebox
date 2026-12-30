@@ -12,6 +12,7 @@ mod columns;
 mod edit;
 mod extras;
 mod header;
+mod heads;
 mod help;
 mod info;
 #[cfg(test)]
@@ -27,8 +28,10 @@ mod nav;
 mod overlay;
 mod pins;
 mod player;
+mod range;
 mod recent;
 mod seek;
+mod select;
 mod settings;
 mod start;
 mod tabs;
@@ -42,6 +45,7 @@ mod volume;
 use crate::{
     api::{Found, Playback, Source, Tab},
     auth, background, cover, desktop,
+    hearts::Hearts,
     lyrics::Lyrics,
     once, sleep,
     soloist::Player,
@@ -162,6 +166,9 @@ struct Screen {
     /// Playlists that the song was just added to, so that a second Enter doesn't add it again.
     #[serde(default)]
     added: Vec<String>,
+    /// The songs picked in the list.
+    #[serde(default)]
+    marked: Vec<String>,
     /// How far the timeline is scrolled, and the song during which it was.
     #[serde(default)]
     scroll: i16,
@@ -319,6 +326,7 @@ pub(crate) struct Spotify {
     lyrics: Kept<Lyrics>,
     up_next: Kept<UpNext>,
     thumbs: Kept<Thumbs>,
+    hearts: Kept<Hearts>,
     /// Whether the Spotify app is here, once that has been looked for.
     app: Kept<Option<bool>>,
 }
@@ -338,6 +346,7 @@ impl Spotify {
             lyrics: Kept::default(),
             up_next: Kept::default(),
             thumbs: Kept::default(),
+            hearts: Kept::default(),
             app: Kept::default(),
         }
     }
@@ -412,6 +421,10 @@ impl Spotify {
             .map(str::to_owned)
             .collect();
         self.start(&words.iter().map(String::as_str).collect::<Vec<_>>());
+    }
+
+    fn hearts(&self) -> Rc<Hearts> {
+        self.hearts.get(self.one_shot, Hearts::load)
     }
 
     fn app(&self) -> Option<bool> {
@@ -636,8 +649,10 @@ impl Spotify {
             Mode::Browse | Mode::Search => {
                 let taken = self.recent_key(event)
                     || self.tab_key(event)
+                    || self.range_key(event)
                     || matches!(self.screen.mode, Mode::Browse)
-                        && (self.pin_key(event)
+                        && (self.select_key(event)
+                            || self.pin_key(event)
                             || self.view_key(event)
                             || self.held_row_key(event));
                 if !taken {
@@ -791,6 +806,7 @@ impl RexBlock for Spotify {
         self.follow_fresh();
         // Rex says the size before each draw, when what will show is known.
         self.want_thumbs();
+        self.want_hearts();
     }
 
     fn render(&self, frame: &mut Frame) {

@@ -13,6 +13,7 @@ use super::{
 };
 use crate::{
     api::{About, Found, Source, Tab},
+    hearts::Hearts,
     kept_lists,
     state::{Listing, ALL},
     thumbs::{self, Thumbs},
@@ -21,6 +22,14 @@ use rexkit_block::{
     widgets::{truncate, width, List},
     Frame, KeyEvent, MouseEvent, MouseKind, Span, Style,
 };
+
+/// Whether hearts tell anything here: every row of Liked Songs has one.
+fn hearted(listing: &Listing) -> bool {
+    listing
+        .source
+        .as_ref()
+        .is_some_and(|source| *source != Source::Liked)
+}
 
 /// The first row of the list.
 const ROWS_FROM: u16 = 5;
@@ -109,6 +118,49 @@ impl Spotify {
         urls
     }
 
+    /// What goes between the mark of a row and its text: picked, or else liked.
+    fn side_mark(&self, listing: &Listing, found: &Found) -> Option<&'static str> {
+        if self.screen.marked.contains(&found.uri) {
+            return Some("✓");
+        }
+        let heart = hearted(listing) && self.hearts().liked(&found.uri);
+        heart.then_some("♥")
+    }
+
+    /// Asks which of the songs from the first that shows on are liked, where that isn't known.
+    pub(super) fn want_hearts(&mut self) {
+        let listed = self.screen.view == View::List && !matches!(self.screen.mode, Mode::Edit(_));
+        let resting = crate::store::now_ms() < self.report.wait_until_ms;
+        let hidden = self.view_hidden() || self.is_mini(self.size);
+        if !self.logged_in || !listed || self.screen.help || hidden || resting {
+            return;
+        }
+        let listing = self.listing();
+        if !hearted(&listing) {
+            return;
+        }
+        let rows = visible(&listing, &self.screen);
+        let shown = self
+            .screen
+            .list
+            .visible(rows.len(), self.page_of(&listing, &rows));
+        // Nothing is asked until one that shows is unknown; then a whole request's worth.
+        let songs = |range: std::ops::Range<usize>| {
+            range
+                .map(|at| &listing.rows[rows[at]])
+                .filter(|row| row.kind == "song")
+                .map(|row| row.uri.as_str())
+        };
+        let hearts = self.hearts();
+        if hearts.unknown(songs(shown.clone())).is_empty() {
+            return;
+        }
+        let ahead = hearts.unknown(songs(shown.start..rows.len()));
+        self.hearts.set(Hearts::ask(&ahead));
+        let words: Vec<&str> = std::iter::once("hearts").chain(ahead).collect();
+        self.start(&words);
+    }
+
     /// Draws a row of two lines: its small cover, its title and, below, who it is by. Where the
     /// picture isn't kept, a dim square holds its place.
     pub(super) fn draw_song(
@@ -168,6 +220,7 @@ impl Spotify {
         };
         self.screen.list = List::default();
         self.screen.added.clear();
+        self.screen.marked.clear();
         self.unsorted();
         if let Source::Search { query, tab } = &source {
             // Setting it moves the cursor, so not for what only differs in spaces.
@@ -253,6 +306,10 @@ impl Spotify {
         let empty = listing.rows.is_empty();
         let status = self.status(&listing, rows.len(), cells);
         // A long note, such as a link that could not be copied, takes the row of the hints too.
+        let rows_from = self.rows_from();
+        // In place of the status, or under a playlist's header.
+        let heads = self.draw_heads(frame, &listing, rows_from - 1);
+        let status = status.filter(|_| !heads || self.header_rows() > 0);
         match status.as_deref() {
             Some([one]) if width(&one.text) > cells => {
                 let (first, rest) = wrap(&one.text, cells);
@@ -266,11 +323,15 @@ impl Spotify {
                 match status {
                     Some(status) => frame.print(3, 4, status),
                     None if search => frame.print(3, 4, self.tab_bar(cells)),
-                    None => {}
+                    None if heads && self.header_rows() == 0 => {}
+                    None => {
+                        if let Some(bar) = self.range_bar() {
+                            frame.print(3, 4, bar);
+                        }
+                    }
                 }
             }
         }
-        let rows_from = self.rows_from();
         if rows_from > ROWS_FROM {
             self.draw_header(frame, &listing, ROWS_FROM);
         }
@@ -305,6 +366,9 @@ impl Spotify {
             let plays = mark == Some("▸");
             if let Some(mark) = mark {
                 frame.print_styled(1, row, mark, Style::plain().fg(accent()));
+            }
+            if let Some(mark) = self.side_mark(&listing, found) {
+                frame.print_styled(2, row, mark, Style::plain().fg(accent()));
             }
             let selects = !typing && at == selected;
             let style = if selects {
@@ -359,6 +423,9 @@ impl Spotify {
     fn status(&self, listing: &Listing, shown: usize, cells: usize) -> Option<Vec<Span>> {
         let dim = Style::plain().dim();
         let text = |text: &str| Some(vec![Span::styled(text, dim.clone())]);
+        if let Some(says) = self.marked_says() {
+            return text(&says);
+        }
         if matches!(self.screen.mode, Mode::Filter) {
             let label = "filter: ";
             let loading = if listing.loading {
@@ -406,7 +473,8 @@ impl Spotify {
             Some(Source::FollowedArtists) => "Followed artists",
             Some(Source::Recent) => "Recently played",
             Some(Source::TopSongs) => "Your top songs",
-            Some(Source::TopArtists) => "Your top artists",
+            Some(Source::TopArtists | Source::TopMonth | Source::TopYear) => "Your top artists",
+            Some(Source::Releases) => "New releases",
             Some(Source::Episodes) => "Saved episodes",
             Some(Source::Podcasts) => "Podcasts",
             Some(Source::Audiobooks) => "Audiobooks",
@@ -445,7 +513,15 @@ impl Spotify {
             0 => String::new(),
             hidden => format!(" · {hidden} explicit hidden"),
         };
-        let year = year + &hidden;
+        let mut year = year + &hidden;
+        if let Some(Source::Album { .. }) = listing.source {
+            let amount = super::header::amount(listing);
+            let more = format!(" · {amount}");
+            // The name comes first.
+            if !amount.is_empty() && width(name) + width(&year) + width(&more) <= cells {
+                year += &more;
+            }
+        }
         let name = truncate(name, cells.saturating_sub(width(&year)));
         vec![Span::styled(name + &year, green)]
     }
@@ -603,7 +679,11 @@ impl Spotify {
         if self.is_page() && over_back(event) {
             return self.back();
         }
-        if self.header_mouse(event) || self.recent_mouse(event) {
+        if self.header_mouse(event)
+            || self.recent_mouse(event)
+            || self.heads_mouse(event)
+            || self.range_mouse(event)
+        {
             return;
         }
         let rows_from = self.rows_from();
@@ -619,6 +699,10 @@ impl Spotify {
             });
             if let Some(row) = row.filter(|_| event.kind == MouseKind::Down) {
                 let shown = self.screen.list.visible(count, page).nth(row);
+                // The margin picks the row.
+                if event.x < 3 && shown.is_some_and(|n| self.toggle_mark(&listing.rows[rows[n]])) {
+                    return;
+                }
                 if shown.is_some_and(|n| self.click_in_row(&listing, &rows, n, event)) {
                     return;
                 }

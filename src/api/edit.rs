@@ -89,6 +89,15 @@ pub(crate) fn is_saved(uri: &str) -> Result<bool, Error> {
     Ok(send("GET", &url, None)?[0].as_bool().unwrap_or_default())
 }
 
+/// Whether each of up to 40 songs is in the library, in their order. One request.
+pub(crate) fn saved(uris: &[&str]) -> Result<Vec<bool>, Error> {
+    let uris: Vec<String> = uris.iter().map(|uri| auth::encode(uri)).collect();
+    let url = format!("{API}/me/library/contains?uris={}", uris.join(","));
+    let body = send("GET", &url, None)?;
+    let each = body.as_array().into_iter().flatten();
+    Ok(each.map(|one| one.as_bool().unwrap_or_default()).collect())
+}
+
 /// Saves to the library, or removes what is there. `true` if it saved.
 pub(crate) fn toggle_saved(uri: &str) -> Result<bool, Error> {
     let save = !is_saved(uri)?;
@@ -117,7 +126,9 @@ pub(crate) fn rename(playlist: &str, name: &str) -> Result<(), Error> {
 }
 
 pub(crate) fn add(playlist: &str, uri: &str) -> Result<(), Error> {
-    send("POST", &items(playlist), Some(&json!({ "uris": [uri] }))).map(drop)
+    // Several are given with commas between.
+    let uris: Vec<&str> = uri.split(',').collect();
+    send("POST", &items(playlist), Some(&json!({ "uris": uris }))).map(drop)
 }
 
 /// Takes a song out of a playlist, every time that it is in it.

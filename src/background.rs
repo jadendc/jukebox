@@ -5,7 +5,9 @@
 
 use crate::{
     api::{self, Error, Found, Playback, Source, Window},
-    cover, desktop, explicit, held, info, kept_lists, live, lyrics, notify, once, sleep, soloist,
+    cover, desktop, explicit,
+    hearts::{self, Hearts},
+    held, info, kept_lists, live, lyrics, notify, once, sleep, soloist,
     state::{setting, Listing, Queue, Report, UpNext, ALL},
     store::{now_ms, Lock},
     sys, thumbs,
@@ -69,6 +71,8 @@ pub(crate) fn run(words: &[&str]) -> bool {
         ["up-next", after] => up_next(after),
         ["more", context, ..] => more(context),
         ["info", uri] => info::fetch(uri),
+        ["hearts", ref uris @ ..] => hearts::fetch(uris),
+        ["queue-many", uris] => queue_many(uris),
         ["thumbs", ref urls @ ..] => thumbs::fetch(urls),
         ["queued"] => drain(),
         [HERE, ref command @ ..] => return play_here(command, turn),
@@ -124,6 +128,29 @@ pub(crate) fn run(words: &[&str]) -> bool {
         }
     }
     true
+}
+
+/// Adds each of `uris` to the queue, in turn, and says how many went in.
+fn queue_many(uris: &str) {
+    let mut count = 0;
+    let mut failed = None;
+    for uri in uris.split(',') {
+        let words = ["queue", uri];
+        let done = if live::active() && soloist::ctl(&words) {
+            Ok(())
+        } else {
+            api::control(&words).unwrap_or(Ok(()))
+        };
+        if let Err(err) = done {
+            failed = Some(err.to_string());
+            break;
+        }
+        count += 1;
+    }
+    let note = failed.unwrap_or_else(|| format!("Added {count} to the queue."));
+    Report::update(|report| report.note = Some(note.clone()));
+    Listing::update(|listing| listing.note = Some(note));
+    requeued(&["queue"]);
 }
 
 /// Adding to the queue and shuffling change what plays next.
@@ -508,6 +535,9 @@ pub(crate) fn decorate(song: &Playback) -> Option<(String, bool)> {
 
 fn save(uri: &str) {
     let done = api::toggle_saved(uri);
+    if let Ok(saved) = done {
+        Hearts::set(uri, saved);
+    }
     let listing = Listing::load();
     let row = listing.rows.iter().find(|row| row.uri == uri);
     // Artists and playlists are followed, not saved.

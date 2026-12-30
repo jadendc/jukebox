@@ -101,7 +101,8 @@ On the volume slider, `♪ ━━━━━●───── − 60% +`, click o
 | `i` | Add the song or episode to a playlist |
 | `a`, `t` | Album, first artist of the row |
 | `o`, `y` | Open in Spotify, copy the link |
-| `s`, `S` | Sort by title, artist, time or year; reverse |
+| `s`, `S` | Sort by title, artist, time, year or date added; reverse |
+| `space`, click at the left of a row | Pick songs: then `e` queues them (up to 20), `i` adds them to a playlist (up to 100), `esc` lets them go |
 | `v` | Filter: `enter` keeps it, `esc` clears it |
 | `/` | New search |
 | left, right | Type of search result |
@@ -112,7 +113,7 @@ On the volume slider, `♪ ━━━━━●───── − 60% +`, click o
 | `P` | In your library: pin the playlist to the top, or unpin it |
 | down, `x` | On the empty Search screen: go to the recent searches, forget the selected one |
 
-`space`, `n` and the other playback keys work in the player, not in lists. Go back with `esc` to use them.
+`n` and the other playback keys work in the player, not in lists, where `space` picks songs. Go back with `esc` to use them.
 
 Pressing the same again while it is under way, or within two seconds, does nothing: a burst of clicks starts a song once. A different song picked meanwhile wins.
 
@@ -124,6 +125,10 @@ Unfollowing a playlist of your own is how Spotify deletes it.
 
 ## Features
 
+- Liked songs have a `♥` in lists. From 60 columns, lists have column names: a click sorts, the next reverses, the third goes back. From 100 columns, lists that know it show the date added.
+- Albums show their year, song count and total time. A song's page lists more by its artist.
+- Your top artists over 4 weeks, 6 months or a year (`tab`, left, right or a click).
+- New releases of the artists you follow. Spotify has no list of them, so opening it asks each artist: at most 25 artists (about 60 requests) and once a day; the others come first the next time.
 - Search for songs, albums, artists, playlists, podcasts, episodes and audiobooks.
 - A History tab (`h`): the songs played last, as Spotify keeps them, which leaves out those skipped early and shows each once.
 - Your library: liked songs, saved albums, followed artists, recently played, top songs and artists, saved episodes, podcasts, audiobooks and playlists. More rows load as you reach the bottom. Sort and filter cover up to the first 500.

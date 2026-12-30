@@ -18,6 +18,8 @@ pub(super) enum Sort {
     By,
     Time,
     Year,
+    /// The day that it was added.
+    Added,
 }
 
 impl Sort {
@@ -27,7 +29,8 @@ impl Sort {
             Self::Title => Self::By,
             Self::By => Self::Time,
             Self::Time => Self::Year,
-            Self::Year => Self::List,
+            Self::Year => Self::Added,
+            Self::Added => Self::List,
         }
     }
 
@@ -38,6 +41,7 @@ impl Sort {
             Self::By => "by",
             Self::Time => "time",
             Self::Year => "year",
+            Self::Added => "added",
         }
     }
 }
@@ -81,6 +85,7 @@ pub(super) fn visible(listing: &Listing, screen: &Screen) -> Vec<usize> {
         Sort::By => rest.sort_by_cached_key(|&at| rows[at].by.to_lowercase()),
         Sort::Time => rest.sort_by_key(|&at| rows[at].duration_ms),
         Sort::Year => rest.sort_by_key(|&at| rows[at].year),
+        Sort::Added => rest.sort_by(|&a, &b| rows[a].added.cmp(&rows[b].added)),
     }
     if screen.reverse {
         rest.reverse();
@@ -117,7 +122,14 @@ impl Spotify {
             return false;
         }
         match event.key.as_str() {
-            "s" if !event.shift => self.screen.sort = self.screen.sort.next(),
+            "s" if !event.shift => {
+                self.screen.sort = self.screen.sort.next();
+                // Only where some row says when it was added.
+                let rows = &self.listing().rows;
+                if self.screen.sort == Sort::Added && rows.iter().all(|row| row.added.is_empty()) {
+                    self.screen.sort = Sort::List;
+                }
+            }
             "s" | "S" => self.screen.reverse = !self.screen.reverse,
             "v" => self.screen.mode = Mode::Filter,
             "Esc" if !self.screen.filter.is_empty() => {
@@ -159,7 +171,7 @@ impl Spotify {
     }
 
     /// Sort and filter are only right with every row, so asks for the pages that are left.
-    fn load_all(&mut self) {
+    pub(super) fn load_all(&mut self) {
         if !self.screen.reordered() && !matches!(self.screen.mode, Mode::Filter) {
             return;
         }
@@ -246,21 +258,22 @@ mod tests {
     #[test]
     fn sorts_by_each_column_and_back() {
         let mut pane = opened(Source::Liked, songs(), None);
-        for (by, order) in [
-            ("title", "abC"),
-            ("by", "Cab"),
-            ("time", "Cba"),
-            ("year", "baC"),
+        for (head, order) in [
+            ("Title ↑", "abC"),
+            ("Artist ↑", "Cab"),
+            ("↑Time", "Cba"),
+            ("Year ↑", "baC"),
         ] {
             press(&mut pane, &["s"]);
             assert_eq!(names(&pane), order);
-            assert!(testing::screen(&pane).contains(&format!("sort: {by} ↑ · 3 of 3")));
+            assert!(testing::screen(&pane).contains(head), "{head}");
         }
         press(&mut pane, &["s"]);
         assert_eq!(names(&pane), "bCa");
         press(&mut pane, &["S"]);
         assert_eq!(names(&pane), "aCb");
-        assert!(testing::screen(&pane).contains("sort: list ↓"));
+        // No column stands for the list's own order, and too narrow a pane for names says it.
+        assert!(testing::screen_of(&pane, 50, 24).contains("sort: list ↓"));
         pane.on_key(KeyEvent {
             shift: true,
             ..testing::key("s")

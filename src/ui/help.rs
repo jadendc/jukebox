@@ -56,6 +56,11 @@ const KEYS: &[(&str, &str)] = &[
     ("v", "filter: enter keeps it, esc clears it"),
     ("left  right", "next or previous type of search result"),
     ("z", "sleep timer"),
+    (
+        "space  click left",
+        "pick songs; e queues, i adds, esc clears",
+    ),
+    ("click a column", "sort by it, reverse, back"),
     ("", "Typing"),
     ("ctrl+w  ctrl+u", "delete a word, delete to the start"),
     ("ctrl+a  ctrl+e", "go to the start, the end"),
