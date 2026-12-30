@@ -189,10 +189,20 @@ fn write_files(song: Option<&(Playback, u64)>, share: &Share) {
 trait Pipe: Read + Write {}
 impl<T: Read + Write> Pipe for T {}
 
+/// Why no socket of Discord could be opened.
+fn unreachable(refused: bool) -> io::Error {
+    io::Error::other(if refused {
+        "Discord runs as administrator. Quit it, then start it normally."
+    } else {
+        "Discord isn't open."
+    })
+}
+
 /// Discord's local socket, on the computer that it runs on.
 #[cfg(not(test))]
-fn open() -> Option<Box<dyn Pipe>> {
-    (0..10).find_map(|number| {
+fn open() -> io::Result<Box<dyn Pipe>> {
+    let mut refused = false;
+    let found = (0..10).find_map(|number| {
         #[cfg(windows)]
         let pipe = fs::OpenOptions::new()
             .read(true)
@@ -205,13 +215,15 @@ fn open() -> Option<Box<dyn Pipe>> {
             let dir = dir.unwrap_or_else(|| "/tmp".to_owned());
             std::os::unix::net::UnixStream::connect(format!("{dir}/discord-ipc-{number}"))
         };
+        refused |= matches!(&pipe, Err(err) if err.kind() == io::ErrorKind::PermissionDenied);
         pipe.ok().map(|pipe| Box::new(pipe) as Box<dyn Pipe>)
-    })
+    });
+    found.ok_or_else(|| unreachable(refused))
 }
 
 #[cfg(test)]
-fn open() -> Option<Box<dyn Pipe>> {
-    tests::open()
+fn open() -> io::Result<Box<dyn Pipe>> {
+    tests::open().ok_or_else(|| unreachable(false))
 }
 
 /// Sends one frame, and reads Discord's answer to it.
@@ -260,7 +272,7 @@ impl Discord {
         let mut pipe = if let Some(pipe) = self.pipe.take() {
             pipe
         } else {
-            let mut pipe = open().ok_or_else(|| io::Error::other("Discord isn't open."))?;
+            let mut pipe = open()?;
             exchange(&mut *pipe, 0, &json!({ "v": 1, "client_id": app }))?;
             pipe
         };
@@ -410,6 +422,12 @@ mod tests {
     pub(super) fn open() -> Option<Box<dyn Pipe>> {
         let fake = DISCORD.with_borrow(Clone::clone)?;
         Some(Box::new(End(fake, Vec::new())))
+    }
+
+    #[test]
+    fn a_refused_socket_is_told_apart_from_none() {
+        assert!(unreachable(true).to_string().contains("administrator"));
+        assert_eq!(unreachable(false).to_string(), "Discord isn't open.");
     }
 
     fn discord() -> Rc<RefCell<Fake>> {
