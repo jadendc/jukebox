@@ -242,6 +242,15 @@ impl Spotify {
         self.start_playing(&["songs", &uris.join(",")]);
     }
 
+    /// The tile at column `x` of row `y`.
+    pub(super) fn home_tile(&self, x: u16, y: u16) -> Option<Found> {
+        let (shown, _) = self.home_shown(self.body());
+        let over = |(top, item): &(u16, Item)| {
+            (*top..*top + tall().0).contains(&y) && (item.x..item.x + item.wide).contains(&x)
+        };
+        shown.into_iter().find(over).and_then(|(_, item)| item.tile)
+    }
+
     pub(super) fn home_mouse(&mut self, event: &MouseEvent) {
         match event.kind {
             MouseKind::ScrollUp => return self.scroll_home(-Self::step()),
@@ -249,12 +258,7 @@ impl Spotify {
             MouseKind::Down => {}
             _ => return,
         }
-        let (shown, _) = self.home_shown(self.body());
-        let over = |(y, item): &(u16, Item)| {
-            (*y..*y + tall().0).contains(&event.y)
-                && (item.x..item.x + item.wide).contains(&event.x)
-        };
-        let Some(row) = shown.into_iter().find(over).and_then(|(_, item)| item.tile) else {
+        let Some(row) = self.home_tile(event.x, event.y) else {
             return;
         };
         if row.kind == "song" {

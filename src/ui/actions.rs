@@ -16,8 +16,17 @@ fn shift(rows: &mut [Found], from: usize, to: usize) -> Option<(u32, u32)> {
         return None;
     }
     let (at, other) = (rows[from].at, rows[to].at);
-    rows.swap(from, to);
-    (rows[from].at, rows[to].at) = (at, other);
+    let span = &mut rows[from.min(to)..=from.max(to)];
+    // The places stay, and the songs between move up or down by one.
+    let places: Vec<u32> = span.iter().map(|row| row.at).collect();
+    if to > from {
+        span.rotate_left(1);
+    } else {
+        span.rotate_right(1);
+    }
+    for (row, place) in span.iter_mut().zip(places) {
+        row.at = place;
+    }
     Some((at, if to > from { other + 1 } else { other }))
 }
 
@@ -321,6 +330,19 @@ impl Spotify {
 
     /// Moves the selected song one row up or down in its playlist.
     fn shift_selected(&mut self, down: bool) {
+        let from = self.screen.list.selected;
+        let to = if down {
+            Some(from + 1)
+        } else {
+            from.checked_sub(1)
+        };
+        if let Some(to) = to {
+            self.move_row(from, to);
+        }
+    }
+
+    /// Moves the song at row `from` of its playlist to row `to`.
+    pub(super) fn move_row(&mut self, from: usize, to: usize) {
         let Some(playlist) = self.playlist().map(str::to_owned) else {
             return;
         };
@@ -328,15 +350,6 @@ impl Spotify {
         if self.screen.reordered() || self.waits_for_fresh() {
             return;
         }
-        let from = self.screen.list.selected;
-        let to = if down {
-            Some(from + 1)
-        } else {
-            from.checked_sub(1)
-        };
-        let Some(to) = to else {
-            return;
-        };
         let mut moved = None;
         // Shows it moved at once.
         let listing = self.update_listing(|listing| {

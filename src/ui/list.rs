@@ -337,7 +337,17 @@ impl Spotify {
             Some(TAB_ROW + 2)
         };
 
-        let rows = visible(&listing, &self.screen);
+        let mut rows = visible(&listing, &self.screen);
+        // A held song shows where it would land.
+        let carried = self
+            .screen
+            .drag
+            .as_ref()
+            .filter(|drag| drag.from != drag.to);
+        if let Some(drag) = carried.filter(|drag| drag.from.max(drag.to) < rows.len()) {
+            let row = rows.remove(drag.from);
+            rows.insert(drag.to, row);
+        }
         let search = matches!(listing.source, None | Some(Source::Search { .. }));
         let empty = listing.rows.is_empty();
         let status = self.status(&listing, rows.len(), cells);
@@ -419,7 +429,8 @@ impl Spotify {
             let mark = self.row_mark(found, playing);
             // A pin is marked, but its row stays as the others.
             let plays = mark == Some("▸");
-            if let Some(mark) = mark {
+            let lands = carried.is_some_and(|drag| drag.to == at);
+            if let Some(mark) = if lands { Some("↕") } else { mark } {
                 frame.print_styled(1, row, mark, Style::plain().fg(accent()));
             }
             if let Some(mark) = self.side_mark(&listing, found) {
@@ -684,7 +695,7 @@ impl Spotify {
 
     /// The row whose own lines have `y`: its place among those that show, its place among `rows`,
     /// and its first line.
-    fn row_at(
+    pub(super) fn row_at(
         &self,
         listing: &Listing,
         rows: &[usize],
@@ -757,7 +768,12 @@ impl Spotify {
             return true;
         }
         match self.screen.view {
-            View::Player => self.playing_menu(false),
+            View::Player => {
+                if !(table::on() && self.up_next_menu(event.x, event.y)) {
+                    self.playing_menu(false);
+                }
+            }
+            View::Home => self.home_menu(event),
             View::List => {
                 let left = MouseEvent {
                     button: None,
@@ -772,7 +788,7 @@ impl Spotify {
                 self.screen.list.selected = n;
                 self.row_menu();
             }
-            View::Info | View::Settings | View::Home => return false,
+            View::Info | View::Settings => return false,
         }
         true
     }
@@ -783,6 +799,9 @@ impl Spotify {
         let (count, page) = (rows.len(), self.page_of(&listing, &rows));
         if self.is_page() && over_back(event) {
             return self.back();
+        }
+        if self.drag_mouse(event, &listing, &rows, page) {
+            return;
         }
         if self.shelf_mouse(event)
             || self.header_mouse(event)
@@ -827,7 +846,11 @@ impl Spotify {
             at.y = 0;
         }
         if self.screen.list.on_mouse(&at, rows_from, count, page) {
-            self.choose();
+            if self.click_opens(&listing, &rows) {
+                return self.choose();
+            }
+            self.screen.list.settle(count, page);
+            self.load_more(&listing);
             return;
         }
         // Scrolled, so other rows may fit.
