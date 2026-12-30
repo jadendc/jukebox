@@ -15,6 +15,7 @@ mod player;
 mod tabs;
 mod up_next;
 mod view;
+mod volume;
 
 use crate::{
     api::{Playback, Source, Tab},
@@ -108,6 +109,9 @@ struct Screen {
     /// Playlists that the song was just added to, so that a second Enter doesn't add it again.
     #[serde(default)]
     added: Vec<String>,
+    /// The mouse was pressed on the volume slider and hasn't been let go.
+    #[serde(default)]
+    dragging: bool,
 }
 
 /// What a file says, so that the program that Rex runs reads it once.
@@ -618,6 +622,9 @@ impl RexBlock for Spotify {
         if self.screen.view == View::List && !matches!(event.kind, MouseKind::Up | MouseKind::Drag)
         {
             self.disarm();
+        }
+        if self.volume_mouse(&event) {
+            return;
         }
         let in_bar = self.screen.view == View::List
             && !matches!(self.screen.mode, Mode::Edit(_))

@@ -1,0 +1,310 @@
+//! The volume slider, on the player and in the bar under a list: `♪ ━━━━━●─────  60%`.
+//!
+//! Rex says when the mouse is pressed, let go and turned, but not when it moves. So a drag sets the
+//! volume where it starts and where it ends. Moves are followed too, should Rex ever send them.
+
+use super::{chrome::bar_spans, Mode, Spotify, View, ACCENT};
+use rexkit_block::{Frame, MouseEvent, MouseKind, Span, Style};
+
+/// What a key or a turn of the wheel adds or takes.
+pub(super) const STEP: i8 = 10;
+/// The fewest and the most cells of the bar.
+const CELLS: (u16, u16) = (5, 12);
+/// The columns around the bar: the note and its space, then a space and the number.
+const AROUND: u16 = 7;
+
+/// Where the volume is.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Slider {
+    pub(super) x: u16,
+    pub(super) y: u16,
+    /// The cells of its bar. 0 where only the number fits.
+    pub(super) cells: u16,
+    pub(super) volume: u8,
+}
+
+/// The cells of the bar of a slider in `room` columns, or 0.
+pub(super) const fn cells(room: u16) -> u16 {
+    let cells = room.saturating_sub(AROUND);
+    if cells < CELLS.0 {
+        0
+    } else if cells > CELLS.1 {
+        CELLS.1
+    } else {
+        cells
+    }
+}
+
+impl Slider {
+    fn number(self) -> String {
+        format!("{}%", self.volume)
+    }
+
+    pub(super) fn width(self) -> u16 {
+        if self.cells == 0 {
+            // At most "100%".
+            u16::try_from(self.number().len()).unwrap_or(4)
+        } else {
+            self.cells + AROUND
+        }
+    }
+
+    /// The column of the first cell of the bar.
+    const fn bar(self) -> u16 {
+        self.x + 2
+    }
+
+    /// The volume of the cell at `column`, or of the nearest end. Rounded up, so that the knob
+    /// lands on that cell.
+    fn at(self, column: u16) -> u8 {
+        let last = self.cells.saturating_sub(1).max(1);
+        let cell = column.saturating_sub(self.bar()).min(last);
+        u8::try_from((u32::from(cell) * 100).div_ceil(u32::from(last))).unwrap_or(100)
+    }
+
+    pub(super) fn draw(self, frame: &mut Frame) {
+        let accent = Style::plain().fg(ACCENT);
+        if self.cells == 0 {
+            frame.print_styled(self.x, self.y, self.number(), accent);
+            return;
+        }
+        let dim = Style::plain().dim();
+        let mut spans = vec![Span::styled("♪ ", dim.clone())];
+        spans.extend(bar_spans(u64::from(self.volume.min(100)), 100, self.cells));
+        spans.push(Span::styled(format!(" {:>4}", self.number()), dim));
+        frame.print(self.x, self.y, spans);
+    }
+}
+
+impl Spotify {
+    /// The slider of the view on screen. `None` where there is none, such as for a device without
+    /// a volume.
+    pub(super) fn slider(&self, size: (u16, u16)) -> Option<Slider> {
+        match self.screen.view {
+            View::Player => self.player_slider(size),
+            View::List if !matches!(self.screen.mode, Mode::Edit(_)) => self.bar_slider(size),
+            _ => None,
+        }
+    }
+
+    /// Takes a press on the slider, what follows of that drag, and the wheel over it. `false` if the
+    /// event is none of these.
+    pub(super) fn volume_mouse(&mut self, event: &MouseEvent) -> bool {
+        let dragged = std::mem::take(&mut self.screen.dragging);
+        let Some(slider) = self.slider(self.size) else {
+            return false;
+        };
+        let over = event.y == slider.y && (slider.x..slider.x + slider.width()).contains(&event.x);
+        let on_bar = over && (slider.bar()..slider.bar() + slider.cells).contains(&event.x);
+        match event.kind {
+            MouseKind::ScrollUp if over => self.change_volume(STEP),
+            MouseKind::ScrollDown if over => self.change_volume(-STEP),
+            MouseKind::Down if on_bar => {
+                self.screen.dragging = true;
+                self.set_volume(slider.at(event.x));
+            }
+            MouseKind::Drag | MouseKind::Up if dragged => {
+                self.screen.dragging = event.kind == MouseKind::Drag;
+                self.set_volume(slider.at(event.x));
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub(super) fn change_volume(&mut self, by: i8) {
+        if let Some(volume) = self.report.playback.as_ref().and_then(|now| now.volume) {
+            self.set_volume(volume.saturating_add_signed(by).min(100));
+        }
+    }
+
+    /// Asks for nothing when the volume is that already.
+    fn set_volume(&mut self, volume: u8) {
+        let now = self.report.playback.as_ref().and_then(|now| now.volume);
+        if now.is_some_and(|now| now != volume) {
+            self.change(&["volume", &volume.to_string()], |now| {
+                now.volume = Some(volume);
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        api::Playback,
+        soloist::Player,
+        state::{Queue, Report},
+        testing,
+    };
+    use rexkit_block::RexBlock;
+
+    fn pane(volume: Option<u8>, columns: u16) -> Spotify {
+        let mut pane = testing::pane();
+        Report {
+            playback: Some(Playback {
+                title: "A Fairly Long Song Title (Remastered)".to_owned(),
+                artist: "Artist".to_owned(),
+                duration_ms: 200_000,
+                volume,
+                repeat: "context".to_owned(),
+                ..Playback::default()
+            }),
+            ..Report::default()
+        }
+        .save();
+        pane.report = Report::load();
+        pane.screen.player = Some(Player::App);
+        pane.on_resize(columns, 24);
+        pane
+    }
+
+    fn mouse(pane: &mut Spotify, kind: MouseKind, x: u16, y: u16) {
+        pane.on_mouse(testing::mouse(kind, x, y));
+    }
+
+    fn volume(pane: &Spotify) -> Option<u8> {
+        pane.report.playback.as_ref().and_then(|now| now.volume)
+    }
+
+    fn queued() -> Vec<String> {
+        std::iter::from_fn(Queue::pop)
+            .map(|words| words.join(" "))
+            .collect()
+    }
+
+    fn drawn(pane: &Spotify) -> Vec<String> {
+        let mut frame = Frame::new(pane.size.0, pane.size.1);
+        pane.render(&mut frame);
+        let text =
+            |op: &rexkit_block::DrawOp| op.spans.iter().map(|one| one.text.as_str()).collect();
+        frame.ops.iter().map(text).collect()
+    }
+
+    fn found(pane: &Spotify) -> Slider {
+        let slider = pane.slider(pane.size);
+        assert!(slider.is_some());
+        slider.unwrap_or(Slider {
+            x: 0,
+            y: 0,
+            cells: 0,
+            volume: 0,
+        })
+    }
+
+    #[test]
+    fn the_knob_lands_on_the_cell_that_was_clicked() {
+        for cells in CELLS.0..=CELLS.1 {
+            let mut slider = Slider {
+                x: 3,
+                y: 1,
+                cells,
+                volume: 0,
+            };
+            for cell in 0..cells {
+                slider.volume = slider.at(slider.bar() + cell);
+                let mut frame = Frame::new(40, 2);
+                slider.draw(&mut frame);
+                let knob = frame.ops[0].spans[1].text.chars().count() - 1;
+                assert_eq!(knob, usize::from(cell), "{cells}");
+            }
+            assert_eq!((slider.at(0), slider.at(99)), (0, 100));
+        }
+        assert_eq!([cells(11), cells(12), cells(40)], [0, 5, 12]);
+    }
+
+    #[test]
+    fn a_click_a_drag_and_the_wheel_set_the_volume() {
+        for (columns, view) in [(80, "w"), (40, "w"), (80, "b")] {
+            let mut pane = pane(Some(60), columns);
+            pane.on_key(testing::key(view));
+            testing::started();
+            let slider = found(&pane);
+            let (bar, y) = (slider.bar(), slider.y);
+            let end = bar + slider.cells - 1;
+            assert!(drawn(&pane).iter().any(|text| text.starts_with("♪ ━")));
+            mouse(&mut pane, MouseKind::Down, end, y);
+            // Let go where it was pressed, so nothing more is asked for.
+            mouse(&mut pane, MouseKind::Up, end, y);
+            assert_eq!(queued(), ["volume 100"], "{columns} {view}");
+            // Let go elsewhere, even off the row and past the end.
+            mouse(&mut pane, MouseKind::Down, bar, y);
+            mouse(&mut pane, MouseKind::Up, end + 30, y + 1);
+            assert_eq!(volume(&pane), Some(100));
+            // Moves, if they come, follow the mouse, and only the last is left to send.
+            mouse(&mut pane, MouseKind::Down, bar + 1, y);
+            mouse(&mut pane, MouseKind::Drag, bar + 2, y);
+            mouse(&mut pane, MouseKind::Drag, bar, y);
+            mouse(&mut pane, MouseKind::Up, bar, y);
+            assert_eq!(queued(), ["volume 0"]);
+            // The wheel, anywhere over it.
+            mouse(&mut pane, MouseKind::ScrollUp, slider.x, y);
+            mouse(&mut pane, MouseKind::ScrollUp, end + 3, y);
+            mouse(&mut pane, MouseKind::ScrollDown, bar, y);
+            assert_eq!(volume(&pane), Some(10));
+            // Not beside it, and not a release or a move that began elsewhere.
+            queued();
+            for kind in [MouseKind::ScrollUp, MouseKind::Down] {
+                mouse(&mut pane, kind, bar, y - 1);
+            }
+            mouse(&mut pane, MouseKind::Up, end, y);
+            mouse(&mut pane, MouseKind::Drag, end, y);
+            mouse(&mut pane, MouseKind::Down, slider.x, y);
+            assert!(!queued().iter().any(|one| one.starts_with("volume")));
+        }
+    }
+
+    #[test]
+    fn narrow_panes_have_the_number_or_nothing() {
+        let mut narrow = pane(Some(60), 34);
+        let slider = found(&narrow);
+        assert_eq!((slider.cells, slider.width()), (0, 3));
+        assert!(drawn(&narrow).contains(&"60%".to_owned()));
+        mouse(&mut narrow, MouseKind::Down, slider.x, slider.y);
+        assert_eq!(volume(&narrow), Some(60));
+        mouse(&mut narrow, MouseKind::ScrollUp, slider.x, slider.y);
+        assert_eq!(volume(&narrow), Some(70));
+        // No room for the number either, and no slider in the bar of a list this narrow.
+        assert!(pane(Some(60), 26).slider((26, 24)).is_none());
+        for columns in [50, 60] {
+            let mut listed = pane(Some(60), columns);
+            listed.on_key(testing::key("b"));
+            assert!(listed.slider(listed.size).is_none(), "{columns}");
+        }
+    }
+
+    #[test]
+    fn a_device_without_a_volume_has_no_slider() {
+        for view in ["w", "b", "l"] {
+            let mut pane = pane(None, 80);
+            pane.on_key(testing::key(view));
+            assert!(pane.slider(pane.size).is_none());
+            assert!(!drawn(&pane).iter().any(|text| text.contains('%')));
+            pane.on_key(testing::key("+"));
+            assert_eq!(queued(), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn prints_the_sliders() {
+        for (columns, view) in [(80, "w"), (40, "w"), (80, "b")] {
+            let mut pane = pane(Some(60), columns);
+            pane.on_key(testing::key(view));
+            let slider = found(&pane);
+            let row: Vec<String> = {
+                let mut frame = Frame::new(columns, 24);
+                pane.render(&mut frame);
+                let mut cells = vec![' '; usize::from(columns)];
+                for op in frame.ops.iter().filter(|op| op.y == slider.y) {
+                    let text = op.spans.iter().flat_map(|one| one.text.chars());
+                    for (cell, c) in cells.iter_mut().skip(usize::from(op.x - 1)).zip(text) {
+                        *cell = c;
+                    }
+                }
+                vec![cells.into_iter().collect()]
+            };
+            println!("{columns} {view}|{}|", row.concat());
+        }
+    }
+}

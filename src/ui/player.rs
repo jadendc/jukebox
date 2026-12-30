@@ -19,7 +19,9 @@
 
 use super::{
     chrome::{accent_fill, clicked, draw_transport, progress_spans, quiet_fill, transport},
-    line, wrap, Spotify, View, ACCENT,
+    line,
+    volume::{self, Slider},
+    wrap, Spotify, View,
 };
 use crate::{
     api::{Playback, Source},
@@ -77,7 +79,6 @@ const SEEK_MS: u64 = 10_000;
 const SPEECH_SEEK_MS: u64 = 15_000;
 /// Time before looking for the app again, if the last search said nothing.
 const DETECT_MS: u64 = 30_000;
-const VOLUME_STEP: i8 = 10;
 /// How far right the cover pushes everything else.
 const fn indent(pane_width: u16) -> u16 {
     if pane_width >= COVER_FROM_WIDTH {
@@ -201,14 +202,6 @@ fn modes(playback: &Playback) -> Vec<(u16, &'static str, (&'static str, bool))> 
         (at, label, what)
     })
     .collect()
-}
-
-/// A small bar and the number, or only the number where that is all that fits.
-fn volume_text(volume: u8, room: usize) -> Option<String> {
-    let full = usize::from(volume.min(100).div_ceil(20));
-    let number = format!("{volume}%");
-    let whole = format!("{}{} {number}", "▮".repeat(full), "▯".repeat(5 - full));
-    [whole, number].into_iter().find(|text| width(text) <= room)
 }
 
 /// The device, and how good the sound is.
@@ -356,6 +349,9 @@ impl Spotify {
         if rows.modes < end {
             draw_modes(frame, rows.modes, playback);
         }
+        if let Some(slider) = self.player_slider(size) {
+            slider.draw(frame);
+        }
         self.draw_up_next(frame);
     }
 
@@ -417,8 +413,8 @@ impl Spotify {
             "p" => self.command("previous"),
             "Left" => self.seek(progress.saturating_sub(step)),
             "Right" => self.seek(progress + step),
-            "Up" | "+" => self.change_volume(VOLUME_STEP),
-            "Down" | "-" => self.change_volume(-VOLUME_STEP),
+            "Up" | "+" => self.change_volume(volume::STEP),
+            "Down" | "-" => self.change_volume(-volume::STEP),
             "s" => self.toggle_shuffle(),
             "x" => self.change_repeat(),
             "d" if !self.disallowed("transferring_playback") => {
@@ -499,6 +495,24 @@ impl Spotify {
         }
     }
 
+    /// The volume, after shuffle and repeat.
+    pub(super) fn player_slider(&self, size: (u16, u16)) -> Option<Slider> {
+        let playback = self.report.playback.as_ref()?;
+        let y = rows(size.1).modes;
+        let after = modes(playback).last().map_or(3, |&(x, label, _)| {
+            x + u16::try_from(width(label)).unwrap_or(0) + 1
+        });
+        let x = indent(size.0) + after + 1;
+        let room = size.0.saturating_sub(x + 1);
+        let slider = Slider {
+            x,
+            y,
+            cells: volume::cells(room),
+            volume: playback.volume?,
+        };
+        (y < self.controls_end(size) && slider.width() <= room).then_some(slider)
+    }
+
     fn click_footer(&mut self, column: u16) {
         let links = footer(self.installed());
         let row = links
@@ -533,16 +547,6 @@ impl Spotify {
         // Stop short of the end, or the song is skipped.
         let to = to.min(playback.duration_ms.saturating_sub(1000));
         self.change(&["seek", &to.to_string()], |now| now.progress_ms = to);
-    }
-
-    fn change_volume(&mut self, by: i8) {
-        let Some(volume) = self.report.playback.as_ref().and_then(|now| now.volume) else {
-            return;
-        };
-        let volume = volume.saturating_add_signed(by).min(100);
-        self.change(&["volume", &volume.to_string()], |now| {
-            now.volume = Some(volume);
-        });
     }
 
     fn toggle_shuffle(&mut self) {
@@ -616,7 +620,6 @@ impl Spotify {
 
 fn draw_modes(frame: &mut Frame, y: u16, playback: &Playback) {
     let indent = indent(frame.width);
-    let mut after = 3;
     for (x, label, (_, on)) in modes(playback) {
         let style = if on {
             accent_fill()
@@ -624,11 +627,6 @@ fn draw_modes(frame: &mut Frame, y: u16, playback: &Playback) {
             Style::plain().dim()
         };
         frame.print_styled(indent + x, y, label, style);
-        after = x + u16::try_from(width(label)).unwrap_or(0) + 1;
-    }
-    let room = usize::from((frame.width - indent).saturating_sub(after + 2));
-    if let Some(text) = playback.volume.and_then(|volume| volume_text(volume, room)) {
-        frame.print_styled(indent + after + 1, y, text, Style::plain().fg(ACCENT));
     }
 }
 
@@ -714,7 +712,7 @@ mod tests {
             "0:50",
             "3:20",
             "▮▮",
-            " shuffle \n repeat \n▮▮▮▯▯ 50%",
+            " shuffle \n repeat \n♪ ━━━━━●──────  50%",
             "on PC",
             "? help",
             "[GET SPOTIFY FREE]",
@@ -897,14 +895,6 @@ mod tests {
             assert_eq!(pane.screen.view, View::Lyrics);
             assert_eq!(testing::started().len(), before + 3);
         }
-    }
-
-    #[test]
-    fn the_volume_is_a_bar_where_there_is_room() {
-        assert_eq!(volume_text(0, 20).as_deref(), Some("▯▯▯▯▯ 0%"));
-        assert_eq!(volume_text(1, 20).as_deref(), Some("▮▯▯▯▯ 1%"));
-        assert_eq!(volume_text(100, 9).as_deref(), Some("100%"));
-        assert_eq!(volume_text(100, 3), None);
     }
 
     #[test]

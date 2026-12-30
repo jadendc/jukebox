@@ -9,6 +9,7 @@
 
 use super::{
     player::{allowed, clock},
+    volume::{self, Slider},
     Mode, Spotify, View, ACCENT,
 };
 use crate::{
@@ -27,6 +28,10 @@ const NARROW: u16 = 60;
 /// A shorter pane has no bar under its lists.
 const BAR_FROM_HEIGHT: u16 = 14;
 const CREDIT: &str = "Content from Spotify";
+/// Where the title and artist of the wide bar start.
+const BAR_TEXT: u16 = 3 + cover::TINY + 1;
+/// The columns of the title that the volume slider leaves at least.
+const BAR_TITLE: u16 = 24;
 /// Each tab: its name, its name in a narrow pane, and the player's key that does the same. The
 /// player itself has none.
 const TABS: [(&str, &str, &str); 4] = [
@@ -93,21 +98,26 @@ pub(super) fn draw_transport(
     }
 }
 
+/// A bar of `length` cells, at least one, with its knob where `at` is in `of`.
+pub(super) fn bar_spans(at: u64, of: u64, length: u16) -> [Span; 2] {
+    let length = usize::from(length);
+    let knob = at.min(of) * (length as u64 - 1) / of.max(1);
+    let knob = usize::try_from(knob).unwrap_or(0);
+    [
+        Span::styled("━".repeat(knob) + "●", Style::plain().fg(ACCENT)),
+        Span::styled("─".repeat(length - 1 - knob), Style::plain().dim()),
+    ]
+}
+
 /// The time so far, a bar of `length` cells with a knob, and the whole time.
 pub(super) fn progress_spans(progress_ms: u64, duration_ms: u64, length: u16) -> Vec<Span> {
     let dim = Style::plain().dim();
-    let accent = Style::plain().fg(ACCENT);
-    let length = usize::from(length);
     let mut spans = vec![Span::styled(
         format!("{} ", clock(progress_ms)),
         dim.clone(),
     )];
     if length > 0 {
-        let last = length as u64 - 1;
-        let at = progress_ms.min(duration_ms) * last / duration_ms.max(1);
-        let at = usize::try_from(at).unwrap_or(0);
-        spans.push(Span::styled("━".repeat(at) + "●", accent));
-        spans.push(Span::styled("─".repeat(length - 1 - at), dim.clone()));
+        spans.extend(bar_spans(progress_ms, duration_ms, length));
     }
     spans.push(Span::styled(format!(" {}", clock(duration_ms)), dim));
     spans
@@ -210,6 +220,25 @@ impl Spotify {
         transport(pane.saturating_sub(15), self.playing(), true)
     }
 
+    /// The volume slider of the bar, left of its buttons, where the title keeps room enough.
+    pub(super) fn bar_slider(&self, (pane, height): (u16, u16)) -> Option<Slider> {
+        let rows = self.bar_rows((pane, height));
+        let volume = self.report.playback.as_ref()?.volume?;
+        if rows == 0 || pane < NARROW {
+            return None;
+        }
+        let end = self.bar_buttons(pane)[0].0 - 2;
+        let cells = volume::cells(end.saturating_sub(BAR_TEXT + BAR_TITLE));
+        let mut slider = Slider {
+            x: 0,
+            y: height - rows,
+            cells,
+            volume,
+        };
+        slider.x = end.checked_sub(slider.width())?;
+        (cells > 0).then_some(slider)
+    }
+
     /// Draws what is playing, above the last line of a list.
     pub(super) fn draw_now_bar(&self, frame: &mut Frame) {
         let rows = self.bar_rows((frame.width, frame.height));
@@ -235,8 +264,14 @@ impl Spotify {
             print_to(frame, (3, y), end, &text, bold);
             return;
         }
-        let text_from = 3 + cover::TINY + 1;
-        print_to(frame, (text_from, y), start - 2, &playback.title, bold);
+        let text_from = BAR_TEXT;
+        let slider = self.bar_slider((frame.width, frame.height));
+        let slider = slider.filter(|_| self.screen.view == View::List);
+        let title_end = slider.map_or(start - 2, |slider| slider.x - 2);
+        print_to(frame, (text_from, y), title_end, &playback.title, bold);
+        if let Some(slider) = slider {
+            slider.draw(frame);
+        }
         let length = (frame.width / 4).min(30);
         let times = width(&clock(progress)) + width(&clock(playback.duration_ms));
         let taken = u16::try_from(times).unwrap_or(0) + length + 3;

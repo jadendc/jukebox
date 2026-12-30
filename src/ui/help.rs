@@ -18,6 +18,7 @@ const KEYS: &[(&str, &str)] = &[
     ("z", "sleep timer: off, 15, 30, 45, 60 min"),
     ("/  b  q  l", "search, library, queue, lyrics"),
     ("click", "tabs, buttons, progress bar, device"),
+    ("click wheel", "set or step the volume slider"),
     ("f  i", "save, add to a playlist"),
     ("a  t", "album, artist"),
     ("", "List"),

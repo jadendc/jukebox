@@ -75,6 +75,8 @@ Tabs on top lead to what is playing (Now), search, your library and the queue. C
 
 You can also click the buttons (lyrics among them), shuffle and repeat, the progress bar and the device's name.
 
+On the volume slider, `♪ ━━━━━●─────  60%`, click to set the volume and turn the wheel over it to step. Rex doesn't report the mouse while it moves, so a drag takes effect where you let go. A narrow pane shows only the number, and a device without a volume shows neither.
+
 ### Lists
 
 | Key | What it does |
@@ -99,7 +101,7 @@ You can also click the buttons (lyrics among them), shuffle and repeat, the prog
 
 `space`, `n` and the other playback keys work in the player, not in lists. Go back with `esc` to use them.
 
-While something plays or is paused, a bar under a list shows it, with previous, play or pause and next to click. The row that plays is marked `▸`. In a pane narrower than 60 columns the bar is one row, and one shorter than 14 rows has none.
+While something plays or is paused, a bar under a list shows it, with previous, play or pause and next to click, and in a wide pane the volume slider. The row that plays is marked `▸`. In a pane narrower than 60 columns the bar is one row, and one shorter than 14 rows has none.
 
 Unfollowing a playlist of your own is how Spotify deletes it.
 
