@@ -495,16 +495,17 @@ const fn ascii(glyph: char) -> char {
         '◂' | '‹' => '<',
         '▮' => '|',
         '━' | '╾' => '=',
-        '─' | '·' | '●' => 'O',
+        '─' | '·' | '−' => '-',
+        '●' => 'O',
         '♪' => 'V',
-        '♥' | '♡' => '+',
+        '♥' => '*',
+        '♡' => '+',
         '⋯' => ':',
         '░' | '…' => '.',
         '↓' => 'v',
         '↑' => '^',
         '⇄' => 'x',
         '↻' => '@',
-        '−' => '-',
         other => other,
     }
 }
@@ -697,6 +698,12 @@ mod tests {
         press(&mut pane, &["Enter"]);
         assert_eq!(*settings::get(), Settings::default());
         assert!(crate::store::path("tokens.json").is_file());
+    }
+
+    #[test]
+    fn plain_symbols_stay_apart() {
+        assert_eq!(['·', '─', '−', '●'].map(ascii), ['-', '-', '-', 'O']);
+        assert_eq!(['♥', '♡'].map(ascii), ['*', '+']);
     }
 
     #[test]
