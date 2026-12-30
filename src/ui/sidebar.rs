@@ -240,8 +240,7 @@ impl Spotify {
                 Style::plain()
             };
             if places.covers {
-                let x = if places.folded { 2 } else { 3 };
-                self.draw_cover(frame, (x, y), &row);
+                self.draw_cover(frame, (3, y), &row);
             }
             if places.folded {
                 if plays {
