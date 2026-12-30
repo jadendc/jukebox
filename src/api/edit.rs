@@ -3,25 +3,16 @@
 use super::{catalog::id, send, send_jpeg, Error, API};
 use crate::auth;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use image::{
-    codecs::jpeg::JpegEncoder, imageops::FilterType, DynamicImage, ImageDecoder, ImageFormat,
-    ImageReader,
-};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::{
     fs::{self, File},
-    io::{Cursor, Read},
+    io::Read,
     path::Path,
 };
 
 /// Spotify takes at most 256 KB of base64, which holds this many bytes of JPEG.
 const COVER_BYTES: usize = 256 * 1024 / 4 * 3;
-/// The largest file that is read, to be made smaller.
-const PICTURE_BYTES: u64 = 20 << 20;
-/// The longest side of a cover that had to be made smaller: the first that is small enough.
-const SIDES: [u32; 4] = [1024, 640, 480, 300];
-
 /// What the edit form of a playlist saves. Only what changed is set, so nothing else is overwritten.
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Details {
@@ -45,40 +36,17 @@ pub(crate) fn check_cover(path: &Path) -> Result<(), String> {
     if (&file).read_exact(&mut start).is_err() || start != [0xff, 0xd8, 0xff] {
         return Err("The cover must be a JPEG picture.".to_owned());
     }
-    if size > PICTURE_BYTES {
-        return Err("The cover is over 20 MB. Use a smaller picture.".to_owned());
+    // Refused rather than shrunk: that would put a picture encoder in the program.
+    if size > COVER_BYTES as u64 {
+        return Err("The cover is over 192 KB. Use a smaller picture.".to_owned());
     }
     Ok(())
-}
-
-/// The picture again, upright and small enough to upload.
-fn shrink(jpeg: &[u8]) -> Option<Vec<u8>> {
-    let mut decoder = ImageReader::with_format(Cursor::new(jpeg), ImageFormat::Jpeg)
-        .into_decoder()
-        .ok()?;
-    // The new file won't say which way up a camera was held, so turn the pixels.
-    let orientation = decoder.orientation().ok()?;
-    let mut picture = DynamicImage::from_decoder(decoder).ok()?;
-    picture.apply_orientation(orientation);
-    let longest = picture.width().max(picture.height());
-    SIDES.iter().find_map(|&side| {
-        let side = side.min(longest);
-        let small = picture.resize(side, side, FilterType::Triangle).to_rgb8();
-        let mut out = Vec::new();
-        small
-            .write_with_encoder(JpegEncoder::new_with_quality(&mut out, 85))
-            .ok()?;
-        (out.len() <= COVER_BYTES).then_some(out)
-    })
 }
 
 /// The cover as Spotify takes it.
 fn cover_data(path: &Path) -> Result<String, String> {
     check_cover(path)?;
-    let mut jpeg = fs::read(path).map_err(|err| format!("Can't read the cover: {err}"))?;
-    if jpeg.len() > COVER_BYTES {
-        jpeg = shrink(&jpeg).ok_or("Can't make the cover small enough. Use a smaller JPEG.")?;
-    }
+    let jpeg = fs::read(path).map_err(|err| format!("Can't read the cover: {err}"))?;
     Ok(STANDARD.encode(jpeg))
 }
 
@@ -168,7 +136,6 @@ pub(crate) fn reorder(playlist: &str, from: u32, before: u32) -> Result<(), Erro
 mod tests {
     use super::*;
     use crate::testing;
-    use image::RgbImage;
     use std::path::PathBuf;
 
     const PLAYLIST: &str = "spotify:playlist:p";
@@ -178,20 +145,6 @@ mod tests {
         assert!(fs::create_dir_all(testing::dir()).is_ok());
         assert!(fs::write(&path, bytes).is_ok());
         path
-    }
-
-    /// A JPEG of noise, which compresses badly.
-    fn noise(width: u32, height: u32) -> Vec<u8> {
-        let mut seed = 1_u32;
-        let picture = RgbImage::from_fn(width, height, |_, _| {
-            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let [red, green, blue, _] = seed.to_be_bytes();
-            image::Rgb([red, green, blue])
-        });
-        let mut jpeg = Vec::new();
-        let encoder = JpegEncoder::new_with_quality(&mut jpeg, 100);
-        assert!(picture.write_with_encoder(encoder).is_ok());
-        jpeg
     }
 
     fn with_cover(path: &Path) -> Details {
@@ -233,31 +186,15 @@ mod tests {
     }
 
     #[test]
-    fn makes_a_large_cover_small_enough() {
-        let jpeg = noise(700, 500);
-        assert!(jpeg.len() > COVER_BYTES);
-        let sent = cover_data(&file("large.jpg", &jpeg)).unwrap_or_default();
-        assert!(!sent.is_empty() && sent.len() <= 256 * 1024);
-        let small = STANDARD.decode(sent).unwrap_or_default();
-        let picture = image::load_from_memory(&small).map(|p| (p.width(), p.height()));
-        // Smaller, in the same shape.
-        let (width, height) = picture.unwrap_or_default();
-        assert!(width < 700 && width > height && height > 0);
-    }
-
-    #[test]
     fn refuses_what_cannot_be_a_cover() {
         let says = |path: &Path| cover_data(path).err().unwrap_or_default();
         assert!(says(&testing::dir().join("none.jpg")).starts_with("Can't"));
         assert!(says(&file("a.png", b"\x89PNG")).contains("JPEG"));
         assert!(says(&file("empty.jpg", b"")).contains("JPEG"));
-        let mut broken = vec![0xff, 0xd8, 0xff];
-        broken.resize(COVER_BYTES + 1, 0);
-        assert!(says(&file("broken.jpg", &broken)).contains("small enough"));
-        let huge = file("huge.jpg", &[0xff, 0xd8, 0xff]);
-        let grown = File::options().write(true).open(&huge);
-        assert!(grown.and_then(|f| f.set_len(PICTURE_BYTES + 1)).is_ok());
-        assert!(says(&huge).contains("20 MB"));
+        let mut large = vec![0xff, 0xd8, 0xff];
+        large.resize(COVER_BYTES + 1, 0);
+        let huge = file("large.jpg", &large);
+        assert!(says(&huge).contains("192 KB"));
         assert!(save_details(PLAYLIST, &with_cover(&huge)).is_err());
         assert!(testing::requests().is_empty());
     }
