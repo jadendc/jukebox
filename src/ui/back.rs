@@ -201,7 +201,10 @@ impl Spotify {
         if let (true, Some(row), Some(source)) = (named, row, source_of(window)) {
             return Some((source, aim(&row.uri, row.at as usize)));
         }
-        if let Some(one) = picked.filter(|one| is_of(&one.source, &playing.context)) {
+        // Spotify often names nothing for Liked Songs, or can't be asked: the list last played from
+        // is then the best that is known.
+        let of = |one: &&Picked| playing.context.is_empty() || is_of(&one.source, &playing.context);
+        if let Some(one) = picked.filter(of) {
             return Some((one.source.clone(), aim(&one.uri, one.row)));
         }
         let kept = self.screen.kept.iter().rev();
@@ -224,7 +227,18 @@ impl Spotify {
         self.show(View::List);
         self.screen.returns = None;
         self.screen.trail.clear();
+        // Where it was scrolled to, if it was looked at, and else at the song.
+        let of = context_of(&source);
+        let kept = self
+            .screen
+            .kept
+            .iter()
+            .find(|(one, _)| context_of(one) == of);
+        let kept = kept.map(|(_, list)| list.clone());
         self.screen.trail.push(source);
+        if let Some(list) = kept {
+            return self.load_at(list);
+        }
         self.load_until((aim.row + self.page()).min(FURTHEST));
         self.screen.aim = Some(aim);
     }
@@ -419,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn follows_the_song_that_plays_not_where_the_list_was_left() {
+    fn goes_to_the_song_at_first_and_later_to_where_the_list_was_left() {
         let mut pane = playing(LIST, 300);
         assert_eq!(heading(&pane), "‹ Back to Road trip");
         pane.on_key(testing::key("u"));
@@ -439,7 +453,7 @@ mod tests {
         pane.on_key(testing::key("u"));
         arrive(0..400);
         pane.on_tick(1000);
-        assert_eq!(pane.screen.list.selected, 305);
+        assert_eq!(pane.screen.list.selected, 299);
     }
 
     #[test]
@@ -485,6 +499,26 @@ mod tests {
         pane.note_pick(&source, "spotify:track:11", 11);
         pane.screen.view = View::Player;
         assert_eq!(pane.playing_list().map(|(_, aim)| aim.row), Some(11));
+    }
+
+    #[test]
+    fn goes_back_to_where_the_list_was_scrolled_even_without_a_queue() {
+        let mut pane = playing("", 3);
+        let mut kept = List::default();
+        kept.selected = 30;
+        pane.screen.kept.push((Source::Liked, kept));
+        pane.note_pick(&Source::Liked, "spotify:track:2", 2);
+        // Another song since, and nothing is told of what it plays in.
+        now_plays(&mut pane, 999);
+        UpNext::forget();
+        pane.up_next.set(UpNext::default());
+        let (x, y, label) = pane.lone_back(pane.size).unwrap_or_default();
+        assert_eq!(label, "‹ Back to Liked Songs");
+        pane.on_mouse(testing::mouse(MouseKind::Down, x + 1, y));
+        assert_eq!(pane.screen.trail, [Source::Liked]);
+        arrive(0..40);
+        pane.on_tick(1000);
+        assert_eq!(pane.screen.list.selected, 30);
     }
 
     #[test]

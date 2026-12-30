@@ -81,7 +81,7 @@ On any screen, `<` goes back to the screen seen before and `>` forward again, as
 | `U` | Back to what played before, at the spot where you left it (also in the actions menu) |
 | `l` | Lyrics, over any screen |
 | `h` | History |
-| `u` | Back to the playlist, album or Liked Songs that plays, at the song playing or last picked (also `‹ Back to …` above the queue) |
+| `u` | Back to the playlist, album or Liked Songs that plays, scrolled as you left it, or else at the song (also `‹ Back to …` above the queue) |
 | `,` | Settings |
 | `g`, `w` | About the song, about the artist |
 | `r` | Refresh |

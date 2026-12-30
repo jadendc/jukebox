@@ -525,8 +525,23 @@ impl Spotify {
         }
     }
 
+    /// The button back to the list that plays, where there are no songs to head.
+    pub(super) fn lone_back(&self, size: (u16, u16)) -> Option<(u16, u16, String)> {
+        if self.section(size).is_some() {
+            return None;
+        }
+        self.up_next_room(size)?;
+        let (left, width, top) = self.queue_place(size);
+        let (x, label) = self.back_button(width, "Queue".len() + 3)?;
+        Some((left + x, top, label))
+    }
+
     pub(super) fn draw_up_next(&self, frame: &mut Frame) {
-        let Some(section) = self.section((frame.width, frame.height)) else {
+        let size = (frame.width, frame.height);
+        let Some(section) = self.section(size) else {
+            if let Some((x, y, label)) = self.lone_back(size) {
+                frame.print_styled(x, y, label, Style::plain().fg(accent()));
+            }
             return;
         };
         let mut part = Frame::new(section.width, frame.height);
@@ -663,7 +678,12 @@ impl Spotify {
     /// was elsewhere.
     pub(super) fn click_up_next(&mut self, x: u16, y: u16) -> bool {
         let Some(section) = self.section(self.body()) else {
-            return false;
+            let button = self.lone_back(self.body());
+            let hit = button.is_some_and(|(from, top, _)| y == top && x >= from);
+            if hit {
+                self.player_key("u");
+            }
+            return hit;
         };
         let Some(x) = x.checked_sub(section.left).filter(|&x| x > 0) else {
             return false;
