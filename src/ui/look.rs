@@ -1,7 +1,7 @@
 //! The colors and symbols that the user chose, given to a finished frame. In one place, so that no
 //! view can miss them.
 
-use crate::{cover, settings};
+use crate::settings;
 use rexkit_block::{DrawOp, Frame, Span, Style};
 
 /// A special glyph in ASCII, as wide as it was.
@@ -52,8 +52,8 @@ pub(super) fn adapt(frame: &mut Frame) {
         return;
     }
     for span in frame.ops.iter_mut().flat_map(|op| &mut op.spans) {
-        // A picture's marker has a path in it.
-        if span.text.starts_with(cover::MARKER) {
+        // What the Lua reads, such as a picture's path, is left as it is.
+        if span.text.starts_with('\u{1}') {
             continue;
         }
         if now.high_contrast {
@@ -95,7 +95,7 @@ pub(super) fn adapt(frame: &mut Frame) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{testing, theme::Theme};
+    use crate::{cover, testing, theme::Theme};
 
     fn drawn() -> Frame {
         let mut frame = Frame::new(20, 3);

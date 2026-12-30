@@ -172,7 +172,9 @@ pub(super) fn progress_spans(
     let end = clock(duration_ms);
     // As wide as the whole time, so that the bar stays where it is.
     let so_far = format!("{:>1$} ", clock(progress_ms), end.len());
-    let mut spans = vec![Span::styled(so_far, dim.clone())];
+    let marker = super::wake::bar_marker(progress_ms, duration_ms, length, remaining);
+    let mut spans: Vec<Span> = marker.into_iter().collect();
+    spans.push(Span::styled(so_far, dim.clone()));
     if length > 0 {
         spans.extend(bar_spans(progress_ms, duration_ms, length));
     }

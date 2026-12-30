@@ -19,6 +19,7 @@ const STATUS_ROW: u16 = 4;
 
 /// `word` with one to three dots that move each time it is drawn. As wide every time.
 pub(super) fn waiting(word: &str) -> String {
+    super::wake::animated();
     let dots = usize::try_from(now_ms() / DOT_MS % 3).unwrap_or(0) + 1;
     format!("{word}{:<3}", ".".repeat(dots))
 }

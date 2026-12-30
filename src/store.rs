@@ -16,11 +16,41 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     process,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// Times to try to put a written file in its place.
 const RENAMES: u32 = 5;
+
+/// Holds something new after a background process changed what may show. The block's Lua reads it.
+pub(crate) const CHANGED: &str = "changed";
+/// Written over and over, without changing what shows.
+const UNSEEN: [&str; 3] = ["live.json", "polled.json", CHANGED];
+/// Set in the pane's own process: its frame already shows what it writes.
+static HUSHED: AtomicBool = AtomicBool::new(false);
+
+/// Has `write` say nothing of changes from now on.
+pub(crate) fn hush() {
+    HUSHED.store(true, Ordering::Relaxed);
+}
+
+/// Says that `file` changed, where that may change what shows.
+fn tell(file: &Path) {
+    let unseen = file
+        .file_name()
+        .is_some_and(|name| UNSEEN.iter().any(|one| name == *one));
+    if unseen || HUSHED.load(Ordering::Relaxed) {
+        return;
+    }
+    let at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let _ = fs::write(
+        path(CHANGED),
+        format!("{} {}", at.as_nanos(), process::id()),
+    );
+}
 
 /// Milliseconds since 1970.
 pub(crate) fn now_ms() -> u64 {
@@ -84,6 +114,8 @@ pub(crate) fn write_bytes(file: &Path, bytes: &[u8]) -> io::Result<()> {
     // What is left may hold tokens.
     if written.is_err() {
         let _ = fs::remove_file(partial);
+    } else {
+        tell(file);
     }
     written
 }
@@ -170,6 +202,19 @@ mod tests {
         assert!(Lock::take("a.lock", Duration::ZERO, 20, Duration::from_millis(1)).is_some());
         drop(held);
         assert!(Lock::brief("a.lock").is_some());
+    }
+
+    #[test]
+    fn says_that_a_file_changed_unless_it_shows_nothing() {
+        let said = || fs::read_to_string(path(CHANGED)).ok();
+        assert!(write(&path("polled.json"), &1).is_ok());
+        assert_eq!(said(), None);
+        assert!(write(&path("report.json"), &1).is_ok());
+        let first = said();
+        assert!(first.is_some());
+        sys::sleep(Duration::from_millis(2));
+        assert!(write(&path("live.json"), &1).is_ok());
+        assert_eq!(said(), first);
     }
 
     #[test]

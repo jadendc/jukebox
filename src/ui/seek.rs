@@ -41,7 +41,7 @@ impl Bar {
 }
 
 impl Spotify {
-    fn scrubbed(&self) -> Option<&Scrub> {
+    pub(super) fn scrubbed(&self) -> Option<&Scrub> {
         let fresh = |scrub: &&Scrub| scrub.uri == self.uri() && now_ms() < scrub.at_ms + LOST_MS;
         self.screen.scrub.as_ref().filter(fresh)
     }

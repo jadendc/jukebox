@@ -25,7 +25,7 @@ const INIT: [(&str, &str); 1] = [(
 )];
 
 /// The same for `block.lua`.
-const BLOCK: [(&str, &str); 10] = [
+const BLOCK: [(&str, &str); 13] = [
     // What the background processes write shows at the next tick, up to a second later. So after
     // an event that started one, look a few times sooner: as ticks, which also ask for what the
     // answer brings, such as covers. A poll is only sent when it is due, so no request is added.
@@ -40,6 +40,29 @@ const BLOCK: [(&str, &str); 10] = [
         "local exchange\n",
         r#"local exchange
 
+-- Whether there may be something new: the time the last frame asked for has come, or a
+-- background process has changed a file since it was made.
+local function fresh(block)
+  local due = block.cache.due
+  return not due or rex.time.monotonic() >= due - 0.1
+    or rex.fs.read(block.cache.stamp_path) ~= block.cache.seen
+end
+
+-- Reads the line of the frame that says when to wake. After a key or a click, look again soon.
+local function note_wake(block, request, stamp)
+  block.cache.drawn_at, block.cache.due = rex.time.monotonic(), nil
+  for _, op in ipairs(block.cache.ops) do
+    local text = op.spans and op.spans[1] and op.spans[1].text or ""
+    local ms, path = text:match("^\1wake (%d+) (.+)$")
+    if ms then
+      local wait = tonumber(ms) / 1000
+      if not (request and request.op == "tick") then wait = math.min(wait, 1) end
+      block.cache.due, block.cache.stamp_path = block.cache.drawn_at + wait, path
+      block.cache.seen = stamp
+    end
+  end
+end
+
 -- Only the looks after the newest event count, and a look can ask for three more in all.
 local function look_soon(block, looked)
   block.cache.more = looked and (block.cache.more or 0) + 1 or 0
@@ -48,7 +71,9 @@ local function look_soon(block, looked)
   block.cache.looks = turn
   for _, wait in ipairs({ 0.2, 0.5, 0.9 }) do
     block:after(wait, function(self)
-      if self.cache.looks == turn then exchange(self, { op = "tick", elapsed_ms = 0 }) end
+      if self.cache.looks == turn and fresh(self) then
+        exchange(self, { op = "tick", elapsed_ms = 0 })
+      end
     end)
   end
 end
@@ -64,6 +89,20 @@ end
   if started and (looked or not request or request.op ~= "tick") then look_soon(block, looked) end
   local reply = replies[answer]
 "#,
+    ),
+    // A tick with nothing new starts no program. The stamp is read before the program runs, so that
+    // a change made meanwhile is not missed.
+    (
+        "    exchange(self, { op = \"tick\", elapsed_ms = 1000 })\n",
+        "    if fresh(self) then exchange(self, { op = \"tick\", elapsed_ms = 1000 }) end\n",
+    ),
+    (
+        "  local result, err = rex.exec(DAEMON_ARGS, {\n",
+        "  local stamp = block.cache.stamp_path and rex.fs.read(block.cache.stamp_path)\n  local result, err = rex.exec(DAEMON_ARGS, {\n",
+    ),
+    (
+        "  block.cache.ops = replies[#replies - 1].ops or {}\n",
+        "  block.cache.ops = replies[#replies - 1].ops or {}\n  note_wake(block, request, stamp)\n",
     ),
     // Rex calls the mouse moving with a button held `move`, which rexkit-block drops.
     (
@@ -116,12 +155,54 @@ local function show_thumb(block, frame, path, at)
   return ok and columns ~= nil
 end
 
+local function clock(ms)
+  local s = math.floor(ms / 1000)
+  return string.format("%d:%02d", math.floor(s / 60), s % 60)
+end
+
+local function with(span, text)
+  return { text = text, style = span.style }
+end
+
+-- Takes out the line before a progress bar, and moves the bar on while the song plays.
+local function moved(block, spans)
+  for at, span in ipairs(spans) do
+    local now, long, cells, left, moving, plain =
+      (span.text or ""):match("^\1bar (%d+) (%d+) (%d+) (%d) (%d) (%d)$")
+    if now then
+      local out = {}
+      for i, one in ipairs(spans) do
+        if i ~= at then out[#out + 1] = one end
+      end
+      if moving ~= "1" then return out end
+      long, cells = tonumber(long), tonumber(cells)
+      local since = rex.time.monotonic() - block.cache.drawn_at
+      local ms = math.min(long, tonumber(now) + math.floor(since * 1000))
+      local whole = clock(long)
+      out[at] = with(out[at], string.format("%" .. #whole .. "s ", clock(ms)))
+      local last = at + 1
+      if cells > 0 then
+        local knob = math.floor(ms * (cells - 1) / math.max(long, 1))
+        local done, dot, rest = "━", "●", "─"
+        if plain == "1" then done, dot, rest = "=", "O", "-" end
+        out[at + 1] = with(out[at + 1], string.rep(done, knob) .. dot)
+        out[at + 2] = with(out[at + 2], string.rep(rest, cells - 1 - knob))
+        last = at + 3
+      end
+      out[last] = with(out[last], " " .. (left == "1" and "-" .. clock(long - ms) or whole))
+      return out
+    end
+  end
+  return spans
+end
+
 -- A line that starts with \1 marks the cover: how many of the next lines draw it with characters,
 -- the space for the picture, which cover it is and its file. It is never printed.
 local function draw_ops(frame, ops, block)
   local skip = 0
   for _, op in ipairs(ops or {}) do
-    local first = op.spans and op.spans[1] and op.spans[1].text or ""
+    local spans = moved(block, op.spans or {})
+    local first = spans[1] and spans[1].text or ""
     if first:sub(1, 1) == "\1" then
       local tall, wide, file = first:match("^\1thumb (%d+) (%d+) (.+)$")
       if file then
@@ -135,7 +216,7 @@ local function draw_ops(frame, ops, block)
       skip = skip - 1
     else
       local rendered = {}
-      for _, span in ipairs(op.spans or {}) do
+      for _, span in ipairs(spans) do
         local st = build_style(span.style)
         rendered[#rendered + 1] = st and st(span.text) or span.text
       end
@@ -225,6 +306,11 @@ mod tests {
         // Looks soon after work was started, and `started` is a variable of each event's own.
         assert!(block.contains("look_soon(block, looked)"));
         assert!(block.contains("      started = true\n"));
+        // Ticks only run the program when there is something new, and the Lua moves the bar.
+        assert!(block.contains("if fresh(self) then exchange(self"));
+        assert!(block.contains("note_wake(block, request, stamp)"));
+        assert!(block.contains(r#""^\1wake (%d+) (.+)$""#));
+        assert!(block.contains(r#""^\1bar (%d+) (%d+) (%d+) (%d) (%d) (%d)$""#));
         assert!(block.contains("  local started\n  for _, call in"));
         // A drag reaches the program, and hovering doesn't.
         assert!(block.contains(r#"if ev.kind == "move" and ev.button then kind = "drag" end"#));

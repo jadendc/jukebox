@@ -54,6 +54,7 @@ pub fn run() -> ExitCode {
         let mut pane = ui::Spotify::load();
         pane.shows_pictures = words == [install::PICTURES];
         pane.one_shot = true;
+        store::hush();
         let done = rexkit_block::run(pane, &install::options());
         done.map(|()| String::new()).map_err(|err| err.to_string())
     });

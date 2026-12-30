@@ -46,6 +46,7 @@ mod travel;
 mod up_next;
 mod view;
 mod volume;
+mod wake;
 
 use crate::{
     api::{Found, Playback, Source, Tab},
@@ -843,8 +844,14 @@ impl RexBlock for Spotify {
         if self.one_shot && self.thrown_away {
             return;
         }
+        if self.one_shot {
+            self.begin_frame();
+        }
         self.draw(frame);
         look::adapt(frame);
+        if self.one_shot {
+            self.end_frame(frame);
+        }
     }
 
     fn on_tick(&mut self, _elapsed_ms: u64) {
