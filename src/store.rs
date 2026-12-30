@@ -93,6 +93,16 @@ pub(crate) fn read<T: DeserializeOwned>(file: &Path) -> Option<T> {
     serde_json::from_slice(&fs::read(file).ok()?).ok()
 }
 
+/// `read` of a file in the block's own folder.
+pub(crate) fn load<T: DeserializeOwned>(name: &str) -> Option<T> {
+    read(&path(name))
+}
+
+/// `write` of a file in the block's own folder.
+pub(crate) fn save<T: Serialize>(name: &str, value: &T) -> io::Result<()> {
+    write(&path(name), value)
+}
+
 pub(crate) fn write<T: Serialize>(file: &Path, value: &T) -> io::Result<()> {
     write_bytes(file, &serde_json::to_vec(value)?)
 }

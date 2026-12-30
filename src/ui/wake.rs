@@ -68,7 +68,7 @@ impl Spotify {
             return LONGEST_MS;
         }
         let now = now_ms();
-        let asked = store::read(&store::path("polled.json")).unwrap_or(0);
+        let asked = store::load("polled.json").unwrap_or(0);
         let mut wait = due_at(&self.report, asked).saturating_sub(now);
         if screen.lyrics_open && self.playing() {
             let progress = self.report.progress_ms(now);
@@ -121,7 +121,7 @@ mod tests {
     #[test]
     fn wakes_soon_only_when_something_is_under_way() {
         let mut pane = pane();
-        assert!(store::write(&store::path("polled.json"), &now_ms()).is_ok());
+        assert!(store::save("polled.json", &now_ms()).is_ok());
         ANIMATED.set(false);
         assert!(pane.wake_ms() > SOON_MS && pane.wake_ms() <= LONGEST_MS);
         // The next line of the words comes before that.
@@ -130,7 +130,7 @@ mod tests {
             lines: vec![(Some(2000), "a".to_owned())],
             problem: None,
         };
-        assert!(store::write(&store::path("lyrics.json"), &lyrics).is_ok());
+        assert!(store::save("lyrics.json", &lyrics).is_ok());
         pane.screen.lyrics_open = true;
         assert!(pane.wake_ms() <= 2000);
         animated();

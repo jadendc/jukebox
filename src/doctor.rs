@@ -94,7 +94,7 @@ mod tests {
         testing::reply(204, "");
         let program = store::path("soloist");
         assert!(fs::create_dir_all(store::path("")).is_ok() && fs::write(&program, "").is_ok());
-        assert!(store::write(&store::path("soloist.json"), &program).is_ok());
+        assert!(store::save("soloist.json", &program).is_ok());
         testing::program_says(true, "running");
         testing::program_says(true, "rex 1.2\ncommit: x");
         let config = testing::dir().join("config");
@@ -117,7 +117,7 @@ mod tests {
     fn says_when_spotify_or_the_program_is_not_there() {
         testing::login();
         testing::reply_nothing();
-        assert!(store::write(&store::path("soloist.json"), &PathBuf::from("gone")).is_ok());
+        assert!(store::save("soloist.json", &PathBuf::from("gone")).is_ok());
         testing::program_says(true, "rex 1.2");
         let said = report(Some(Path::new("nowhere")));
         for words in ["didn't answer", "is gone", "without the block"] {
@@ -126,7 +126,7 @@ mod tests {
         // A program that is there, and not running.
         let program = store::path("soloist");
         assert!(fs::write(&program, "").is_ok());
-        assert!(store::write(&store::path("soloist.json"), &program).is_ok());
+        assert!(store::save("soloist.json", &program).is_ok());
         testing::program_says(false, "not running");
         assert!(report(None).contains("found, not running"));
     }

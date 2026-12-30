@@ -64,7 +64,7 @@ fn png_path(key: &str) -> PathBuf {
 
 impl Thumbs {
     pub(crate) fn load() -> Self {
-        store::read(&store::path("thumbs.json")).unwrap_or_default()
+        store::load("thumbs.json").unwrap_or_default()
     }
 
     /// Changes the saved index, while no other process does.
@@ -72,7 +72,7 @@ impl Thumbs {
         let _lock = Lock::brief("thumbs.lock");
         let mut thumbs = Self::load();
         change(&mut thumbs);
-        let _ = store::write(&store::path("thumbs.json"), &thumbs);
+        let _ = store::save("thumbs.json", &thumbs);
         thumbs
     }
 
@@ -337,7 +337,7 @@ pub(crate) mod tests {
     #[test]
     fn a_picture_that_cannot_be_saved_is_not_asked_for_again() {
         // A file where the folder should be.
-        assert!(store::write(&store::path("thumbs"), &1).is_ok());
+        assert!(store::save("thumbs", &1).is_ok());
         Thumbs::ask("a", &[URL]);
         kept(URL, true);
         assert!(drawn(URL, true).0);

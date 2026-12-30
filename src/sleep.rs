@@ -49,11 +49,11 @@ struct Timer {
 }
 
 fn load() -> Timer {
-    store::read(&store::path("sleep.json")).unwrap_or_default()
+    store::load("sleep.json").unwrap_or_default()
 }
 
 fn save(timer: Timer) {
-    let _ = store::write(&store::path("sleep.json"), &timer);
+    let _ = store::save("sleep.json", &timer);
 }
 
 /// Goes to the next of off, 15, 30, 45 and 60 minutes, the end of the song and of the album, and

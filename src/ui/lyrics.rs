@@ -303,7 +303,7 @@ mod tests {
             lines: lines.iter().map(|&(at, l)| (at, l.to_owned())).collect(),
             problem: problem.map(str::to_owned),
         };
-        assert!(store::write(&store::path("lyrics.json"), &lyrics).is_ok());
+        assert!(store::save("lyrics.json", &lyrics).is_ok());
     }
 
     fn look(change: impl FnOnce(&mut LyricLook)) {

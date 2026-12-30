@@ -379,7 +379,7 @@ impl Spotify {
             rows: Vec::with_capacity(UP_NEXT),
             ..(*kept).clone()
         };
-        if store::write(&store::path("upnext.json"), &asked).is_ok() {
+        if store::save("upnext.json", &asked).is_ok() {
             self.up_next.set(asked);
             self.start(&["up-next", &uri]);
         }
@@ -577,7 +577,7 @@ mod tests {
             report.playback = Some(song("spotify:track:1"));
             report.fetched_at_ms = u64::MAX / 2;
         });
-        assert!(store::write(&store::path("polled.json"), &(u64::MAX / 2)).is_ok());
+        assert!(store::save("polled.json", &(u64::MAX / 2)).is_ok());
         pane.report = Report::load();
         // The bar at the bottom takes its lines on top of that.
         let bar = if columns < 60 { 1 } else { 2 };
@@ -850,7 +850,7 @@ mod tests {
         for row in &mut next.rows {
             row.context = Some("spotify:album:a".to_owned());
         }
-        assert!(store::write(&store::path("upnext.json"), &next).is_ok());
+        assert!(store::save("upnext.json", &next).is_ok());
         pane.on_mouse(testing::mouse(MouseKind::Down, 10, 23));
         let context = Report::load().playback.map(|now| now.context);
         assert_eq!(context.as_deref(), Some(liked));

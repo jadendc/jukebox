@@ -35,15 +35,15 @@ const DRIFT_MS: u64 = 1000;
 /// Says that someone listens, and whether this computer is the one that plays.
 fn beat(active: bool) {
     let now = now_ms();
-    let _ = store::write(&store::path("live.json"), &(now, active));
+    let _ = store::save("live.json", &(now, active));
     if active {
         // Keeps the panes from asking Spotify.
-        let _ = store::write(&store::path("polled.json"), &(now + 5000));
+        let _ = store::save("polled.json", &(now + 5000));
     }
 }
 
 fn last_beat() -> Option<bool> {
-    let (at, active): (u64, bool) = store::read(&store::path("live.json"))?;
+    let (at, active): (u64, bool) = store::load("live.json")?;
     (now_ms() < at + STALE_MS).then_some(active)
 }
 
@@ -308,7 +308,7 @@ mod tests {
     #[test]
     fn follows_the_events_until_they_end() {
         testing::login();
-        assert!(store::write(&store::path("soloist.json"), &"soloist").is_ok());
+        assert!(store::save("soloist.json", &"soloist").is_ok());
         testing::next_process(None, &format!("junk\n{PAUSED}\n"));
         testing::reply(200, "[true]");
         follow(None, "d");
@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn stops_an_idle_soloist() {
-        assert!(store::write(&store::path("soloist.json"), &"soloist").is_ok());
+        assert!(store::save("soloist.json", &"soloist").is_ok());
         testing::next_process(None, "");
         let Ok(mut child) = crate::sys::spawn("soloist".as_ref(), &[], false) else {
             return;
@@ -362,7 +362,7 @@ mod tests {
     #[test]
     fn keeps_up_with_what_changes() {
         testing::login();
-        assert!(store::write(&store::path("soloist.json"), &"soloist").is_ok());
+        assert!(store::save("soloist.json", &"soloist").is_ok());
         Report {
             playback: Some(Playback::default()),
             ..Report::default()
@@ -401,7 +401,7 @@ mod tests {
 
     #[test]
     fn asks_once_about_changes_that_come_together() {
-        assert!(store::write(&store::path("soloist.json"), &"soloist").is_ok());
+        assert!(store::save("soloist.json", &"soloist").is_ok());
         let state = json!({ "type": "playback_state", "volume": 30,
             "item": { "uri": "spotify:track:1" } });
         testing::program_says(true, &state.to_string());
@@ -425,7 +425,7 @@ mod tests {
         follow(child, "d");
         assert!(!listening());
         // Traced, but over at once.
-        assert!(store::write(&store::path("soloist.json"), &"soloist").is_ok());
+        assert!(store::save("soloist.json", &"soloist").is_ok());
         testing::next_process(None, "");
         testing::next_process(None, "");
         let child = crate::sys::spawn("soloist".as_ref(), &[], false).ok();

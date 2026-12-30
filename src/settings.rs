@@ -251,14 +251,14 @@ fn from_before() -> Settings {
     Settings {
         lyrics: store::path("lyrics-on").is_file(),
         pictures_off: store::path("pictures-off").is_file(),
-        player: store::read(&store::path("player.json")).unwrap_or_default(),
-        normalize: store::read(&store::path("normalize.json")).unwrap_or_default(),
+        player: store::load("player.json").unwrap_or_default(),
+        normalize: store::load("normalize.json").unwrap_or_default(),
         ..Settings::default()
     }
 }
 
 fn read() -> Settings {
-    store::read(&store::path("settings.json")).unwrap_or_else(from_before)
+    store::load("settings.json").unwrap_or_else(from_before)
 }
 
 thread_local! {
@@ -273,7 +273,7 @@ pub(crate) fn update(change: impl FnOnce(&mut Settings)) -> io::Result<()> {
     let _lock = Lock::brief("settings.lock");
     let mut settings = read();
     change(&mut settings);
-    store::write(&store::path("settings.json"), &settings)?;
+    store::save("settings.json", &settings)?;
     NOW.set(Some(Rc::new(settings)));
     Ok(())
 }
@@ -286,9 +286,9 @@ mod tests {
     #[test]
     fn keeps_what_was_chosen_before() {
         testing::login();
-        assert!(store::write(&store::path("lyrics-on"), &true).is_ok());
-        assert!(store::write(&store::path("pictures-off"), &true).is_ok());
-        assert!(store::write(&store::path("normalize.json"), &"loud").is_ok());
+        assert!(store::save("lyrics-on", &true).is_ok());
+        assert!(store::save("pictures-off", &true).is_ok());
+        assert!(store::save("normalize.json", &"loud").is_ok());
         assert!(Player::Soloist.save().is_ok());
         let now = get();
         assert!(now.lyrics && now.pictures_off && !now.musicbrainz && !now.wikipedia);

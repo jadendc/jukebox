@@ -864,7 +864,7 @@ mod tests {
         playback.image = "url".to_owned();
         let pane = with(playback);
         let cover = serde_json::json!({ "url": "url", "pixels": "A".repeat(32 * 32 * 4) });
-        assert!(store::write(&store::path("cover.json"), &cover).is_ok());
+        assert!(store::save("cover.json", &cover).is_ok());
         assert!(testing::screen(&pane).contains('▀'));
         assert!(!drawn(&pane, 60, 24).iter().any(|(_, _, t)| t.contains('▀')));
     }
@@ -1091,11 +1091,7 @@ mod tests {
     #[test]
     fn opens_the_app_and_says_why_it_could_not() {
         let mut pane = with(song());
-        assert!(store::write(
-            &store::path("app.json"),
-            &serde_json::json!({ "installed": true })
-        )
-        .is_ok());
+        assert!(store::save("app.json", &serde_json::json!({ "installed": true })).is_ok());
         assert!(!testing::screen(&pane).contains("OPEN SPOTIFY"));
         press(&mut pane, &["o", "r"]);
         assert_eq!(testing::opened(), ["spotify:track:1"]);
@@ -1157,13 +1153,13 @@ mod tests {
         pane.want_app();
         pane.want_app();
         assert_eq!(testing::started(), [["detect-app"]]);
-        assert!(store::write(&store::path("app-asked.json"), &0).is_ok());
+        assert!(store::save("app-asked.json", &0).is_ok());
         pane.on_tick(1000);
         assert_eq!(testing::started()[1], ["detect-app"]);
         press(&mut pane, &["r"]);
         assert!(testing::started().contains(&vec!["detect-app".to_owned()]));
         desktop::detect();
-        assert!(store::write(&store::path("app-asked.json"), &0).is_ok());
+        assert!(store::save("app-asked.json", &0).is_ok());
         let before = testing::started().len();
         pane.want_app();
         assert_eq!(testing::started().len(), before);

@@ -140,7 +140,7 @@ mod tests {
         let program = store::path("soloist");
         assert!(std::fs::create_dir_all(store::path("")).is_ok());
         assert!(std::fs::write(&program, "").is_ok());
-        assert!(store::write(&store::path("soloist.json"), &program).is_ok());
+        assert!(store::save("soloist.json", &program).is_ok());
         testing::reply(200, r#"{"devices":[]}"#);
         let rows = api::list(&Source::Devices, 0).unwrap_or_default().rows;
         let ids: Vec<_> = rows.iter().map(|row| row.uri.as_str()).collect();

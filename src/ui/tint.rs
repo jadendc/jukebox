@@ -132,7 +132,7 @@ mod tests {
     fn cover(pixel: [u8; 3]) {
         let pixels = STANDARD.encode(pixel.repeat(32 * 32));
         let cover = serde_json::json!({ "url": "url", "pixels": pixels });
-        assert!(store::write(&store::path("cover.json"), &cover).is_ok());
+        assert!(store::save("cover.json", &cover).is_ok());
         forget();
     }
 

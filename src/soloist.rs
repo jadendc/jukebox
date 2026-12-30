@@ -82,11 +82,11 @@ pub(crate) fn set_program(path: &str) -> Result<(), String> {
     if !path.is_file() {
         return Err(format!("{} isn't a program", path.display()));
     }
-    store::write(&store::path("soloist.json"), &path).map_err(|err| err.to_string())
+    store::save("soloist.json", &path).map_err(|err| err.to_string())
 }
 
 fn program() -> Result<PathBuf, Error> {
-    store::read(&store::path("soloist.json"))
+    store::load("soloist.json")
         .ok_or_else(|| Error::Other("Run: rexkit-jukebox soloist PATH".to_owned()))
 }
 
@@ -189,7 +189,7 @@ mod tests {
     /// A logged-in user who told where Soloist is.
     fn set_up() {
         testing::login();
-        assert!(store::write(&store::path("soloist.json"), &PathBuf::from("soloist")).is_ok());
+        assert!(store::save("soloist.json", &PathBuf::from("soloist")).is_ok());
     }
 
     #[test]

@@ -28,7 +28,7 @@ pub(super) struct Before {
 }
 
 pub(super) fn before() -> Option<Before> {
-    store::read(&store::path("before.json"))
+    store::load("before.json")
 }
 
 /// Whether a song can be started within `context`. Not within an artist, say.
@@ -83,10 +83,8 @@ impl Spotify {
             .take(held::SENT)
             .map(str::to_owned)
             .collect();
-        let held = held
-            .then(|| store::read(&store::path("held.json")))
-            .flatten();
-        let _ = store::write(&store::path("before.json"), &Before { song, then, held });
+        let held = held.then(|| store::load("held.json")).flatten();
+        let _ = store::save("before.json", &Before { song, then, held });
     }
 
     /// `keep_before` for a command, if it is one that puts something else on.
@@ -103,7 +101,7 @@ impl Spotify {
         };
         self.keep_before();
         if let Some(held) = held {
-            let _ = store::write(&store::path("held.json"), &held);
+            let _ = store::save("held.json", &held);
         }
         let from = song.progress_ms.to_string();
         let picked = Playback {

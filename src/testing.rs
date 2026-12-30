@@ -114,14 +114,14 @@ pub(crate) fn while_sending(during: impl FnOnce() + 'static) {
 pub(crate) fn login() {
     let tokens = json!({ "client_id": "client", "access_token": "token",
         "refresh_token": "refresh", "expires_at_ms": u64::MAX });
-    let _ = store::write(&store::path("tokens.json"), &tokens);
+    let _ = store::save("tokens.json", &tokens);
 }
 
 /// A logged-in pane, as Rex starts it.
 pub(crate) fn pane() -> Spotify {
     login();
     // Looked for already, so that a tick doesn't start the search.
-    let _ = store::write(&store::path("app.json"), &json!({ "installed": false }));
+    let _ = store::save("app.json", &json!({ "installed": false }));
     Spotify::load()
 }
 

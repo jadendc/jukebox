@@ -697,7 +697,7 @@ mod tests {
         }
         .save();
         let cover = serde_json::json!({ "url": "url", "pixels": "A".repeat(32 * 32 * 4) });
-        assert!(crate::store::write(&crate::store::path("cover.json"), &cover).is_ok());
+        assert!(crate::store::save("cover.json", &cover).is_ok());
         pane.report = Report::load();
         pane.screen.player = Some(Player::App);
         pane

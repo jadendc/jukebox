@@ -45,11 +45,11 @@ pub(crate) fn is(context: &str) -> bool {
 }
 
 fn load() -> Option<Held> {
-    store::read(&store::path("held.json"))
+    store::load("held.json")
 }
 
 fn save(held: &Held) {
-    let _ = store::write(&store::path("held.json"), held);
+    let _ = store::save("held.json", held);
 }
 
 pub(crate) fn forget() {

@@ -1483,8 +1483,8 @@ mod tests {
         assert!(run(&["shuffle", "true"]));
         assert_eq!(UpNext::load().after, "a");
         // Soloist takes orders itself.
-        assert!(store::write(&store::path("soloist.json"), &"soloist").is_ok());
-        assert!(store::write(&store::path("live.json"), &(now_ms(), true)).is_ok());
+        assert!(store::save("soloist.json", &"soloist").is_ok());
+        assert!(store::save("live.json", &(now_ms(), true)).is_ok());
         testing::program_says(true, "");
         assert!(run(&["shuffle", "true"]));
         assert_eq!(UpNext::load().after, "");
@@ -1565,7 +1565,7 @@ mod tests {
     #[test]
     fn plays_with_a_soloist_that_it_starts() {
         testing::login();
-        assert!(store::write(&store::path("soloist.json"), &PathBuf::from("soloist")).is_ok());
+        assert!(store::save("soloist.json", &PathBuf::from("soloist")).is_ok());
         testing::reply(200, r#"{"devices":[]}"#);
         testing::next_process(None, "");
         testing::reply(200, r#"{"devices":[{"id":"d","name":"Rex"}]}"#);

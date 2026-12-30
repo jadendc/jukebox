@@ -56,12 +56,12 @@ impl Kept {
     fn save(&mut self) {
         self.rows.sort_by(|a, b| b.0.cmp(&a.0));
         self.rows.truncate(ROWS);
-        let _ = store::write(&store::path("releases.json"), self);
+        let _ = store::save("releases.json", self);
     }
 }
 
 fn load() -> Kept {
-    store::read(&store::path("releases.json")).unwrap_or_default()
+    store::load("releases.json").unwrap_or_default()
 }
 
 /// The albums or singles of an artist, each with its release date.

@@ -22,7 +22,7 @@ struct App {
 }
 
 fn app() -> Option<App> {
-    store::read(&store::path("app.json"))
+    store::load("app.json")
 }
 
 /// The program that knows whether the app is here, and its arguments.
@@ -49,7 +49,7 @@ pub(crate) fn detect() {
         // All but `reg` succeed without finding anything.
         success && (os == "windows" || !stdout.trim_ascii().is_empty())
     });
-    let _ = store::write(&store::path("app.json"), &App { installed });
+    let _ = store::save("app.json", &App { installed });
 }
 
 /// Whether `detect` found the app. `None` until it has said anything.

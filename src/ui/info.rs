@@ -578,7 +578,7 @@ mod tests {
     }
 
     fn kept(pages: &[Page]) {
-        assert!(store::write(&store::path("info.json"), &pages).is_ok());
+        assert!(store::save("info.json", &pages).is_ok());
     }
 
     fn band() -> Page {
@@ -835,7 +835,7 @@ mod tests {
                 again_at_ms,
                 ..Page::default()
             };
-            assert!(store::write(&store::path("info.json"), &[said]).is_ok());
+            assert!(store::save("info.json", &[said]).is_ok());
         };
         busy(0);
         pane.open_info(TRACK);

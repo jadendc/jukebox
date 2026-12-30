@@ -231,7 +231,7 @@ fn login_on(
     let new = tokens(&answer, client_id, None)?;
     // A refresh that is under way would write the old login over this one.
     let _lock = refresh_lock();
-    store::write(&store::path("tokens.json"), &new).map_err(text)
+    store::save("tokens.json", &new).map_err(text)
 }
 
 /// An access token that is good for at least another minute, and isn't the one that Spotify just
@@ -289,11 +289,11 @@ mod tests {
     fn expired() {
         let old = json!({ "client_id": "c", "access_token": "old",
             "refresh_token": "r", "expires_at_ms": 0 });
-        assert!(store::write(&store::path("tokens.json"), &old).is_ok());
+        assert!(store::save("tokens.json", &old).is_ok());
     }
 
     fn saved() -> Option<Tokens> {
-        store::read(&store::path("tokens.json"))
+        store::load("tokens.json")
     }
 
     /// Logs in on a free local port. The "browser" sends these requests, in which `STATE` stands
@@ -476,7 +476,7 @@ mod tests {
     fn a_token_near_its_end_is_refreshed_and_kept() {
         let old = json!({ "client_id": "c", "access_token": "old",
             "refresh_token": "r", "expires_at_ms": 0 });
-        assert!(store::write(&store::path("tokens.json"), &old).is_ok());
+        assert!(store::save("tokens.json", &old).is_ok());
         testing::reply(200, r#"{"access_token":"new","expires_in":3600}"#);
         assert_eq!(access_token(None), Ok("new".to_owned()));
         // Kept, so no second request.

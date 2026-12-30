@@ -103,7 +103,7 @@ impl Info {
 }
 
 fn all() -> Vec<Info> {
-    store::read(&store::path("info.json")).unwrap_or_default()
+    store::load("info.json").unwrap_or_default()
 }
 
 /// What is kept of the page of `uri`.
@@ -117,7 +117,7 @@ fn keep(info: &Info) {
     pages.retain(|page| page.uri != info.uri);
     pages.push(info.clone());
     let spare = pages.len().saturating_sub(KEPT);
-    let _ = store::write(&store::path("info.json"), &pages[spare..].to_vec());
+    let _ = store::save("info.json", &pages[spare..].to_vec());
 }
 
 /// Which of `MusicBrainz` and Wikipedia may be asked. Wikipedia is reached through the first.
@@ -177,7 +177,7 @@ pub(crate) fn fetch(uri: &str) {
                 };
             }
             if why == BUSY {
-                let from: u64 = store::read(&store::path("musicbrainz.json")).unwrap_or_default();
+                let from: u64 = store::load("musicbrainz.json").unwrap_or_default();
                 info.again_at_ms = from.max(now_ms());
             }
             info.problem = why;
@@ -826,7 +826,7 @@ mod tests {
         assert_eq!(musicbrainz("artist/x"), Err(BUSY.to_owned()));
         assert_eq!(testing::requests().len(), 8);
         // The next process keeps away too.
-        let from: u64 = store::read(&store::path("musicbrainz.json")).unwrap_or_default();
+        let from: u64 = store::load("musicbrainz.json").unwrap_or_default();
         assert!(from > now_ms() + 60_000);
         assert!(AGENT.ends_with("( https://github.com/ZBGC/rexkit-examples )"));
     }

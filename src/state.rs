@@ -85,12 +85,12 @@ impl Report {
     }
 
     pub(crate) fn load() -> Self {
-        store::read(&store::path("report.json")).unwrap_or_default()
+        store::load("report.json").unwrap_or_default()
     }
 
     pub(crate) fn save(&self) {
         // If this fails, the pane shows the last report, and asks again later.
-        let _ = store::write(&store::path("report.json"), self);
+        let _ = store::save("report.json", self);
     }
 
     /// Changes the saved report, while no other process does.
@@ -277,11 +277,11 @@ pub(crate) struct Listing {
 
 impl Listing {
     pub(crate) fn load() -> Self {
-        store::read(&store::path("list.json")).unwrap_or_default()
+        store::load("list.json").unwrap_or_default()
     }
 
     pub(crate) fn save(&self) {
-        let _ = store::write(&store::path("list.json"), self);
+        let _ = store::save("list.json", self);
     }
 
     /// Changes the saved list, while no other process does.
@@ -349,11 +349,11 @@ pub(crate) struct UpNext {
 
 impl UpNext {
     pub(crate) fn load() -> Self {
-        store::read(&store::path("upnext.json")).unwrap_or_default()
+        store::load("upnext.json").unwrap_or_default()
     }
 
     pub(crate) fn save(&self) {
-        let _ = store::write(&store::path("upnext.json"), self);
+        let _ = store::save("upnext.json", self);
     }
 
     /// Has it asked for again, but keeps what played.
@@ -375,14 +375,14 @@ pub(crate) struct Queue(VecDeque<Vec<String>>);
 
 impl Queue {
     fn load() -> Self {
-        store::read(&store::path("queue.json")).unwrap_or_default()
+        store::load("queue.json").unwrap_or_default()
     }
 
     fn update<T>(change: impl FnOnce(&mut Self) -> T) -> T {
         let _lock = Lock::brief("queue.lock");
         let mut queue = Self::load();
         let result = change(&mut queue);
-        let _ = store::write(&store::path("queue.json"), &queue);
+        let _ = store::save("queue.json", &queue);
         result
     }
 

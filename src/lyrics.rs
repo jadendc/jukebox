@@ -26,7 +26,7 @@ pub(crate) struct Lyrics {
 
 impl Lyrics {
     pub(crate) fn load() -> Self {
-        store::read(&store::path("lyrics.json")).unwrap_or_default()
+        store::load("lyrics.json").unwrap_or_default()
     }
 
     /// Whether this song was looked up and answered. A failure is tried again.
@@ -121,7 +121,7 @@ pub(crate) fn fetch(song: &Playback) {
         lines,
         problem,
     };
-    let _ = store::write(&store::path("lyrics.json"), &lyrics);
+    let _ = store::save("lyrics.json", &lyrics);
 }
 
 #[cfg(test)]

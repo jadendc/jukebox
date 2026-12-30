@@ -30,7 +30,7 @@ pub(crate) struct Hearts(Vec<Heart>);
 
 impl Hearts {
     pub(crate) fn load() -> Self {
-        store::read(&store::path("hearts.json")).unwrap_or_default()
+        store::load("hearts.json").unwrap_or_default()
     }
 
     fn find(&self, uri: &str) -> Option<&Heart> {
@@ -75,7 +75,7 @@ impl Hearts {
         let _lock = Lock::brief("hearts.lock");
         let mut hearts = Self::load();
         change(&mut hearts);
-        let _ = store::write(&store::path("hearts.json"), &hearts);
+        let _ = store::save("hearts.json", &hearts);
         hearts
     }
 
