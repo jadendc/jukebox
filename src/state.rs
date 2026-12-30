@@ -425,6 +425,7 @@ pub(crate) fn forget() {
         "places.json",
         "asked.json",
         "me.json",
+        "screen.json",
     ] {
         let _ = fs::remove_file(store::path(name));
     }

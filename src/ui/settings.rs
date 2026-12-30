@@ -38,7 +38,6 @@ const VALUE: u16 = 24;
 const NOT_YET: &[Key] = &[
     Key::FromCover,
     Key::Fade,
-    Key::Reopen,
     Key::LowPower,
     Key::Popup,
     Key::PaneTitle,
@@ -1208,7 +1207,7 @@ mod tests {
         for &key in NOT_YET {
             change(&mut settings, key, 1);
         }
-        assert!(settings.accent_from_cover && settings.fade_on_sleep && settings.reopen_off);
+        assert!(settings.accent_from_cover && settings.fade_on_sleep);
         assert!(settings.low_power && settings.song_popup && settings.pane_title);
     }
 

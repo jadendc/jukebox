@@ -740,15 +740,6 @@ mod tests {
     }
 
     #[test]
-    fn tab_while_typing_leaves_the_text_and_cursor() {
-        let mut pane = testing::pane();
-        press(&mut pane, &["/", "q", "Space", "Tab", "a"]);
-        assert_eq!(pane.screen.input.text(), "q a");
-        press(&mut pane, &["Left", "Left", "Tab", "b"]);
-        assert_eq!(pane.screen.input.text(), "qb a");
-    }
-
-    #[test]
     fn a_second_enter_does_not_add_the_song_again() {
         let mut pane = testing::pane();
         let source = Source::AddTo {

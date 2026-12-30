@@ -254,7 +254,7 @@ fn tabs(pane: u16) -> impl Iterator<Item = (u16, &'static str, &'static str)> {
 
 impl Spotify {
     /// The tab that the view came from, by its key.
-    fn current_tab(&self) -> &'static str {
+    pub(super) fn current_tab(&self) -> &'static str {
         if self.screen.view != View::List {
             return "";
         }
@@ -286,7 +286,7 @@ impl Spotify {
     }
 
     /// Whether the first row has the tabs, rather than the header of a page.
-    fn has_tabs(&self) -> bool {
+    pub(super) fn has_tabs(&self) -> bool {
         let screen = &self.screen;
         let edits = screen.view == View::List && matches!(screen.mode, Mode::Edit(_));
         let tabbed = matches!(screen.view, View::Player | View::List);

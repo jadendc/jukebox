@@ -49,7 +49,9 @@ Run `rexkit-jukebox install` after every update, because it writes the block's f
 
 `?` shows the keys in the block.
 
-Tabs on top lead to what is playing (Now), search, your library and the queue. Click one, or press its key.
+Tabs on top lead to what is playing (Now), search, your library and the queue. Click one, or press its key; `tab` and `shift+tab` go along them, also from the search box.
+
+On any screen, `<` goes back to the screen seen before and `>` forward again, as in a browser (the last 8 each way; while you type, they are text). This is apart from `esc`, which goes up from where you are. A pane opened again starts on the last screen (not the settings); "Reopen last screen" in the settings turns that off.
 
 ### Player
 
@@ -97,7 +99,7 @@ On the volume slider, `♪ ━━━━━●───── − 60% +`, click o
 | `s`, `S` | Sort by title, artist, time or year; reverse |
 | `v` | Filter: `enter` keeps it, `esc` clears it |
 | `/` | New search |
-| tab, left, right | Type of search result |
+| left, right | Type of search result |
 | `c`, `m` | In your library: new playlist, edit playlist. `m` also edits the open playlist |
 | `x` | In a playlist: remove the song (press twice). Every copy of it goes |
 | `[`, `]` | In a playlist: move the song up or down, when it isn't sorted or filtered |

@@ -25,22 +25,18 @@ impl Spotify {
             .unwrap_or_default()
     }
 
-    /// Takes the keys that change tabs, also while a search is typed. `false` if it isn't one, and
-    /// then does nothing.
+    /// Takes left and right, which change the type, but move the cursor while a search is typed.
+    /// `false` if it isn't one, and then does nothing.
     pub(super) fn tab_key(&mut self, event: &KeyEvent) -> bool {
         let search = matches!(self.screen.trail.last(), None | Some(Source::Search { .. }));
-        if !search || event.ctrl || event.alt {
+        let browsing = matches!(self.screen.mode, Mode::Browse);
+        if !search || !browsing || event.ctrl || event.alt {
             return false;
         }
-        // Left and right move the cursor while typing.
-        let browsing = matches!(self.screen.mode, Mode::Browse);
         let back = TABS.len() - 1;
         let step = match event.key.as_str() {
-            "Tab" if event.shift => back,
-            "BackTab" => back,
-            "Tab" => 1,
-            "Left" if browsing => back,
-            "Right" if browsing => 1,
+            "Left" => back,
+            "Right" => 1,
             _ => return false,
         };
         self.disarm();
@@ -102,23 +98,14 @@ mod tests {
     }
 
     #[test]
-    fn tab_and_arrows_ask_for_another_type() {
+    fn arrows_ask_for_another_type() {
         let mut pane = testing::pane();
-        press(&mut pane, &["/", "Tab"]);
-        // Nothing is typed yet, so nothing is asked.
-        assert_eq!((pane.screen.tab, asked()), (Tab::Songs, None));
-        press(&mut pane, &["q", "Tab"]);
-        assert_eq!(asked(), Some(Tab::Albums));
-        assert!(matches!(pane.screen.mode, Mode::Search));
+        // While typing, they move the cursor.
+        press(&mut pane, &["/", "q", "Left", "Right"]);
+        assert_eq!((pane.screen.tab, asked()), (Tab::All, None));
         press(&mut pane, &["Enter", "Right"]);
-        assert_eq!(asked(), Some(Tab::Artists));
-        press(&mut pane, &["Left", "Left"]);
         assert_eq!(asked(), Some(Tab::Songs));
-        pane.on_key(KeyEvent {
-            shift: true,
-            ..testing::key("Tab")
-        });
-        press(&mut pane, &["BackTab"]);
+        press(&mut pane, &["Left", "Left"]);
         assert_eq!(asked(), Some(Tab::Audiobooks));
         Listing::update(|listing| listing.loading = false);
         let screen = testing::screen(&pane);

@@ -29,6 +29,7 @@ mod recent;
 mod seek;
 mod settings;
 mod tabs;
+mod travel;
 mod up_next;
 mod view;
 mod volume;
@@ -207,6 +208,9 @@ struct Screen {
     /// The recent search that is selected.
     #[serde(default)]
     recent_at: usize,
+    /// The screens to go back and forward to.
+    #[serde(default)]
+    history: travel::History,
 }
 
 /// What a file says, so that the program that Rex runs reads it once.
@@ -732,6 +736,7 @@ impl RexBlock for Spotify {
         // A pane that was just opened asks anew what plays next.
         if state.is_none() {
             UpNext::forget();
+            self.reopen();
         }
         self.saved = state;
     }
@@ -768,6 +773,7 @@ impl RexBlock for Spotify {
 
     fn on_tick(&mut self, _elapsed_ms: u64) {
         self.thrown_away = true;
+        self.arrive();
         self.take_aim();
         if !self.logged_in || now_ms() < self.report.wait_until_ms {
             return;
@@ -787,119 +793,21 @@ impl RexBlock for Spotify {
     }
 
     fn on_key(&mut self, event: KeyEvent) {
-        self.thrown_away = true;
-        // Whoever types has let go of the mouse.
-        self.screen.scrub = None;
-        if !self.logged_in {
-            return;
-        }
-        self.take_aim();
-        self.keep_place();
-        // Whoever types has taken over.
-        self.screen.aim = None;
-        // On every screen, those over the view too.
-        if self.lyrics_toggle_key(&event) {
-            return;
-        }
-        if self.screen.help {
-            return self.help_key(&event);
-        }
-        if self.screen.menu.is_some() {
-            return self.menu_key(&event.key);
-        }
-        if self.overlay_key(&event) || self.common_key(&event) {
-            return;
-        }
-        match self.screen.view {
-            // The search box takes Ctrl and Alt, to edit text.
-            View::List => self.key_in_list(&event),
-            _ if event.ctrl || event.alt => {}
-            View::Player => self.player_key(&event.key),
-            View::Info => self.info_key(&event.key),
-            View::Settings => self.settings_key(&event),
-        }
+        let how = travel::Move::of_key(&event.key);
+        self.tracked(how, |pane| pane.key(&event));
     }
 
     fn on_paste(&mut self, text: &str) {
-        // Not into what the lyrics hide.
-        if self.view_hidden() {
-            return;
-        }
-        if self.screen.view == View::Settings && !self.screen.help {
-            return self.type_color(text.trim());
-        }
-        if self.screen.view != View::List || self.screen.help {
-            return;
-        }
-        let line = text.replace(['\r', '\n'], " ");
-        match self.screen.mode {
-            Mode::Browse => {}
-            Mode::Search => self.screen.input.insert(&line),
-            Mode::Filter => self.screen.filter.insert(&line),
-            Mode::Edit(_) => self.edit_paste(text),
-        }
+        self.tracked(travel::Move::Other, |pane| pane.paste(text));
     }
 
     fn on_mouse(&mut self, event: MouseEvent) {
-        self.thrown_away = true;
-        if !self.logged_in {
-            return;
-        }
-        self.take_aim();
-        let acts = matches!(
-            event.kind,
-            MouseKind::Down | MouseKind::ScrollUp | MouseKind::ScrollDown
-        );
-        // A release or a move would select among the rows that are in so far.
-        if self.screen.aim.is_some() && !acts {
-            return;
-        }
-        self.keep_place();
-        self.screen.aim = None;
-        // Both, so that each hears that its drag has ended.
-        let seeks = self.seek_mouse(&event);
-        if self.volume_mouse(&event) || seeks || self.overlay_mouse(&event) {
-            return;
-        }
-        let right = event.kind == MouseKind::Down && event.button.as_deref() == Some("right");
-        if right && self.right_click(&event) {
-            return;
-        }
-        if self.click_now_bar(&event) {
-            return;
-        }
-        if self.click_corner(&event) {
-            return;
-        }
-        if self.screen.help {
-            if nav::over_back(&event) {
-                self.screen.help = false;
-            }
-            return;
-        }
-        if self.screen.menu.is_some() {
-            return self.menu_mouse(&event);
-        }
-        // Takes back what was armed, and any note. Not on release, which would end a new one.
-        if self.screen.view == View::List && !matches!(event.kind, MouseKind::Up | MouseKind::Drag)
-        {
-            self.disarm();
-        }
-        if self.screen.view == View::Info {
-            return self.info_mouse(&event);
-        }
-        if self.screen.view == View::Settings {
-            return self.settings_mouse(&event);
-        }
-        if self.click_tabs(&event) {
-            return;
-        }
-        match self.screen.view {
-            View::Player => self.player_mouse(&event),
-            View::List if matches!(self.screen.mode, Mode::Edit(_)) => self.edit_mouse(&event),
-            View::List => self.list_mouse(&event),
-            View::Info | View::Settings => {}
-        }
+        let how = if nav::over_back(&event) {
+            travel::Move::Back
+        } else {
+            travel::Move::Other
+        };
+        self.tracked(how, |pane| pane.mouse(&event));
     }
 
     fn on_call_failed(&mut self, method: &str, error: &str) {
@@ -919,6 +827,129 @@ impl RexBlock for Spotify {
             _ => return Err(format!("unknown method: {name}")),
         }
         Ok(json!({ "ok": true }))
+    }
+}
+
+/// The events that can lead elsewhere, which `travel` watches.
+impl Spotify {
+    fn key(&mut self, event: &KeyEvent) {
+        self.thrown_away = true;
+        // Whoever types has let go of the mouse.
+        self.screen.scrub = None;
+        if !self.logged_in {
+            return;
+        }
+        self.take_aim();
+        self.keep_place();
+        // Whoever types has taken over.
+        self.screen.aim = None;
+        // On every screen, those over the view too.
+        if self.lyrics_toggle_key(event) {
+            return;
+        }
+        if self.screen.help {
+            return self.help_key(event);
+        }
+        if self.screen.menu.is_some() {
+            return self.menu_key(&event.key);
+        }
+        if self.overlay_key(event)
+            || self.top_tab_key(event)
+            || self.travel_key(event)
+            || self.common_key(event)
+        {
+            return;
+        }
+        match self.screen.view {
+            // The search box takes Ctrl and Alt, to edit text.
+            View::List => self.key_in_list(event),
+            _ if event.ctrl || event.alt => {}
+            View::Player => self.player_key(&event.key),
+            View::Info => self.info_key(&event.key),
+            View::Settings => self.settings_key(event),
+        }
+    }
+
+    fn paste(&mut self, text: &str) {
+        // Not into what the lyrics hide.
+        if self.view_hidden() {
+            return;
+        }
+        if self.screen.view == View::Settings && !self.screen.help {
+            return self.type_color(text.trim());
+        }
+        if self.screen.view != View::List || self.screen.help {
+            return;
+        }
+        let line = text.replace(['\r', '\n'], " ");
+        match self.screen.mode {
+            Mode::Browse => {}
+            Mode::Search => self.screen.input.insert(&line),
+            Mode::Filter => self.screen.filter.insert(&line),
+            Mode::Edit(_) => self.edit_paste(text),
+        }
+    }
+
+    fn mouse(&mut self, event: &MouseEvent) {
+        self.thrown_away = true;
+        if !self.logged_in {
+            return;
+        }
+        self.take_aim();
+        let acts = matches!(
+            event.kind,
+            MouseKind::Down | MouseKind::ScrollUp | MouseKind::ScrollDown
+        );
+        // A release or a move would select among the rows that are in so far.
+        if self.screen.aim.is_some() && !acts {
+            return;
+        }
+        self.keep_place();
+        self.screen.aim = None;
+        // Both, so that each hears that its drag has ended.
+        let seeks = self.seek_mouse(event);
+        if self.volume_mouse(event) || seeks || self.overlay_mouse(event) {
+            return;
+        }
+        let right = event.kind == MouseKind::Down && event.button.as_deref() == Some("right");
+        if right && self.right_click(event) {
+            return;
+        }
+        if self.click_now_bar(event) {
+            return;
+        }
+        if self.click_corner(event) {
+            return;
+        }
+        if self.screen.help {
+            if nav::over_back(event) {
+                self.screen.help = false;
+            }
+            return;
+        }
+        if self.screen.menu.is_some() {
+            return self.menu_mouse(event);
+        }
+        // Takes back what was armed, and any note. Not on release, which would end a new one.
+        if self.screen.view == View::List && !matches!(event.kind, MouseKind::Up | MouseKind::Drag)
+        {
+            self.disarm();
+        }
+        if self.screen.view == View::Info {
+            return self.info_mouse(event);
+        }
+        if self.screen.view == View::Settings {
+            return self.settings_mouse(event);
+        }
+        if self.click_tabs(event) {
+            return;
+        }
+        match self.screen.view {
+            View::Player => self.player_mouse(event),
+            View::List if matches!(self.screen.mode, Mode::Edit(_)) => self.edit_mouse(event),
+            View::List => self.list_mouse(event),
+            View::Info | View::Settings => {}
+        }
     }
 }
 

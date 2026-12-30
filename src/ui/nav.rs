@@ -32,12 +32,12 @@ const AFTER_BACK: u16 = 12;
 /// Where the user was.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Spot {
-    view: View,
+    pub(super) view: View,
     mode: Mode,
-    trail: Vec<Source>,
+    pub(super) trail: Vec<Source>,
     list: List,
     returns: Option<usize>,
-    pages: Vec<String>,
+    pub(super) pages: Vec<String>,
     page_top: u16,
     picked: usize,
 }
@@ -96,8 +96,18 @@ pub(super) fn over_back_in(event: &MouseEvent, (x, y): (u16, u16)) -> bool {
 impl Spotify {
     /// Notes where the user is, before going somewhere that goes back.
     pub(super) fn remember(&mut self) {
-        let screen = &mut self.screen;
-        screen.past.push(Spot {
+        let spot = self.spot();
+        let past = &mut self.screen.past;
+        past.push(spot);
+        if past.len() > DEEPEST {
+            past.remove(0);
+        }
+    }
+
+    /// Where the user is.
+    pub(super) fn spot(&self) -> Spot {
+        let screen = &self.screen;
+        Spot {
             view: screen.view,
             mode: screen.mode.clone(),
             trail: screen.trail.clone(),
@@ -106,9 +116,6 @@ impl Spotify {
             pages: screen.pages.clone(),
             page_top: screen.page_top,
             picked: screen.picked,
-        });
-        if screen.past.len() > DEEPEST {
-            screen.past.remove(0);
         }
     }
 
