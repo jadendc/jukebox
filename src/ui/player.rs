@@ -475,7 +475,7 @@ impl Spotify {
             return;
         }
         // Clicks left of the player are on the cover.
-        let Some(column) = event.x.checked_sub(indent(self.size.0)) else {
+        let Some(column) = event.x.checked_sub(indent(self.body().0)) else {
             let cover = rows.title..rows.title + cover::COLUMNS / 2;
             if event.x >= 3 && cover.contains(&event.y) {
                 self.playing_menu(true);
@@ -498,7 +498,7 @@ impl Spotify {
         };
         if event.y >= self.controls_end(self.body()) {
         } else if event.y == rows.buttons {
-            match clicked(&buttons(self.size.0, playback.playing), column) {
+            match clicked(&buttons(self.body().0, playback.playing), column) {
                 Some("l") => self.player_key("l"),
                 Some(command) => self.command(command),
                 None => {}
@@ -614,8 +614,9 @@ impl Spotify {
         let Some(now) = &self.report.playback else {
             return false;
         };
-        let left = indent(self.size.0) + 3;
-        let marks = after(left, &now.title, self.size.0, self.liked());
+        let pane = self.body().0;
+        let left = indent(pane) + 3;
+        let marks = after(left, &now.title, pane, self.liked());
         let under = event.y == rows(self.body().1).title;
         let Some(key) = clicked(&marks, event.x).filter(|_| under) else {
             return false;

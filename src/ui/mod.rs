@@ -9,13 +9,18 @@ mod back;
 mod chrome;
 mod columns;
 mod edit;
+mod header;
 mod help;
 mod info;
+mod layout;
 mod list;
 mod lyrics;
 mod menu;
 mod nav;
+mod overlay;
+mod pins;
 mod player;
+mod recent;
 mod seek;
 mod settings;
 mod tabs;
@@ -170,6 +175,21 @@ struct Screen {
     /// The same for a progress bar.
     #[serde(default)]
     scrub: Option<seek::Scrub>,
+    /// Whether the lyrics are over the views.
+    #[serde(default)]
+    lyrics_open: bool,
+    /// The first line that the overlay shows of lyrics without times.
+    #[serde(default)]
+    lyrics_top: usize,
+    /// The end time shows how long is left.
+    #[serde(default)]
+    remaining: bool,
+    /// The volume from before it was muted here.
+    #[serde(default)]
+    unmuted: Option<u8>,
+    /// The recent search that is selected.
+    #[serde(default)]
+    recent_at: usize,
 }
 
 /// What a file says, so that the program that Rex runs reads it once.
@@ -325,7 +345,7 @@ impl Spotify {
                 let list = format!("list {}", listing.generation);
                 (list, self.list_thumbs(&listing))
             }
-            View::Player => {
+            View::Player if !self.view_hidden() => {
                 let Some(section) = self.section(self.body()) else {
                     return;
                 };
@@ -367,6 +387,7 @@ impl Spotify {
         if view == View::Lyrics {
             self.want_lyrics();
         }
+        self.uncover();
     }
 
     /// Starts a background process.
@@ -564,9 +585,12 @@ impl Spotify {
             Mode::Edit(_) => self.edit_key(event),
             Mode::Filter => self.filter_key(event),
             Mode::Browse | Mode::Search => {
-                let taken = self.tab_key(event)
+                let taken = self.recent_key(event)
+                    || self.tab_key(event)
                     || matches!(self.screen.mode, Mode::Browse)
-                        && (self.view_key(event) || self.held_row_key(event));
+                        && (self.pin_key(event)
+                            || self.view_key(event)
+                            || self.held_row_key(event));
                 if !taken {
                     self.list_key(event);
                 }
@@ -607,14 +631,22 @@ impl Spotify {
             );
             return;
         }
-        // The view gets the rows above the bar, and the bar the rest.
-        let height = frame.height;
-        frame.height -= self.bar_rows((frame.width, height)).saturating_sub(1);
-        self.draw_view(frame);
-        if frame.height < height {
-            frame.ops.retain(|op| op.y < frame.height);
+        // `layout` says who gets what above the bar.
+        let size = (frame.width, frame.height);
+        let areas = self.areas_for(size);
+        if !areas.hidden {
+            (frame.width, frame.height) = areas.view;
+            self.draw_view(frame);
+            if areas.view != size {
+                let (width, height) = areas.view;
+                // By where they start: the marker of a picture is longer than what it takes up.
+                frame.ops.retain(|op| op.y < height && op.x <= width);
+            }
+            (frame.width, frame.height) = size;
         }
-        frame.height = height;
+        if let Some(rect) = areas.overlay {
+            self.draw_overlay(frame, rect);
+        }
         self.draw_now_bar(frame);
     }
 
@@ -725,6 +757,9 @@ impl RexBlock for Spotify {
             View::Lyrics => self.want_lyrics(),
             View::List | View::Info | View::Settings => {}
         }
+        if self.screen.lyrics_open {
+            self.want_lyrics();
+        }
         self.poll();
     }
 
@@ -745,7 +780,7 @@ impl RexBlock for Spotify {
         if self.screen.menu.is_some() {
             return self.menu_key(&event.key);
         }
-        if self.common_key(&event) {
+        if self.overlay_key(&event) || self.common_key(&event) {
             return;
         }
         match self.screen.view {
@@ -793,7 +828,7 @@ impl RexBlock for Spotify {
         self.screen.aim = None;
         // Both, so that each hears that its drag has ended.
         let seeks = self.seek_mouse(&event);
-        if self.volume_mouse(&event) || seeks {
+        if self.volume_mouse(&event) || seeks || self.overlay_mouse(&event) {
             return;
         }
         let right = event.kind == MouseKind::Down && event.button.as_deref() == Some("right");

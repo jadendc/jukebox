@@ -1,6 +1,6 @@
 //! Which rows of a list show, and in what order: sort and filter.
 
-use super::{Mode, Screen, Spotify};
+use super::{pins, Mode, Screen, Spotify};
 use crate::{
     api::{Found, Source},
     state::{Listing, ALL},
@@ -59,7 +59,9 @@ fn pinned(listing: &Listing, row: &Found) -> bool {
 pub(super) fn visible(listing: &Listing, screen: &Screen) -> Vec<usize> {
     let all = 0..listing.rows.len();
     if !screen.reordered() {
-        return all.collect();
+        let mut rows: Vec<usize> = all.collect();
+        pins::arrange(listing, &mut rows);
+        return rows;
     }
     let rows = &listing.rows;
     let (mut top, mut rest): (Vec<usize>, Vec<usize>) =
@@ -84,6 +86,7 @@ pub(super) fn visible(listing: &Listing, screen: &Screen) -> Vec<usize> {
         rest.reverse();
     }
     top.append(&mut rest);
+    pins::arrange(listing, &mut top);
     top
 }
 

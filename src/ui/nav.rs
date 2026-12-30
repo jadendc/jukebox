@@ -72,7 +72,7 @@ impl Spotify {
     /// The column of the button of a list that goes back, at the right of its title.
     pub(super) fn list_back(&self) -> Option<u16> {
         self.screen.returns?;
-        self.size.0.checked_sub(9).filter(|&x| x > 0)
+        self.body().0.checked_sub(9).filter(|&x| x > 0)
     }
 
     pub(super) fn go_back(&mut self) {

@@ -316,6 +316,7 @@ impl Spotify {
         self.forget_note();
         self.remember();
         self.screen.view = View::Settings;
+        self.uncover();
         self.screen.setting = 0;
         self.screen.hex.clear();
         self.screen.restoring = false;
@@ -409,7 +410,7 @@ impl Spotify {
                 let Some(row) = event.y.checked_sub(TOP) else {
                     return;
                 };
-                let (lines, chosen) = self.setting_lines(self.size.0);
+                let (lines, chosen) = self.setting_lines(self.body().0);
                 let at = Self::settings_top(self.body().1, chosen) + usize::from(row);
                 let Some(&(.., clicked)) = lines.get(at).and_then(|line| line.first()) else {
                     return;

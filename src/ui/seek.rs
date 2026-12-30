@@ -53,7 +53,7 @@ impl Spotify {
 
     /// The bar that can be seeked on: the one at the bottom with `foot`, else the player's.
     pub(super) fn seek_bar(&self, foot: bool) -> Option<Bar> {
-        let covered = self.screen.help || self.screen.menu.is_some();
+        let covered = self.screen.help || self.screen.menu.is_some() || self.view_hidden();
         let bar = match self.screen.view {
             _ if foot => self.now_bar_progress(self.size),
             View::Player if !covered => self.player_bar(self.body()),
@@ -77,7 +77,7 @@ impl Spotify {
             return false;
         };
         let (duration, uri) = (playback.duration_ms, playback.uri.clone());
-        let foot = held.unwrap_or_else(|| event.y >= self.body().1);
+        let foot = held.unwrap_or_else(|| event.y >= self.footer_top());
         let held = held.is_some();
         let Some(bar) = self.seek_bar(foot) else {
             return false;

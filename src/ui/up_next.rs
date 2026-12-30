@@ -377,7 +377,7 @@ impl Spotify {
         };
         if y == section.top {
             let taken = 3 + width(&section.heading());
-            let button = self.back_button(self.size.0, taken);
+            let button = self.back_button(self.body().0, taken);
             let back = button.is_some_and(|(from, _)| x >= from);
             self.player_key(if back { "u" } else { "q" });
             return true;

@@ -277,7 +277,8 @@ impl Spotify {
         if !has_tabs || event.kind != MouseKind::Down || event.y != TAB_ROW {
             return false;
         }
-        match clicked(&link_row(self.size.0), event.x) {
+        let pane = self.body().0;
+        match clicked(&link_row(pane), event.x) {
             Some("?") => {
                 self.screen.help = true;
                 self.screen.help_top = 0;
@@ -289,7 +290,7 @@ impl Spotify {
             }
             None => {}
         }
-        match clicked(&tabs(self.size.0).collect::<Vec<_>>(), event.x) {
+        match clicked(&tabs(pane).collect::<Vec<_>>(), event.x) {
             Some("") if self.screen.view != View::Player => {
                 self.screen.trail.clear();
                 self.show(View::Player);
@@ -312,12 +313,6 @@ impl Spotify {
         } else {
             3 + u16::from(quality(playback).is_some())
         }
-    }
-
-    /// The part of the pane above the bar, which is all that a view has.
-    pub(super) fn body(&self) -> (u16, u16) {
-        let bar = self.bar_rows(self.size).saturating_sub(1);
-        (self.size.0, self.size.1 - bar)
     }
 
     /// The address of the small cover in the bar, where it has room for one.
@@ -564,7 +559,7 @@ impl Spotify {
 
     /// Takes a click on the bar, or below it. `false` if it was above.
     pub(super) fn click_now_bar(&mut self, event: &MouseEvent) -> bool {
-        let top = self.body().1;
+        let top = self.footer_top();
         if self.bar_rows(self.size) == 0 || event.y < top {
             return false;
         }

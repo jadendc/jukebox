@@ -5,7 +5,7 @@ use super::menu::marks;
 use super::{
     accent,
     chrome::{credits_on_tabs, TAB_ROW},
-    columns, line,
+    columns, line, recent,
     view::{count, visible},
     wrap, Mode, Spotify, View,
 };
@@ -30,15 +30,20 @@ const COVERS_FROM_LINES: u16 = 8;
 const TEXT_X: u16 = 3 + thumbs::COLUMNS + 1;
 
 impl Spotify {
+    /// The first row of the list, under the header of a playlist where there is one.
+    fn rows_from(&self) -> u16 {
+        ROWS_FROM + self.header_rows()
+    }
+
     /// The lines that the rows may take.
     fn lines(&self) -> u16 {
         // A line is left under the rows, for the credit or to part them from the bar.
-        self.body().1.saturating_sub(ROWS_FROM + 1)
+        self.body().1.saturating_sub(self.rows_from() + 1)
     }
 
     /// The lines of each row: two, with a small cover, where there is room for several.
     pub(super) fn row_height(&self) -> u16 {
-        let roomy = self.size.0 >= COVERS_FROM_WIDTH && self.lines() >= COVERS_FROM_LINES;
+        let roomy = self.body().0 >= COVERS_FROM_WIDTH && self.lines() >= COVERS_FROM_LINES;
         if roomy && !crate::settings::get().compact {
             thumbs::ROWS
         } else {
@@ -85,6 +90,10 @@ impl Spotify {
     /// The addresses of the small covers that the list and the bar under it show.
     pub(super) fn list_thumbs<'a>(&'a self, listing: &'a Listing) -> Vec<&'a str> {
         let mut urls: Vec<&str> = self.bar_thumb().into_iter().collect();
+        if self.view_hidden() {
+            return urls;
+        }
+        urls.extend(self.header_cover(listing));
         if self.row_height() > 1 {
             let rows = visible(listing, &self.screen);
             let page = self.page_of(listing, &rows);
@@ -239,9 +248,16 @@ impl Spotify {
                 }
             }
         }
+        let rows_from = self.rows_from();
+        if rows_from > ROWS_FROM {
+            self.draw_header(frame, &listing, ROWS_FROM);
+        }
+        if listing.source.is_none() {
+            self.draw_recent(frame, rows_from);
+        }
         // The tabs stay, to look for another type.
         if search && empty && listing.source.is_some() && !listing.loading {
-            line(frame, 3, ROWS_FROM, "Nothing here.", dim.clone());
+            line(frame, 3, rows_from, "Nothing here.", dim.clone());
         }
 
         if let Some(x) = self.list_back() {
@@ -255,15 +271,16 @@ impl Spotify {
         let playing = self.uri();
         let tall = self.row_height();
         let covers = (tall > 1).then(|| (self.thumbs(), self.marks_pictures()));
-        let mut below = ROWS_FROM;
+        let mut below = rows_from;
         for at in shown {
             let row = below;
             let (own, after) = self.row_lines(&listing, &rows, at);
             below += own + after;
             let found = &listing.rows[rows[at]];
-            let plays = !playing.is_empty() && found.uri == playing;
-            if plays {
-                frame.print_styled(1, row, "▸", Style::plain().fg(accent()));
+            let mark = self.row_mark(found, playing);
+            let plays = mark.is_some();
+            if let Some(mark) = mark {
+                frame.print_styled(1, row, mark, Style::plain().fg(accent()));
             }
             let selects = !typing && at == selected;
             let style = if selects {
@@ -478,9 +495,9 @@ impl Spotify {
                 own + after
             })
             .sum::<u16>()
-            + ROWS_FROM
+            + self.rows_from()
             + 1;
-        let cells = usize::from(self.size.0.saturating_sub(TEXT_X + 1));
+        let cells = usize::from(self.body().0.saturating_sub(TEXT_X + 1));
         let under = columns::two_lines(found, cells).1;
         let Some(at) = under.find(&found.album).filter(|_| !found.album.is_empty()) else {
             return false;
@@ -502,7 +519,7 @@ impl Spotify {
         if self.screen.menu.is_some() || self.screen.help {
             return false;
         }
-        if event.y >= self.body().1 {
+        if event.y >= self.footer_top() {
             self.playing_menu(false);
             return true;
         }
@@ -516,7 +533,7 @@ impl Spotify {
                 let listing = self.listing();
                 let rows = visible(&listing, &self.screen);
                 let page = self.page_of(&listing, &rows);
-                let mut top = ROWS_FROM;
+                let mut top = self.rows_from();
                 let hit = self.screen.list.visible(rows.len(), page).find(|&n| {
                     let (own, after) = self.row_lines(&listing, &rows, n);
                     let hit = (top..top + own).contains(&left.y);
@@ -546,10 +563,14 @@ impl Spotify {
         if event.kind == MouseKind::Down && back.is_some() {
             return self.back();
         }
+        if self.header_mouse(event) || self.recent_mouse(event) {
+            return;
+        }
+        let rows_from = self.rows_from();
         // `List` counts a line for each row, so says which row the line is of.
         let mut at = event.clone();
-        if at.y >= ROWS_FROM {
-            let mut top = ROWS_FROM;
+        if at.y >= rows_from {
+            let mut top = rows_from;
             let row = self.screen.list.visible(count, page).position(|n| {
                 let (own, after) = self.row_lines(&listing, &rows, n);
                 let hit = (top..top + own).contains(&event.y);
@@ -563,9 +584,12 @@ impl Spotify {
                 }
             }
             // Past the page is no row.
-            at.y = ROWS_FROM + u16::try_from(row.unwrap_or(page)).unwrap_or(0);
+            at.y = rows_from + u16::try_from(row.unwrap_or(page)).unwrap_or(0);
+        } else if at.y >= ROWS_FROM {
+            // A click on the header is on no row.
+            at.y = 0;
         }
-        if self.screen.list.on_mouse(&at, ROWS_FROM, count, page) {
+        if self.screen.list.on_mouse(&at, rows_from, count, page) {
             self.choose();
             return;
         }
@@ -578,6 +602,7 @@ impl Spotify {
     fn submit_search(&mut self) {
         if !self.screen.input.text().trim().is_empty() {
             self.screen.mode = Mode::Browse;
+            recent::keep(self.screen.input.text().trim());
             self.load_search();
         }
     }

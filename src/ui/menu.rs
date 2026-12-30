@@ -371,7 +371,7 @@ impl Spotify {
 
     /// Whether column `x` is of the button of the selected row, which shows where it is one cell.
     pub(super) fn over_row_menu(&self, x: u16) -> bool {
-        x + 2 >= self.size.0 && width(marks(None).1) == 1
+        x + 2 >= self.body().0 && width(marks(None).1) == 1
     }
 }
 

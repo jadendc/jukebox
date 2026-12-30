@@ -238,6 +238,7 @@ impl Spotify {
         self.forget_note();
         self.remember();
         self.screen.view = View::Info;
+        self.uncover();
         self.screen.pages = vec![uri.to_owned()];
         self.screen.page_top = 0;
         self.screen.picked = 0;
@@ -306,7 +307,7 @@ impl Spotify {
         let Some(playback) = self.report.playback.as_ref().filter(|_| rows > 0) else {
             return;
         };
-        let line = y.checked_sub(self.body().1);
+        let line = y.checked_sub(self.footer_top());
         let title = width(&playback.title);
         if super::chrome::slim(self.size) {
             // The title, a dot and the artist, on one line.

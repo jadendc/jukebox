@@ -99,7 +99,7 @@ impl Spotify {
     /// The slider of the bar at the bottom with `foot`, else the player's. `None` where there is
     /// none, such as for a device without a volume.
     pub(super) fn slider(&self, foot: bool) -> Option<Slider> {
-        let covered = self.screen.help || self.screen.menu.is_some();
+        let covered = self.screen.help || self.screen.menu.is_some() || self.view_hidden();
         match self.screen.view {
             _ if foot => self.bar_slider(self.size),
             View::Player if !covered => self.player_slider(self.body()),
@@ -111,7 +111,7 @@ impl Spotify {
     /// event is none of these.
     pub(super) fn volume_mouse(&mut self, event: &MouseEvent) -> bool {
         let dragged = std::mem::take(&mut self.screen.dragging);
-        let in_bar = event.y >= self.body().1;
+        let in_bar = event.y >= self.footer_top();
         let foot = if dragged {
             self.screen.dragging_bar
         } else {
