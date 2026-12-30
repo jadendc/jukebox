@@ -1,6 +1,6 @@
 //! Lists of things to play, and the search box above search results.
 
-use super::chrome::accent_fill;
+use super::chrome::{accent_fill, quiet_fill};
 use super::menu::marks;
 use super::{
     accent,
@@ -9,6 +9,7 @@ use super::{
     feedback::{retry_hint, waiting},
     line,
     nav::{draw_page_header, over_back},
+    scrollbar, table,
     view::{count, visible},
     wrap, Mode, Spotify, View,
 };
@@ -38,7 +39,7 @@ const ROWS_FROM: u16 = 5;
 const COVERS_FROM_WIDTH: u16 = 60;
 const COVERS_FROM_LINES: u16 = 8;
 /// Where the text of such a row starts, after the cover and a space.
-const TEXT_X: u16 = 3 + thumbs::COLUMNS + 1;
+pub(super) const TEXT_X: u16 = 3 + thumbs::COLUMNS + 1;
 
 impl Spotify {
     /// The first row of the list, under the header of a playlist where there is one.
@@ -47,7 +48,7 @@ impl Spotify {
     }
 
     /// The lines that the rows may take.
-    fn lines(&self) -> u16 {
+    pub(super) fn lines(&self) -> u16 {
         // A line is left under the rows, for the credit or to part them from the bar.
         self.body().1.saturating_sub(self.rows_from() + 1)
     }
@@ -55,8 +56,7 @@ impl Spotify {
     /// The lines of each row: two, with a small cover, where there is room for several.
     pub(super) fn row_height(&self) -> u16 {
         let roomy = self.body().0 >= COVERS_FROM_WIDTH && self.lines() >= COVERS_FROM_LINES;
-        let now = crate::settings::get();
-        if roomy && !now.compact && !now.low_power {
+        if roomy && !crate::settings::get().one_line() {
             thumbs::ROWS
         } else {
             1
@@ -184,7 +184,20 @@ impl Spotify {
         under_style: Option<Style>,
     ) {
         let cells = usize::from(frame.width.saturating_sub(TEXT_X + 1));
-        let (title, under) = columns::two_lines(found, cells);
+        let lines = columns::two_lines(found, cells);
+        let styles = (title_style, under_style);
+        Self::draw_covered(frame, y, found, (thumbs, pictures), lines, styles);
+    }
+
+    /// Draws the two lines of a row beside its cover.
+    pub(super) fn draw_covered(
+        frame: &mut Frame,
+        y: u16,
+        found: &Found,
+        (thumbs, pictures): (&Thumbs, bool),
+        (title, under): (String, String),
+        (title_style, under_style): (Option<Style>, Option<Style>),
+    ) {
         let dim = Style::plain().dim();
         frame.print_styled(TEXT_X, y, title, title_style.unwrap_or_default());
         let under_style = under_style.unwrap_or_else(|| dim.clone());
@@ -383,8 +396,11 @@ impl Spotify {
         let playing = self.uri();
         let tall = self.row_height();
         let covers = (tall > 1).then(|| (self.thumbs(), self.marks_pictures()));
+        let plan = table::on().then(|| self.plan(&listing, frame.width));
+        let scrolls = plan.is_some() && rows.len() > page;
+        let end = frame.width - u16::from(scrolls);
         let mut below = rows_from;
-        for at in shown {
+        for at in shown.clone() {
             let row = below;
             let (own, after) = self.row_lines(&listing, &rows, at);
             below += own + after;
@@ -410,7 +426,8 @@ impl Spotify {
                 frame.print_styled(2, row, mark, Style::plain().fg(accent()));
             }
             let selects = !typing && at == selected && self.screen.shelf.is_none();
-            let style = if selects {
+            // A bar shows the selection where there are columns.
+            let style = if selects && plan.is_none() {
                 Some(accent_fill())
             } else {
                 plays.then(|| Style::plain().fg(accent()))
@@ -421,15 +438,44 @@ impl Spotify {
                 frame.print_styled(x, row, "⋯", Style::plain().fg(accent()));
             }
             let cover = covers.as_ref().filter(|_| !found.kind.is_empty());
+            let plan = plan
+                .as_ref()
+                .filter(|_| !matches!(found.kind.as_str(), "" | "device"));
             if let Some((thumbs, pictures)) = cover {
                 // Only the selection colors the second line.
                 let under = style.clone().filter(|_| selects);
-                Self::draw_song(frame, row, found, (thumbs, *pictures), style, under);
+                let covers = (&**thumbs, *pictures);
+                if let Some(plan) = plan {
+                    let room = usize::from(frame.width.saturating_sub(TEXT_X + 1));
+                    let who = truncate(&table::who(found), plan[0].2.min(room));
+                    let lines = (table::text(plan, found), who);
+                    Self::draw_covered(frame, row, found, covers, lines, (style, under));
+                } else {
+                    Self::draw_song(frame, row, found, covers, style, under);
+                }
             } else {
-                let text = columns::row(found, frame.width);
+                let text = plan.map_or_else(
+                    || columns::row(found, frame.width),
+                    |plan| table::text(plan, found),
+                );
                 let style = style.unwrap_or_default();
                 frame.print_styled(3, row, truncate(&text, cells), style);
             }
+            if table::on() && (selects || plays) {
+                let fill = if selects {
+                    accent_fill()
+                } else {
+                    quiet_fill().fg(accent())
+                };
+                // Without the empty line that may be the row's own.
+                for y in row..row + tall.min(own - top) {
+                    table::bar(frame, y, &fill, selects, cover.is_some(), end);
+                }
+            }
+        }
+        if scrolls {
+            let area = (rows_from, self.lines());
+            scrollbar::draw(frame, area, shown.start, shown.len(), rows.len());
         }
 
         // Where the row of the tabs has no room to say it.
@@ -442,6 +488,13 @@ impl Spotify {
                 dim,
             );
         }
+    }
+
+    /// The columns of the rows of `listing`, in a view this wide.
+    pub(super) fn plan(&self, listing: &Listing, pane: u16) -> table::Plan {
+        let two = self.row_height() > 1;
+        let room = pane.saturating_sub(if two { TEXT_X } else { 3 } + 1);
+        table::plan(usize::from(room), two, listing.rows.iter())
     }
 
     /// The keys that work here.
@@ -666,16 +719,25 @@ impl Spotify {
         if self.row_height() < 2 || !found.album_uri.starts_with("spotify:album:") {
             return false;
         }
-        // Only the second line of a row has it.
-        let second = top + u16::from(self.is_top(listing, rows, n)) + 1;
-        let cells = usize::from(self.body().0.saturating_sub(TEXT_X + 1));
-        let under = columns::two_lines(found, cells).1;
-        let Some(at) = under.find(&found.album).filter(|_| !found.album.is_empty()) else {
-            return false;
+        // Where the album is: in its column of the first line, or else in the second line.
+        let first = top + u16::from(self.is_top(listing, rows, n));
+        let (line, from, room) = if table::on() {
+            let plan = self.plan(listing, self.body().0);
+            let Some(&(_, from, room)) = plan.iter().find(|one| one.0 == table::Col::Album) else {
+                return false;
+            };
+            (first, from, room)
+        } else {
+            let cells = usize::from(self.body().0.saturating_sub(TEXT_X + 1));
+            let under = columns::two_lines(found, cells).1;
+            let Some(at) = under.find(&found.album) else {
+                return false;
+            };
+            (first + 1, width(&under[..at]), usize::MAX)
         };
-        let from = usize::from(TEXT_X) + width(&under[..at]);
-        let over = (from..from + width(&found.album)).contains(&usize::from(event.x));
-        if event.y != second || !over {
+        let from = usize::from(TEXT_X) + from;
+        let over = (from..from + width(&found.album).min(room)).contains(&usize::from(event.x));
+        if event.y != line || found.album.is_empty() || !over {
             return false;
         }
         self.open_from(Source::Album {
@@ -731,6 +793,20 @@ impl Spotify {
             return;
         }
         let rows_from = self.rows_from();
+        let area = (rows_from, self.lines());
+        if let Some(first) = self.scrollbar_mouse(event, self.body().0, area, page, count) {
+            // A new one, so that the row comes to the top: `List` only scrolls after its selection.
+            self.screen.list = List::default();
+            self.screen.list.selected = first + page - 1;
+            self.screen.list.settle(count, page);
+            // At the end the last row is selected, which asks for more.
+            self.screen.list.selected = if first + page >= count {
+                count - 1
+            } else {
+                first
+            };
+            return self.load_more(&listing);
+        }
         // `List` counts a line for each row, so says which row the line is of.
         let mut at = event.clone();
         if at.y >= rows_from {

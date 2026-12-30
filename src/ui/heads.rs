@@ -1,7 +1,7 @@
 //! The names of the columns above a list of songs or albums. A click sorts by one, the next turns
 //! it round, and the third shows the list as it was.
 
-use super::{columns, view::Sort, Spotify};
+use super::{columns, table, view::Sort, Spotify};
 use crate::{api::Source, state::Listing};
 use rexkit_block::{
     widgets::{width, List},
@@ -12,23 +12,41 @@ impl Spotify {
     /// The names that go above the rows of `listing`, each with its column, on a pane this wide.
     /// None where they would be in the way or there is nothing to sort.
     fn heads(&self, listing: &Listing, pane: u16) -> Vec<(u16, &'static str, Sort)> {
-        let sorts = !matches!(
+        let table = table::on();
+        // The queue has names over its columns too, but can't be sorted.
+        let queue = listing.source == Some(Source::Queue);
+        let named = !matches!(
             listing.source,
             None | Some(
-                Source::Search { .. }
-                    | Source::Library
-                    | Source::Queue
-                    | Source::Devices
-                    | Source::AddTo { .. }
+                Source::Search { .. } | Source::Library | Source::Devices | Source::AddTo { .. }
             )
-        );
+        ) && (table || !queue);
         let songs = listing
             .rows
             .iter()
             .any(|row| matches!(row.kind.as_str(), "song" | "episode" | "album"));
         // The chips of the library take the line that the names would.
-        if !sorts || !songs || pane < columns::MEDIUM || self.chipped() {
+        let least = if table {
+            columns::NARROW
+        } else {
+            columns::MEDIUM
+        };
+        if !named || !songs || pane < least || self.chipped() {
             return Vec::new();
+        }
+        if table {
+            let x = if self.row_height() > 1 {
+                super::list::TEXT_X
+            } else {
+                3
+            };
+            let mut heads = table::heads(&self.plan(listing, pane), x);
+            if queue {
+                for head in &mut heads {
+                    head.2 = Sort::List;
+                }
+            }
+            return heads;
         }
         let dated = listing.rows.iter().any(|row| !row.added.is_empty());
         columns::heads(pane, self.row_height() > 1, dated)
@@ -57,7 +75,7 @@ impl Spotify {
             return false;
         }
         for (x, name, sort) in heads {
-            let on = self.screen.sort == sort;
+            let on = sort != Sort::List && self.screen.sort == sort;
             let arrow = match (on, self.screen.reverse) {
                 (false, _) => "",
                 (true, false) => " ↑",
@@ -90,7 +108,10 @@ impl Spotify {
             return false;
         }
         // Its arrow and a space after it count too.
-        let hit = heads.into_iter().find(|&(x, name, _)| {
+        let hit = heads.into_iter().find(|&(x, name, sort)| {
+            if sort == Sort::List {
+                return false;
+            }
             let end = usize::from(x) + width(name) + 2;
             (usize::from(x)..end).contains(&usize::from(event.x))
         });

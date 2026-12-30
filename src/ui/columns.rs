@@ -22,14 +22,14 @@ const YEAR: usize = 4;
 const TIME: usize = 7;
 
 /// `text` cut or filled to `cells` as a terminal shows them.
-fn pad(text: &str, cells: usize) -> String {
+pub(super) fn pad(text: &str, cells: usize) -> String {
     let mut out = truncate(text, cells);
     let room = cells.saturating_sub(width(&out));
     out.extend(std::iter::repeat_n(' ', room));
     out
 }
 
-fn time(ms: u64) -> String {
+pub(super) fn time(ms: u64) -> String {
     let seconds = ms / 1000;
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     match (ms, hours) {

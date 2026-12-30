@@ -239,6 +239,11 @@ impl Settings {
         color(&self.accent).is_some()
     }
 
+    /// Whether each row of songs takes one line, without a cover.
+    pub(crate) fn one_line(&self) -> bool {
+        self.compact || self.low_power || self.layout == Layout::Compact
+    }
+
     pub(crate) const fn theme(&self) -> Theme {
         self.theme
     }
