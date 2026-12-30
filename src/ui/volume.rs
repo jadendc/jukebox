@@ -26,8 +26,6 @@ pub(super) struct Slider {
     pub(super) y: u16,
     /// The cells of its bar. 0 where only the number fits.
     pub(super) cells: u16,
-    /// Whether the number follows the bar.
-    pub(super) percent: bool,
     pub(super) volume: u8,
 }
 
@@ -52,10 +50,8 @@ impl Slider {
         if self.cells == 0 {
             // At most "100%".
             u16::try_from(self.number().len()).unwrap_or(4)
-        } else if self.percent {
-            self.cells + AROUND
         } else {
-            self.cells + 2
+            self.cells + AROUND
         }
     }
 
@@ -94,9 +90,7 @@ impl Slider {
         } else {
             spans.push(rest);
         }
-        if self.percent {
-            spans.push(Span::styled(format!(" {:>4}", self.number()), dim));
-        }
+        spans.push(Span::styled(format!(" {:>4}", self.number()), dim));
         frame.print(self.x, self.y, spans);
     }
 }
@@ -218,7 +212,6 @@ mod tests {
             x: 0,
             y: 0,
             cells: 0,
-            percent: true,
             volume: 0,
         })
     }
@@ -230,7 +223,6 @@ mod tests {
                 x: 3,
                 y: 1,
                 cells,
-                percent: true,
                 volume: 0,
             };
             for cell in 0..cells {
@@ -251,7 +243,6 @@ mod tests {
             x: 1,
             y: 1,
             cells,
-            percent: true,
             volume,
         }
         .draw(&mut frame);

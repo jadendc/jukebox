@@ -35,19 +35,18 @@ pub(super) const BAR_TEXT: u16 = 3 + cover::TINY + 1;
 const BAR_NAMES: u16 = 12;
 /// The words at the right of the bar, each with the player's key that does the same.
 const EXTRAS: [(&str, &str); 3] = [("lyrics", "l"), ("queue", "q"), ("devices", "d")];
-/// What shows at the right, the fullest first: which of the words, then the cells of the volume
-/// and whether it has its number.
-const RIGHT: [(&[usize], u16, bool); 10] = [
-    (&[0, 1, 2], 10, true),
-    (&[0, 1, 2], 8, true),
-    (&[0, 1, 2], 5, false),
-    (&[1, 2], 8, true),
-    (&[1, 2], 5, false),
-    (&[1], 5, false),
-    (&[], 10, true),
-    (&[], 5, true),
-    (&[], 5, false),
-    (&[], 0, true),
+/// What shows at the right, the fullest first: which of the words, then the cells of the volume.
+/// The number always follows them, as a small step doesn't show on the bar.
+const RIGHT: [(&[usize], u16); 9] = [
+    (&[0, 1, 2], 10),
+    (&[0, 1, 2], 8),
+    (&[0, 1, 2], 5),
+    (&[1, 2], 8),
+    (&[1, 2], 5),
+    (&[1], 5),
+    (&[], 10),
+    (&[], 5),
+    (&[], 0),
 ];
 /// Each tab: its name, its name in a narrow pane, and the player's key that does the same. The
 /// player itself has none.
@@ -340,12 +339,11 @@ impl Spotify {
         let from = bar.x + bar.cells + 1 + u16::try_from(time).unwrap_or(0) + 2;
         let edge = size.0.saturating_sub(1);
         let volume = playback.and_then(|now| now.volume);
-        for (words, cells, percent) in RIGHT {
+        for (words, cells) in RIGHT {
             let mut slider = volume.map(|volume| Slider {
                 x: 0,
                 y: bar.y,
                 cells,
-                percent,
                 volume,
             });
             let named = words.iter().map(|&at| EXTRAS[at]);

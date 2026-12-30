@@ -138,6 +138,12 @@ impl Spotify {
             Player::App => "Spotify app",
             Player::Soloist => "Soloist",
         };
+        // What the pane was opened with counts over the setting.
+        let overridden: Vec<&str> = match self.screen.player {
+            Some(Player::App) => vec!["But this pane was opened with the Spotify app."],
+            Some(Player::Soloist) => vec!["But this pane was opened with Soloist."],
+            None => Vec::new(),
+        };
         let loudness = if now.normalize.is_empty() {
             "auto"
         } else {
@@ -183,7 +189,7 @@ impl Spotify {
             row(Key::Pictures, "Pictures", switch(cover::pictures()), &["Real pictures where Rex can show them."]),
             heading("Playing"),
             row(Key::Step, "Volume step", format!("{}%", now.volume_step()), &[]),
-            row(Key::Player, "Plays on", player, &[]),
+            row(Key::Player, "Plays on", player, &overridden),
             row(Key::Loudness, "Soloist loudness", loudness, &["From the next Soloist start."]),
             row(
                 Key::Sleep,
@@ -461,7 +467,7 @@ pub(super) fn adapt(frame: &mut Frame) {
 mod tests {
     use super::*;
     use crate::{api::Playback, lyrics, state::Report, testing};
-    use rexkit_block::RexBlock;
+    use rexkit_block::{MouseKind, RexBlock};
 
     fn pane() -> Spotify {
         let mut pane = testing::pane();
@@ -679,5 +685,178 @@ mod tests {
         let shown = frame(&pane);
         assert!(testing::screen(&pane).contains("Restore defaults"));
         assert!(shown.ops.iter().all(|op| op.y < 12));
+    }
+
+    /// One event as Rex has it done: by a new process, which reads everything anew.
+    fn process<T: Send + 'static>(
+        state: &mut Option<serde_json::Value>,
+        columns: u16,
+        event: impl FnOnce(&mut Spotify) -> T + Send + 'static,
+    ) -> T {
+        let kept = state.clone();
+        let (saved, result) = testing::elsewhere(move || {
+            let mut pane = Spotify::load();
+            pane.on_init(kept.or_else(|| Some(serde_json::json!({}))));
+            pane.on_resize(columns, 60);
+            let result = event(&mut pane);
+            (pane.save_state(), result)
+        })
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        *state = saved.or_else(|| state.take());
+        result
+    }
+
+    /// Presses enter on the setting `label` until `done`, on the page.
+    fn set(label: &'static str, done: fn(&settings::Settings) -> bool) {
+        process(&mut None, 80, move |pane| {
+            press(pane, &[","]);
+            choose(pane, label);
+            for _ in 0..12 {
+                if done(&settings::get()) {
+                    break;
+                }
+                press(pane, &["Enter"]);
+            }
+            assert!(done(&settings::get()), "{label}");
+        });
+    }
+
+    /// The frame of a new process, after `keys`.
+    fn shown(columns: u16, keys: &'static [&'static str]) -> String {
+        process(&mut None, columns, move |pane| {
+            press(pane, keys);
+            let mut frame = Frame::new(columns, 60);
+            pane.render(&mut frame);
+            serde_json::to_string(&frame.ops).unwrap_or_default()
+        })
+    }
+
+    fn playing() {
+        drop(pane());
+    }
+
+    #[test]
+    fn a_step_of_one_percent_moves_both_sliders_by_one() {
+        playing();
+        set("Volume step", |now| now.volume_step() == 1);
+        let mut volume: i8 = 50;
+        let now = || Report::load().playback.and_then(|now| now.volume);
+        for (view, columns) in [("w", 80), ("w", 100), ("b", 60), ("b", 80), ("b", 120)] {
+            let mut state = None;
+            if view == "b" {
+                process(&mut state, columns, |pane| press(pane, &["b"]));
+            }
+            if view == "w" {
+                for (key, by) in [("+", 1), ("Up", 1), ("-", -1), ("Down", -1), ("+", 1)] {
+                    process(&mut state, columns, move |pane| press(pane, &[key]));
+                    volume += by;
+                    assert_eq!(now(), Some(volume.unsigned_abs()), "{key} {columns}");
+                }
+            }
+            for (kind, by) in [(MouseKind::ScrollUp, 1), (MouseKind::ScrollUp, 1)] {
+                let drawn = process(&mut state, columns, move |pane| {
+                    let slider = pane.slider(pane.size);
+                    assert!(slider.is_some(), "a slider");
+                    if let Some(slider) = slider {
+                        pane.on_mouse(testing::mouse(kind, slider.x, slider.y));
+                    }
+                    testing::screen_of(pane, columns, 60)
+                });
+                volume += by;
+                assert_eq!(now(), Some(volume.unsigned_abs()), "{view} {columns}");
+                assert!(
+                    drawn.contains(&format!("{volume}%")),
+                    "{view} {columns} {drawn}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_looks_take_effect_in_processes_started_after() {
+        playing();
+        let before = shown(100, &[]);
+        assert!(
+            before.contains("▮▮") && before.contains(r#""dim":true"#) && before.contains("#f5a623")
+        );
+        set("Accent color", |now| now.accent() != settings::ACCENT);
+        assert!(!shown(100, &[]).contains("#f5a623"));
+        process(&mut None, 80, |pane| {
+            press(pane, &[","]);
+            choose(pane, "Custom color");
+            pane.on_paste("#123456");
+        });
+        assert!(shown(100, &[]).contains("#123456"));
+        set("High contrast", |now| now.high_contrast);
+        assert!(!shown(100, &[]).contains(r#""dim":true"#));
+        set("Words on buttons", |now| now.labels);
+        assert!(shown(100, &[]).contains("pause"));
+        set("Plain symbols", |now| now.plain);
+        assert!(!shown(100, &[]).contains('▮'));
+        set("Compact rows", |now| now.compact);
+        assert_eq!(process(&mut None, 100, |pane| pane.row_height()), 1);
+        set("Pictures", |now| now.pictures_off);
+        assert!(!process(&mut None, 80, |_| crate::cover::pictures()));
+    }
+
+    #[test]
+    fn playing_settings_take_effect_in_processes_started_after() {
+        playing();
+        set("Plays on", |now| now.player == Player::Soloist);
+        let started = process(&mut None, 80, |pane| {
+            pane.start_playing(&["songs", "spotify:track:t"]);
+            testing::started()
+        });
+        assert_eq!(started[0][0], crate::background::HERE);
+        set("Soloist loudness", |now| now.normalize == "loud");
+        let level = process(&mut None, 80, |_| settings::get().normalize.clone());
+        assert_eq!(level, "loud");
+        process(&mut None, 80, |pane| {
+            press(pane, &[","]);
+            choose(pane, "Sleep timer");
+            press(pane, &["Enter"]);
+        });
+        assert!(process(&mut None, 80, |_| sleep::minutes_left(now_ms())).is_some());
+        process(&mut None, 80, |pane| {
+            press(pane, &[","]);
+            choose(pane, "Restore defaults");
+            press(pane, &["Enter"]);
+        });
+        // The first press only asks, and its pane remembers that.
+        let mut state = None;
+        for _ in 0..2 {
+            process(&mut state, 80, |pane| {
+                if pane.screen.view != View::Settings {
+                    press(pane, &[","]);
+                    choose(pane, "Restore defaults");
+                }
+                press(pane, &["Enter"]);
+            });
+        }
+        assert_eq!(*settings::get(), settings::Settings::default());
+    }
+
+    #[test]
+    fn outside_services_are_asked_only_once_switched_on() {
+        playing();
+        assert!(!process(&mut None, 80, |_| lyrics::enabled()));
+        set("Lyrics (LRCLIB)", |now| now.lyrics);
+        assert!(process(&mut None, 80, |_| lyrics::enabled()));
+        set("MusicBrainz", |now| now.musicbrainz);
+        set("Wikipedia", |now| now.wikipedia);
+        let both = process(&mut None, 80, |_| {
+            let now = settings::get();
+            (now.musicbrainz, now.wikipedia)
+        });
+        assert_eq!(both, (true, true));
+    }
+
+    #[test]
+    fn says_when_the_pane_was_opened_with_a_player_of_its_own() {
+        let mut pane = pane();
+        pane.on_options(serde_json::json!({ "player": "app" }));
+        press(&mut pane, &[","]);
+        assert!(testing::screen_of(&pane, 80, 60).contains("this pane was opened with"));
     }
 }

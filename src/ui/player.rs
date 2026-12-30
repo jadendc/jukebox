@@ -544,7 +544,6 @@ impl Spotify {
             x,
             y,
             cells: volume::cells(room),
-            percent: true,
             volume: playback.volume?,
         };
         (y < self.controls_end(size) && slider.width() <= room).then_some(slider)

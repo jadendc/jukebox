@@ -145,7 +145,12 @@ pub(crate) const fn mouse(kind: MouseKind, x: u16, y: u16) -> MouseEvent {
 
 /// The text that the pane draws at 80 by 24, a line for each thing printed.
 pub(crate) fn screen(pane: &Spotify) -> String {
-    let mut frame = Frame::new(80, 24);
+    screen_of(pane, 80, 24)
+}
+
+/// The same for a pane of another size.
+pub(crate) fn screen_of(pane: &Spotify, columns: u16, rows: u16) -> String {
+    let mut frame = Frame::new(columns, rows);
     pane.render(&mut frame);
     let line = |op: &rexkit_block::DrawOp| op.spans.iter().map(|span| span.text.as_str()).collect();
     let lines: Vec<String> = frame.ops.iter().map(line).collect();
