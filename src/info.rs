@@ -18,15 +18,28 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::time::Duration;
+use std::{cell::RefCell, time::Duration};
 
 const MUSICBRAINZ: &str = "https://musicbrainz.org/ws/2";
 const WIKIDATA: &str = "https://www.wikidata.org/w/api.php";
 pub(crate) const WIKIPEDIA: &str = "https://en.wikipedia.org/";
-/// Names the app and its version, as `MusicBrainz` and Wikimedia ask, and nothing of the user.
-const AGENT: &str = concat!("rexkit-jukebox/", env!("CARGO_PKG_VERSION"));
+/// Names the app, its version and where the project is, as `MusicBrainz` and Wikimedia ask, and
+/// nothing of the user.
+const AGENT: &str = concat!(
+    "rexkit-jukebox/",
+    env!("CARGO_PKG_VERSION"),
+    " ( ",
+    env!("CARGO_PKG_REPOSITORY"),
+    " )"
+);
 /// `MusicBrainz` allows one request a second.
 const GAP_MS: u64 = 1100;
+/// How often a busy `MusicBrainz` is asked again, and the longest wait before that.
+const TRIES: u32 = 4;
+const LONGEST_MS: u64 = 16_000;
+/// What shows while it is asked again, and once that is given up.
+const RETRYING: &str = "MusicBrainz is busy, retrying…";
+pub(crate) const BUSY: &str = "MusicBrainz is busy.";
 /// The most pages kept.
 const KEPT: usize = 30;
 /// The most characters of a biography.
@@ -109,8 +122,26 @@ pub(crate) fn may_ask() -> (bool, bool) {
     )
 }
 
+thread_local! {
+    /// The page that this process gets, to say on it that it has to wait.
+    static FETCHING: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// Says on the page that shows meanwhile that it takes longer.
+fn say_retrying() {
+    let uri = FETCHING.with_borrow(Clone::clone);
+    let mut page = load(&uri).unwrap_or_else(|| Info {
+        uri: uri.clone(),
+        ..Info::default()
+    });
+    page.whole = false;
+    RETRYING.clone_into(&mut page.problem);
+    keep(&page);
+}
+
 /// Gets the page of a song or artist. Runs in the background.
 pub(crate) fn fetch(uri: &str) {
+    FETCHING.set(uri.to_owned());
     let mut info = Info {
         uri: uri.to_owned(),
         asked: may_ask(),
@@ -141,36 +172,83 @@ fn list(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 
+/// Why a host gave no answer.
+#[derive(Debug, PartialEq, Eq)]
+enum Failed {
+    /// It asks to be tried later, after so many seconds if it says.
+    Busy(Option<u64>),
+    Other(String),
+}
+
 /// Asks a host outside Spotify. `None` when it has no such thing.
-fn outside(url: &str) -> Result<Option<Value>, String> {
+fn ask(url: &str) -> Result<Option<Value>, Failed> {
     let host = url.split('/').nth(2).unwrap_or_default();
-    let agent = api::agent()?;
+    let agent = api::agent().map_err(Failed::Other)?;
     let request = agent.get(url).set("User-Agent", AGENT);
     match request.call() {
         Ok(response) => response
             .into_json()
             .map(Some)
-            .map_err(|_| format!("{host}: unreadable answer.")),
+            .map_err(|_| Failed::Other(format!("{host}: unreadable answer."))),
         Err(ureq::Error::Status(404, _)) => Ok(None),
-        Err(ureq::Error::Status(status, _)) => Err(format!("{host}: HTTP {status}.")),
-        Err(_) => Err(format!("Can't reach {host}.")),
+        Err(ureq::Error::Status(429 | 503, response)) => {
+            let after = response.header("Retry-After");
+            Err(Failed::Busy(after.and_then(|text| text.parse().ok())))
+        }
+        Err(ureq::Error::Status(status, _)) => {
+            Err(Failed::Other(format!("{host}: HTTP {status}.")))
+        }
+        Err(_) => Err(Failed::Other(format!("Can't reach {host}."))),
     }
 }
 
-/// Asks `MusicBrainz`, no sooner after the last time than it allows, whichever process that was.
+/// The same for the hosts that have no rate of their own to keep to.
+fn outside(url: &str) -> Result<Option<Value>, String> {
+    ask(url).map_err(|failed| match failed {
+        Failed::Busy(_) => {
+            let host = url.split('/').nth(2).unwrap_or_default();
+            format!("{host} is busy.")
+        }
+        Failed::Other(why) => why,
+    })
+}
+
+/// Asks `MusicBrainz`. Whichever process it is, only one asks at a time, and no sooner after the
+/// one before than is allowed. While it is busy, it is asked again after longer and longer.
 fn musicbrainz(path: &str) -> Result<Option<Value>, String> {
-    {
-        let _lock = Lock::brief("musicbrainz.lock");
-        let stamp = store::path("musicbrainz.json");
-        let last: u64 = store::read(&stamp).unwrap_or_default();
-        let wait = (last + GAP_MS).saturating_sub(now_ms()).min(GAP_MS);
+    let and = if path.contains('?') { '&' } else { '?' };
+    let url = format!("{MUSICBRAINZ}/{path}{and}fmt=json");
+    let stamp = store::path("musicbrainz.json");
+    let (stale, step) = (Duration::from_secs(40), Duration::from_millis(100));
+    for again in 0..TRIES {
+        // Held over the request, so that no other one goes out beside it.
+        let Some(_turn) = Lock::take("musicbrainz.lock", stale, 600, step) else {
+            break;
+        };
+        // No request before this.
+        let from: u64 = store::read(&stamp).unwrap_or_default();
+        let wait = from.saturating_sub(now_ms()).min(LONGEST_MS);
         if wait > 0 {
             sys::sleep(Duration::from_millis(wait));
         }
-        let _ = store::write(&stamp, &now_ms());
+        let answer = ask(&url);
+        let gap = match &answer {
+            Err(Failed::Busy(after)) => {
+                let asked = after.map_or(0, |seconds| seconds.saturating_mul(1000));
+                (GAP_MS << (again + 1)).max(asked)
+            }
+            _ => GAP_MS,
+        };
+        let _ = store::write(&stamp, &now_ms().saturating_add(gap));
+        match answer {
+            Ok(found) => return Ok(found),
+            Err(Failed::Other(why)) => return Err(why),
+            // Asked to stay away for long.
+            Err(Failed::Busy(_)) if gap > LONGEST_MS => break,
+            Err(Failed::Busy(_)) => say_retrying(),
+        }
     }
-    let and = if path.contains('?') { '&' } else { '?' };
-    outside(&format!("{MUSICBRAINZ}/{path}{and}fmt=json"))
+    Err(BUSY.to_owned())
 }
 
 /// Only letters and digits, to compare names by.
@@ -679,15 +757,59 @@ mod tests {
     }
 
     #[test]
+    fn asks_again_while_busy_and_waits_as_long_as_told() {
+        testing::login();
+        FETCHING.set(TRACK.to_owned());
+        testing::reply_with(503, &["Retry-After: 3"], "");
+        testing::reply(429, "");
+        testing::reply(200, r#"{"id":"x"}"#);
+        let found = musicbrainz("artist/x");
+        assert!(found.is_ok_and(|found| found.is_some()));
+        assert_eq!(testing::requests().len(), 3);
+        // The page said so meanwhile.
+        assert_eq!(load(TRACK).unwrap_or_default().problem, RETRYING);
+        // Given up after some tries, and at once when told to stay away long.
+        for _ in 0..TRIES {
+            testing::reply(503, "");
+        }
+        assert_eq!(musicbrainz("artist/x"), Err(BUSY.to_owned()));
+        assert_eq!(testing::requests().len(), 3 + 4);
+        testing::reply_with(503, &["Retry-After: 120"], "");
+        assert_eq!(musicbrainz("artist/x"), Err(BUSY.to_owned()));
+        assert_eq!(testing::requests().len(), 8);
+        // The next process keeps away too.
+        let from: u64 = store::read(&store::path("musicbrainz.json")).unwrap_or_default();
+        assert!(from > now_ms() + 60_000);
+        assert!(AGENT.ends_with("( https://github.com/ZBGC/rexkit-examples )"));
+    }
+
+    #[test]
+    fn only_one_process_asks_at_a_time() {
+        testing::login();
+        let held = Lock::brief("musicbrainz.lock");
+        let other = testing::elsewhere(|| {
+            testing::reply(200, "{}");
+            let done = musicbrainz("artist/x").is_ok();
+            (done, testing::requests().len())
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!other.is_finished());
+        drop(held);
+        assert_eq!(other.join().unwrap_or_default(), (true, 1));
+    }
+
+    #[test]
     fn keeps_what_it_got_when_a_host_fails_and_only_so_many_pages() {
         testing::login();
         allow(true, true);
         track("");
-        testing::reply(503, "");
+        for _ in 0..TRIES {
+            testing::reply(503, "");
+        }
         fetch(TRACK);
         let info = load(TRACK).unwrap_or_default();
         assert!(!info.whole);
-        assert_eq!(info.problem, "musicbrainz.org: HTTP 503.");
+        assert_eq!(info.problem, BUSY);
         assert_eq!(value(&info, "Album"), "First");
         // No network at all, and an answer that can't be read.
         fetch(TRACK);

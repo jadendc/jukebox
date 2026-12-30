@@ -52,6 +52,8 @@ fn what(words: &[&str]) -> Option<(String, String)> {
         ["transfer", device] => ("transfer".to_owned(), device),
         ["save", uri] => (format!("save {uri}"), ""),
         ["queue", uri] => (format!("queue {uri}"), ""),
+        // So that opening a page again doesn't ask beside the first.
+        ["info", uri] => (format!("info {uri}"), ""),
         _ => return None,
     };
     Some((slot, key.to_owned()))
@@ -186,6 +188,9 @@ mod tests {
         assert!(claim(&song));
         forget();
         assert!(claim(&song));
+        // Nor is a page asked for twice at once.
+        let page = ["info", "spotify:artist:a"];
+        assert!(claim(&page) && !claim(&page));
     }
 
     #[test]

@@ -132,7 +132,7 @@ A song has its credits, album, release date, track number, length and whether it
 
 Spotify has no credits or biography. With MusicBrainz and Wikipedia turned on in the settings, opening a page asks them, and only then:
 
-- [MusicBrainz](https://musicbrainz.org): for a song, its ISRC, and if that finds nothing its title and first artist; for an artist, the address of their Spotify page. At most one request a second.
+- [MusicBrainz](https://musicbrainz.org): for a song, its ISRC, and if that finds nothing its title and first artist; for an artist, the address of their Spotify page. One request at a time and at most one a second; while it is busy the page says so and asks again (`r` or `retry` later).
 - [Wikidata](https://www.wikidata.org) and [Wikipedia](https://en.wikipedia.org) (text under CC BY-SA): the entry and English article that MusicBrainz links to, never one found by name.
 
 They get the name and version of this app, and nothing about you or your account. The last 30 pages are kept in `info.json`.

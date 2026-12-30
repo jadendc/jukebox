@@ -178,6 +178,7 @@ fn layout(uri: &str, kept: Option<Page>, (columns, height): (u16, u16)) -> Layou
     if !page.problem.is_empty() {
         facts.at += 1;
         facts.text(0, &page.problem, &Style::plain().bold(), None);
+        facts.link(0, "retry (r)", "retry:", "");
     }
     if !artist {
         facts.spotify("On Spotify:", uri);
@@ -326,7 +327,9 @@ impl Spotify {
         let Some((uri, name)) = page.links.get(link) else {
             return;
         };
-        if let Some(uri) = uri.strip_prefix("open:") {
+        if uri == "retry:" {
+            self.want_info();
+        } else if let Some(uri) = uri.strip_prefix("open:") {
             if let Some(url) = desktop::link(uri) {
                 self.browse(&url);
             }
@@ -422,6 +425,7 @@ impl Spotify {
                     self.start(&["copy", &url]);
                 }
             }
+            "r" => self.want_info(),
             "o" => {
                 let done = desktop::open(self.page_uri(), self.installed());
                 self.opened(done);
