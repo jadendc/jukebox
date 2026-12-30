@@ -233,6 +233,9 @@ pub(crate) struct Listing {
     /// What a key just did, such as saving.
     #[serde(default)]
     pub(crate) note: Option<String>,
+    /// Explicit ones left out of the rows.
+    #[serde(default)]
+    pub(crate) hidden: u32,
     /// Where the rows after these start, if there are more.
     pub(crate) next: Option<u32>,
     pub(crate) problem: Option<String>,
@@ -274,6 +277,7 @@ impl Listing {
         match answer {
             Ok(page) => {
                 self.rows.extend(page.rows);
+                self.hidden += page.hidden;
                 self.next = page.next;
                 // Only the first page brings it.
                 self.about = page.about.or_else(|| self.about.take());
@@ -428,6 +432,7 @@ mod tests {
             ..Listing::default()
         };
         let page = |about| Page {
+            hidden: 0,
             rows: vec![Found::default()],
             about,
             next: None,

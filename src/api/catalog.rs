@@ -2,6 +2,7 @@
 
 use super::{clean, is_saved, player, send, thumb_url, Error, API};
 use crate::auth;
+use crate::explicit;
 use crate::store;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -175,6 +176,20 @@ pub(crate) struct Page {
     pub(crate) next: Option<u32>,
     /// Only with the first page of an album or playlist.
     pub(crate) about: Option<About>,
+    /// Explicit ones that were left out.
+    pub(crate) hidden: u32,
+}
+
+/// How many of `items` are left out as explicit. Songs are under `field`, inside each.
+fn left_out<'a>(items: impl Iterator<Item = &'a Value>, field: Option<&str>) -> u32 {
+    let of = |item: &'a Value| field.map_or(item, |field| &item[field]);
+    let barred = items.filter(|item| explicit::barred(of(item)));
+    barred.count().try_into().unwrap_or(u32::MAX)
+}
+
+/// The items of `value`, if it is a list.
+fn each(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
 }
 
 fn text(value: &Value) -> String {
@@ -188,6 +203,9 @@ pub(super) fn year(item: &Value) -> Option<u16> {
 
 /// A song, album, artist or playlist. `None` where Spotify puts `null`, or hides one.
 fn row(item: &Value) -> Option<Found> {
+    if explicit::barred(item) {
+        return None;
+    }
     let uri = item["uri"].as_str()?;
     // A song or album has artists, and an audiobook authors.
     let artists: Vec<&str> = item["artists"]
@@ -261,6 +279,10 @@ fn search_page(body: &Value, offset: u32) -> Page {
         rows,
         next: more.then_some(offset + SEARCH_PAGE),
         about: None,
+        hidden: groups
+            .iter()
+            .map(|group| left_out(each(&body[group]["items"]), None))
+            .sum(),
     }
 }
 
@@ -280,6 +302,7 @@ fn library_page(body: &Value, field: Option<&str>, offset: u32, size: u32) -> Pa
         rows,
         next: body["next"].is_string().then_some(offset + size),
         about: None,
+        hidden: left_out(each(&body["items"]), field),
     }
 }
 
@@ -297,6 +320,7 @@ fn queue_page(body: &Value) -> Page {
         .collect();
     Page {
         rows,
+        hidden: left_out(each(&body["queue"]), None),
         ..Page::default()
     }
 }
@@ -726,6 +750,24 @@ mod tests {
     use super::*;
     use crate::testing;
     use serde_json::json;
+
+    #[test]
+    fn leaves_explicit_ones_out_and_counts_them() {
+        crate::testing::login();
+        let song = |n: u8, explicit: bool| json!({ "type": "track", "uri": format!("spotify:track:{n}"), "explicit": explicit });
+        let body = json!({ "items": [song(1, false), song(2, true), song(3, false)],
+            "queue": [song(4, true)], "tracks": { "items": [song(5, true)] } });
+        assert_eq!(library_page(&body, None, 0, 50).hidden, 0);
+        assert!(crate::settings::update(|settings| settings.hide_explicit = true).is_ok());
+        let page = library_page(&body, None, 10, 50);
+        let places: Vec<u32> = page.rows.iter().map(|row| row.at).collect();
+        // Each keeps its place in the list on Spotify.
+        assert_eq!((places, page.hidden), (vec![10, 12], 1));
+        assert_eq!(
+            (queue_page(&body).hidden, search_page(&body, 0).hidden),
+            (1, 1)
+        );
+    }
 
     #[test]
     fn each_row_has_the_smallest_picture_of_spotifys_own() {

@@ -5,7 +5,7 @@
 
 use crate::{
     api::{self, Error, Found, Playback, Source, Window},
-    cover, desktop, info, live, lyrics, once, sleep, soloist,
+    cover, desktop, explicit, info, live, lyrics, once, sleep, soloist,
     state::{setting, Listing, Queue, Report, UpNext, ALL},
     store::{now_ms, Lock},
     sys, thumbs,
@@ -34,6 +34,9 @@ pub(crate) fn run(words: &[&str]) -> bool {
     };
     // Soloist takes orders itself, and its events then say what changed.
     let asked = words.strip_prefix(&[HERE]).unwrap_or(words);
+    if let Some(command) = asked.first() {
+        explicit::heading(command);
+    }
     if live::active() && soloist::ctl(asked) {
         requeued(asked);
         return true;
@@ -401,6 +404,18 @@ fn refresh(failed: Option<Error>) {
     if let Some(saved) = song.as_ref().and_then(decorate) {
         Report::update(|report| report.saved = Some(saved));
     }
+    if let Some((way, says)) = song.as_ref().and_then(explicit::skip) {
+        skip(way, says);
+    }
+}
+
+/// Goes past an explicit song, or pauses.
+fn skip(way: &str, says: &str) {
+    let done = change(&[way], None).and_then(Result::err);
+    Report::update(|report| report.note = Some(says.to_owned()));
+    // Which ends: each song is skipped once, and only so many in a row.
+    sys::sleep(SETTLE);
+    refresh(done);
 }
 
 /// Gets what a new song needs: its cover, and once, whether it is in the library. `None` when that
@@ -488,6 +503,7 @@ fn reload(before: &Listing) {
         match api::list(source, next) {
             Ok(more) => {
                 page.rows.extend(more.rows);
+                page.hidden += more.hidden;
                 page.next = more.next;
             }
             Err(err) => answer = Err(err),
@@ -497,6 +513,7 @@ fn reload(before: &Listing) {
         if listing.generation == before.generation && listing.source.as_ref() == Some(source) {
             if answer.is_ok() {
                 listing.rows.clear();
+                listing.hidden = 0;
             }
             listing.add(answer.map_err(|err| err.to_string()));
         }
@@ -508,12 +525,15 @@ fn list(source: &Source, offset: u32, generation: u64) {
     let mut from = Some(offset);
     while let Some(offset) = from.take() {
         let answer = api::list(source, offset).map_err(|err| err.to_string());
+        // A page of nothing but explicit ones leaves nothing to scroll to.
+        let none = matches!(&answer, Ok(page) if page.rows.is_empty() && page.hidden > 0);
         Listing::update(|listing| {
             // Another list, or this one anew, may have been opened meanwhile.
             if listing.generation == generation && listing.source.as_ref() == Some(source) {
                 listing.add(answer);
-                let wanted =
-                    listing.all && listing.rows.len() < ALL || listing.rows.len() < listing.until;
+                let wanted = none
+                    || listing.all && listing.rows.len() < ALL
+                    || listing.rows.len() < listing.until;
                 if wanted && listing.problem.is_none() {
                     from = listing.next;
                     listing.loading = from.is_some();
@@ -525,6 +545,34 @@ fn list(source: &Source, offset: u32, generation: u64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_poll_skips_an_explicit_song_and_reads_what_follows() {
+        crate::testing::login();
+        assert!(crate::settings::update(|settings| settings.hide_explicit = true).is_ok());
+        let playing = |id: &str, explicit: bool| {
+            format!(
+                r#"{{"is_playing":true,"item":{{"name":"S","uri":"spotify:track:{id}","explicit":{explicit}}}}}"#
+            )
+        };
+        crate::testing::reply(200, &playing("a", true));
+        crate::testing::reply(200, "[true]");
+        crate::testing::reply(204, "");
+        crate::testing::reply(200, &playing("b", false));
+        crate::testing::reply(200, "[false]");
+        assert!(super::run(&["poll"]));
+        let skips = crate::testing::requests()
+            .iter()
+            .filter(|one| one.url.ends_with("/next"))
+            .count();
+        let report = crate::state::Report::load();
+        assert_eq!(skips, 1);
+        assert_eq!(
+            report.playback.map(|now| now.uri).as_deref(),
+            Some("spotify:track:b")
+        );
+        assert_eq!(report.note.as_deref(), Some("Skipped an explicit song."));
+    }
+
     use super::*;
     use crate::{store, testing};
     use std::path::PathBuf;

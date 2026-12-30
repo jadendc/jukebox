@@ -124,6 +124,10 @@ Unfollowing a playlist of your own is how Spotify deletes it.
 
 In the edit form, `tab`, up and down move between fields, `space` changes public or private, `enter` saves and `esc` cancels. A cover is the full path of a JPEG file (`~` and quotes are fine), up to 192 KB. A description can't be emptied here. Opened from your library, the form doesn't know the description or who sees the playlist, and keeps them unless you set them.
 
+## Explicit songs
+
+"Hide explicit songs" in the settings (off at first) leaves explicit songs and episodes out of every list, and skips one that Spotify starts by itself, pausing after several in a row. It only works while Jukebox is open, and a second or two may be heard, up to ten if the song was started elsewhere. Spotify's own explicit filter, in its app, is the reliable block.
+
 ## About a song or an artist
 
 Click the title or an artist's name, in the player or in the bar under a list, or press `g` and `w`. `‹ back` or `esc` goes back to exactly where you were, `tab` picks a link, `enter` follows it, `y` copies its address, `o` opens the page in the Spotify app and `a` the article. Web addresses open in the browser, through `rex open` where it works.

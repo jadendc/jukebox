@@ -33,6 +33,7 @@ pub(crate) struct Settings {
     pub(crate) labels: bool,
     pub(crate) compact: bool,
     pub(crate) pictures_off: bool,
+    pub(crate) hide_explicit: bool,
     /// Zero for the usual.
     volume_step: i8,
     pub(crate) player: Player,

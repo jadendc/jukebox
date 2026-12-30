@@ -16,6 +16,7 @@ mod auth;
 mod background;
 mod cover;
 mod desktop;
+mod explicit;
 mod info;
 mod install;
 mod live;

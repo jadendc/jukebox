@@ -13,10 +13,15 @@ use crate::{
     soloist::Player,
     store::now_ms,
 };
+use crate::{
+    state::{Listing, UpNext},
+    store,
+};
 use rexkit_block::{
     widgets::{truncate, width},
     Frame, MouseEvent, MouseKind, Style,
 };
+use std::fs;
 
 /// The first row under the title and the keys.
 const TOP: u16 = 3;
@@ -48,6 +53,7 @@ enum Key {
     Compact,
     Pictures,
     Step,
+    Explicit,
     Player,
     Loudness,
     Sleep,
@@ -111,6 +117,7 @@ fn change(settings: &mut Settings, key: Key, by: isize) {
         Key::Labels => flip(&mut settings.labels),
         Key::Compact => flip(&mut settings.compact),
         Key::Pictures => flip(&mut settings.pictures_off),
+        Key::Explicit => flip(&mut settings.hide_explicit),
         Key::Accent => {
             let colors = COLORS.map(|(_, color)| color);
             let now = settings.accent();
@@ -127,6 +134,13 @@ fn change(settings: &mut Settings, key: Key, by: isize) {
         // Not kept in the settings.
         Key::Custom | Key::Sleep | Key::Defaults => {}
     }
+}
+
+/// Has every list read anew, as what they hold has changed.
+fn forget_lists() {
+    Listing::update(|listing| listing.source = None);
+    UpNext::default().save();
+    let _ = fs::remove_file(store::path("places.json"));
 }
 
 impl Spotify {
@@ -194,6 +208,12 @@ impl Spotify {
             row(Key::Pictures, "Pictures", switch(cover::pictures()), &["Real pictures where Rex can show them."]),
             heading("Playing"),
             row(Key::Step, "Volume step", format!("{}%", now.volume_step()), &[]),
+            row(
+                Key::Explicit,
+                "Hide explicit songs",
+                switch(now.hide_explicit),
+                &["Left out of lists, and skipped while Jukebox is open: a second or two may be heard, up to ten if started elsewhere. Spotify's own explicit filter, in its app, is the reliable block."],
+            ),
             row(Key::Player, "Plays on", player, &overridden),
             row(Key::Loudness, "Soloist loudness", loudness, &["From the next Soloist start."]),
             row(
@@ -334,7 +354,12 @@ impl Spotify {
                     self.screen.hex.clear();
                 }
             }
-            Some(key) => self.save(|settings| change(settings, key, by)),
+            Some(key) => {
+                self.save(|settings| change(settings, key, by));
+                if key == Key::Explicit {
+                    forget_lists();
+                }
+            }
             None => {}
         }
     }

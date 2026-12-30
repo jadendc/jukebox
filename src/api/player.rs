@@ -18,6 +18,8 @@ pub(crate) struct Playback {
     #[serde(default)]
     pub(crate) artists: Vec<(String, String)>,
     pub(crate) playing: bool,
+    #[serde(default)]
+    pub(crate) explicit: bool,
     pub(crate) progress_ms: u64,
     pub(crate) duration_ms: u64,
     pub(crate) device: String,
@@ -131,6 +133,7 @@ fn parse(body: &Value) -> Option<Playback> {
             .map(|artist| (text(&artist["name"]), text(&artist["uri"])))
             .collect(),
         playing: body["is_playing"].as_bool().unwrap_or_default(),
+        explicit: item["explicit"].as_bool().unwrap_or_default(),
         progress_ms: body["progress_ms"].as_u64().unwrap_or_default(),
         duration_ms: item["duration_ms"].as_u64().unwrap_or_default(),
         device: text(&body["device"]["name"]),

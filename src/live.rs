@@ -5,6 +5,7 @@
 // Clippy wants `pub`, which `unreachable_pub` rejects.
 #![allow(clippy::redundant_pub_crate)]
 
+use crate::explicit;
 use crate::{
     api::{clean, cover_url, thumb_url, Playback, Quality},
     background, cover, soloist,
@@ -84,6 +85,8 @@ fn snapshot(state: &Value, device_id: &str, now: u64) -> Option<Playback> {
     let album_uri = text(&parent["uri"]);
     let covers = shown["visual_identity"]["cover"].as_array();
     Some(Playback {
+        // Not said. Asked for where it matters.
+        explicit: false,
         title: name_of(item),
         artist_name: artists.first().cloned().unwrap_or_default(),
         artists: artists
@@ -168,14 +171,19 @@ fn apply(event: &Value, device_id: &str) {
     };
     match event["type"].as_str() {
         Some("playback_state") => {
-            let Some(playback) = snapshot(event, device_id, now) else {
+            let Some(mut playback) = snapshot(event, device_id, now) else {
                 return;
             };
+            playback.explicit = explicit::told(&playback.uri);
             let saved = background::decorate(&playback);
             changed(&|report| {
                 report.saved = saved.clone().or_else(|| report.saved.take());
                 report.playback = Some(playback.clone());
             });
+            if let Some((way, says)) = explicit::skip(&playback) {
+                soloist::ctl(&[way]);
+                Report::update(|report| report.note = Some(says.to_owned()));
+            }
         }
         Some("position_sync") => changed(&|report| {
             if let Some(playback) = &mut report.playback {

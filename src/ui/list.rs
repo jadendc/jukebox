@@ -409,6 +409,11 @@ impl Spotify {
             ) => format!(" · {year}"),
             _ => String::new(),
         };
+        let hidden = match listing.hidden {
+            0 => String::new(),
+            hidden => format!(" · {hidden} explicit hidden"),
+        };
+        let year = year + &hidden;
         let name = truncate(name, cells.saturating_sub(width(&year)));
         vec![Span::styled(name + &year, green)]
     }
