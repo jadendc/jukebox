@@ -14,6 +14,7 @@ use crate::{
     store::now_ms,
 };
 use crate::{
+    kept_lists,
     state::{Listing, UpNext},
     store,
 };
@@ -144,6 +145,7 @@ fn change(settings: &mut Settings, key: Key, by: isize) {
 
 /// Has every list read anew, as what they hold has changed.
 fn forget_lists() {
+    kept_lists::forget();
     Listing::update(|listing| listing.source = None);
     UpNext::default().save();
     let _ = fs::remove_file(store::path("places.json"));

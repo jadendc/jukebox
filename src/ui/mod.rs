@@ -13,6 +13,8 @@ mod edit;
 mod header;
 mod help;
 mod info;
+#[cfg(test)]
+mod kept_tests;
 mod layout;
 mod list;
 mod lyric_settings;
@@ -121,6 +123,9 @@ struct Screen {
     #[serde(default)]
     help_top: usize,
     list: List,
+    /// The selected row among kept ones, to find it again among the fresh.
+    #[serde(default)]
+    mark: Option<back::Mark>,
     /// The lists opened on the way to this one, which is last.
     #[serde(default)]
     trail: Vec<Source>,
@@ -741,6 +746,7 @@ impl RexBlock for Spotify {
         self.thrown_away = false;
         // A draw saves nothing, so this is done for each, until an event keeps it.
         self.take_aim();
+        self.follow_fresh();
         // Rex says the size before each draw, when what will show is known.
         self.want_thumbs();
     }

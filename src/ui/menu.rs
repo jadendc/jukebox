@@ -238,6 +238,9 @@ impl Spotify {
         // Taking out, and unfollowing a playlist, which may be how it is deleted.
         let twice = act == Act::Remove
             || act == Act::Like && matches!(item.kind.as_str(), "artist" | "playlist");
+        if twice && self.screen.view == View::List && self.waits_for_fresh() {
+            return;
+        }
         if twice && menu.armed != Some(act) {
             menu.armed = Some(act);
             self.screen.menu = Some(menu);

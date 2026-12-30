@@ -5,7 +5,7 @@
 
 use crate::{
     api::{self, Error, Found, Playback, Source, Window},
-    cover, desktop, explicit, info, live, lyrics, once, sleep, soloist,
+    cover, desktop, explicit, info, kept_lists, live, lyrics, once, sleep, soloist,
     state::{setting, Listing, Queue, Report, UpNext, ALL},
     store::{now_ms, Lock},
     sys, thumbs,
@@ -583,28 +583,50 @@ fn reload(before: &Listing) {
             Err(err) => answer = Err(err),
         }
     }
-    Listing::update(|listing| {
+    let listing = Listing::update(|listing| {
         if listing.generation == before.generation && listing.source.as_ref() == Some(source) {
             if answer.is_ok() {
                 listing.rows.clear();
                 listing.hidden = 0;
+                listing.stale = false;
             }
             listing.add(answer.map_err(|err| err.to_string()));
         }
     });
+    kept_lists::keep(&listing);
+}
+
+/// Whether `listing` is still the one that asked: another list, or this one anew, may have been
+/// opened meanwhile.
+fn asked_for(listing: &Listing, source: &Source, generation: u64) -> bool {
+    listing.generation == generation && listing.source.as_ref() == Some(source)
+}
+
+/// A page of the list after `last`. Also whether it is one of nothing but explicit songs, which
+/// leaves nothing to scroll to.
+fn next_page(
+    source: &Source,
+    offset: u32,
+    last: Option<&Found>,
+) -> (Result<api::Page, String>, bool) {
+    let answer = page_of(source, offset, last).map_err(|err| err.to_string());
+    let none = matches!(&answer, Ok(page) if page.rows.is_empty() && page.hidden > 0);
+    (answer, none)
 }
 
 /// Loads the rows from `offset`, and the pages after them while the pane wants them all.
 fn list(source: &Source, offset: u32, generation: u64) {
-    let mut from = Some(offset);
+    let shown = Listing::load();
+    let mut from = if offset == 0 && shown.stale && asked_for(&shown, source, generation) {
+        replace(source, generation)
+    } else {
+        Some(offset)
+    };
     while let Some(offset) = from.take() {
         let last = Listing::load().rows.pop();
-        let answer = page_of(source, offset, last.as_ref()).map_err(|err| err.to_string());
-        // A page of nothing but explicit ones leaves nothing to scroll to.
-        let none = matches!(&answer, Ok(page) if page.rows.is_empty() && page.hidden > 0);
+        let (answer, none) = next_page(source, offset, last.as_ref());
         Listing::update(|listing| {
-            // Another list, or this one anew, may have been opened meanwhile.
-            if listing.generation == generation && listing.source.as_ref() == Some(source) {
+            if asked_for(listing, source, generation) {
                 listing.add(answer);
                 let wanted = none
                     || listing.all && listing.rows.len() < ALL
@@ -617,6 +639,55 @@ fn list(source: &Source, offset: u32, generation: u64) {
             }
         });
     }
+    let listing = Listing::load();
+    if asked_for(&listing, source, generation) {
+        kept_lists::keep(&listing);
+    }
+}
+
+/// Loads as many rows as are wanted, apart, and puts them in place of the kept ones at once, so
+/// that the pane never shows fewer than it did. Returns where to go on, if more are wanted since.
+fn replace(source: &Source, generation: u64) -> Option<u32> {
+    let mut fresh = Listing {
+        source: Some(source.clone()),
+        ..Listing::default()
+    };
+    let mut from = Some(0);
+    while let Some(offset) = from.take() {
+        let (answer, none) = next_page(source, offset, fresh.rows.last());
+        fresh.add(answer);
+        let shown = Listing::load();
+        if !asked_for(&shown, source, generation) {
+            return None;
+        }
+        let wanted = none || shown.all && fresh.rows.len() < ALL || fresh.rows.len() < shown.until;
+        from = fresh.next.filter(|_| wanted && fresh.problem.is_none());
+    }
+    Listing::update(|listing| {
+        if !asked_for(listing, source, generation) {
+            return;
+        }
+        listing.loading = false;
+        if let Some(problem) = fresh.problem {
+            // The kept rows stay, as stale as they were.
+            listing.problem = Some(problem);
+            listing.next = None;
+            return;
+        }
+        listing.rows = fresh.rows;
+        listing.first = fresh.first;
+        listing.next = fresh.next;
+        listing.hidden = fresh.hidden;
+        listing.about = fresh.about;
+        listing.problem = None;
+        listing.stale = false;
+        // A sort or filter may have been asked for since the last look.
+        if listing.all && listing.rows.len() < ALL {
+            from = listing.next;
+            listing.loading = from.is_some();
+        }
+    });
+    from
 }
 
 #[cfg(test)]

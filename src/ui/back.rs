@@ -8,9 +8,9 @@
 use rexkit_block::widgets::{truncate, width, List};
 use serde::{Deserialize, Serialize};
 
-use super::{Mode, Spotify, View};
+use super::{view::visible, Mode, Spotify, View};
 use crate::{
-    api::{Source, Window},
+    api::{Found, Source, Window},
     state::UpNext,
     store::now_ms,
 };
@@ -70,7 +70,69 @@ fn source_of(window: &Window) -> Option<Source> {
     }
 }
 
+/// The selected row of a list of kept rows.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Mark {
+    generation: u64,
+    /// Which row it is, and where among those that show.
+    key: String,
+    at: usize,
+    /// The rows above it on screen.
+    above: usize,
+}
+
+/// What tells a row from the others. The parts of the library have no address.
+fn key_of(row: &Found) -> &str {
+    if row.uri.is_empty() {
+        &row.name
+    } else {
+        &row.uri
+    }
+}
+
 impl Spotify {
+    /// Keeps the selection on its row, and at its height, when the fresh rows take the place of
+    /// the kept ones. Called before and after each event.
+    pub(super) fn follow_fresh(&mut self) {
+        if self.screen.view != View::List || self.screen.aim.is_some() {
+            return;
+        }
+        let listing = self.listing();
+        let rows = visible(&listing, &self.screen);
+        if let Some(mark) = self.screen.mark.take() {
+            // Not where a key has moved on since.
+            let arrived = !listing.stale && mark.generation == listing.generation;
+            if arrived && mark.at == self.screen.list.selected {
+                let same = |&at: &usize| key_of(&listing.rows[rows[at]]) == mark.key;
+                let found = (0..rows.len())
+                    .filter(same)
+                    .min_by_key(|at| at.abs_diff(mark.at));
+                let to = found.unwrap_or_else(|| mark.at.min(rows.len().saturating_sub(1)));
+                let page = self.page().max(1);
+                let mut list = List::default();
+                // Scrolls so that as many rows are above it as before.
+                list.selected = to.saturating_sub(mark.above) + page - 1;
+                list.settle(usize::MAX, page);
+                list.selected = to;
+                list.settle(rows.len(), page);
+                self.screen.list = list;
+            }
+        }
+        if !listing.stale {
+            return;
+        }
+        let at = self.screen.list.selected;
+        if let Some(&row) = rows.get(at) {
+            let start = self.screen.list.visible(rows.len(), self.page()).start;
+            self.screen.mark = Some(Mark {
+                generation: listing.generation,
+                key: key_of(&listing.rows[row]).to_owned(),
+                at,
+                above: at.saturating_sub(start),
+            });
+        }
+    }
+
     /// Keeps where the list on screen is. Called before a key or the mouse changes anything.
     pub(super) fn keep_place(&mut self) {
         let browsing = self.screen.view == View::List && matches!(self.screen.mode, Mode::Browse);
@@ -210,6 +272,10 @@ impl Spotify {
             .filter(|(_, row)| row.uri == aim.uri)
             .map(|(at, _)| at)
             .min_by_key(|at| at.abs_diff(aim.row));
+        // The fresh rows may have it, where the kept ones don't.
+        if found.is_none() && !aim.uri.is_empty() && listing.stale && listing.loading {
+            return;
+        }
         let song = found.unwrap_or_else(|| aim.row.min(last));
         let kept = aim.place.clone();
         self.screen.list = kept.unwrap_or_else(|| self.placed(song));

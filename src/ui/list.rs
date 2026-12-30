@@ -13,6 +13,7 @@ use super::{
 };
 use crate::{
     api::{About, Found, Source, Tab},
+    kept_lists,
     state::{Listing, ALL},
     thumbs::{self, Thumbs},
 };
@@ -170,13 +171,15 @@ impl Spotify {
             }
             self.screen.tab = *tab;
         }
-        // Loading already, so that `load_rows` has nothing to write.
-        self.new_listing(Listing {
+        // Loading already, so that `load_rows` has nothing to write. A list seen before shows as it
+        // was, until the answer is here.
+        let kept = kept_lists::show(&source, until);
+        self.new_listing(kept.unwrap_or_else(|| Listing {
             source: Some(source.clone()),
             loading: true,
             until,
             ..Listing::default()
-        });
+        }));
         self.ask_for_rows(&source, 0);
     }
 
@@ -369,7 +372,11 @@ impl Spotify {
         }
         match listing {
             Listing { source: None, .. } => None,
-            Listing { loading: true, .. } => text("loading…"),
+            Listing {
+                loading: true,
+                stale: false,
+                ..
+            } => text("loading…"),
             Listing {
                 problem: Some(problem),
                 ..
@@ -378,6 +385,7 @@ impl Spotify {
             Listing {
                 note: Some(note), ..
             } => text(note),
+            Listing { loading: true, .. } => text("updating…"),
             _ if self.screen.reordered() => text(&self.summary(listing, shown)),
             _ => None,
         }
@@ -445,6 +453,16 @@ impl Spotify {
         self.screen.armed = Some(what.to_owned());
         self.update_listing(|listing| listing.note = Some(says.to_owned()));
         false
+    }
+
+    /// `true`, and says so, while the rows are kept ones: nothing is taken out or moved by them.
+    pub(super) fn waits_for_fresh(&self) -> bool {
+        let stale = self.listing().stale;
+        if stale {
+            let says = "Not yet: the list is still updating.".to_owned();
+            self.update_listing(|listing| listing.note = Some(says));
+        }
+        stale
     }
 
     /// Takes back what was armed, and clears the note, which hides the tabs and the sort. Also keeps the selection on a row, because the

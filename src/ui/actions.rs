@@ -161,6 +161,9 @@ impl Spotify {
             // Removing your own playlist from the library is how Spotify deletes it, and the row
             // doesn't say whose it is. The name goes last, so that the warning isn't cut off.
             "artist" | "playlist" => {
+                if self.waits_for_fresh() {
+                    return;
+                }
                 let deletes = if found.kind == "playlist" {
                     " (deletes your own)"
                 } else {
@@ -275,6 +278,9 @@ impl Spotify {
         else {
             return;
         };
+        if self.waits_for_fresh() {
+            return;
+        }
         let says = format!("Press x again to remove every copy of {}.", found.name);
         if self.confirmed(armed, &format!("x {}", found.uri), &says) {
             self.start(&["remove", &playlist, &found.uri]);
@@ -287,7 +293,7 @@ impl Spotify {
             return;
         };
         // Rows out of their places can't be moved.
-        if self.screen.reordered() {
+        if self.screen.reordered() || self.waits_for_fresh() {
             return;
         }
         let from = self.screen.list.selected;
@@ -321,7 +327,8 @@ impl Spotify {
                     self.edit_form(found.uri, found.name, None);
                 }
             }
-            Some(Source::Playlist { uri, name }) if !new => {
+            // Its form starts from what is said about it, which may be from before.
+            Some(Source::Playlist { uri, name }) if !new && !self.waits_for_fresh() => {
                 let (uri, name) = (uri.clone(), name.clone());
                 self.edit_form(uri, name, self.listing().about.clone());
             }

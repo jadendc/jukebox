@@ -19,6 +19,7 @@ mod desktop;
 mod explicit;
 mod info;
 mod install;
+mod kept_lists;
 mod live;
 mod lyrics;
 mod once;
@@ -54,7 +55,11 @@ fn main() -> ExitCode {
 fn command(words: &[&str]) -> Option<Result<String, String>> {
     Some(match *words {
         // Commands for the user.
-        ["login", client_id] => auth::login(client_id).map(|()| "Logged in.".to_owned()),
+        ["login", client_id] => auth::login(client_id).map(|()| {
+            // They may be of another account.
+            kept_lists::forget();
+            "Logged in.".to_owned()
+        }),
         ["logout"] => {
             auth::logout();
             state::forget();

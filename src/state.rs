@@ -5,6 +5,7 @@
 
 use crate::{
     api::{About, Found, Page, Playback, Source, Window},
+    kept_lists,
     store::{self, Lock},
     thumbs,
 };
@@ -238,6 +239,12 @@ pub(crate) struct Listing {
     pub(crate) source: Option<Source>,
     /// Rows are on their way.
     pub(crate) loading: bool,
+    /// The rows are from before, and the fresh ones have yet to take their place.
+    #[serde(default)]
+    pub(crate) stale: bool,
+    /// The rows of the first page.
+    #[serde(default)]
+    pub(crate) first: usize,
     pub(crate) rows: Vec<Found>,
     /// What a key just did, such as saving.
     #[serde(default)]
@@ -289,6 +296,9 @@ impl Listing {
                 // A song that was played again is on a later page too.
                 if self.source == Some(Source::Recent) {
                     rows.retain(|new| self.rows.iter().all(|row| row.uri != new.uri));
+                }
+                if self.rows.is_empty() {
+                    self.first = rows.len();
                 }
                 self.rows.extend(rows);
                 self.hidden += page.hidden;
@@ -419,6 +429,7 @@ pub(crate) fn forget() {
         let _ = fs::remove_file(store::path(name));
     }
     thumbs::forget();
+    kept_lists::forget();
     store::remove_partial();
 }
 
