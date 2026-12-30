@@ -62,10 +62,60 @@ local function moved(block, spans)
   return spans
 end
 
+local FADE_MS = 1500
+
+local function mix(one, other, part)
+  local out = "#"
+  for at = 2, 6, 2 do
+    local a, b = tonumber(one:sub(at, at + 1), 16), tonumber(other:sub(at, at + 1), 16)
+    out = out .. string.format("%02x", math.floor(a + (b - a) * part + 0.5))
+  end
+  return out
+end
+
+-- Colors the pane when a line asks for it: from the last cover's color to this one's, paler further
+-- down. Returns how a span is styled over its row, or nothing.
+local function background(block, frame, ops)
+  local from, to, base, text, muted, age
+  for _, op in ipairs(ops) do
+    local first = op.spans and op.spans[1] and op.spans[1].text or ""
+    from, to, base, text, muted, age = first:match("^\1fade (%S+) (%S+) (%S+) (%S+) (%S+) (%d+)$")
+    if from then break end
+  end
+  if not from then return end
+  local since = (rex.time.monotonic() - block.cache.drawn_at) * 1000
+  local part = math.min(1, (tonumber(age) + since) / FADE_MS)
+  local top = mix(from, to, part)
+  if part < 1 and not block.cache.fading then
+    block.cache.fading = block:after(0.1, function(self)
+      self.cache.fading = nil
+      self:redraw()
+    end)
+  end
+  local rows = {}
+  local function row(y)
+    rows[y] = rows[y] or mix(top, base, 0.8 * (y - 1) / math.max(frame.height - 1, 1))
+    return rows[y]
+  end
+  local blank = string.rep(" ", frame.width)
+  for y = 1, frame.height do
+    frame:print(1, y, build_style({ bg = row(y) })(blank))
+  end
+  return function(style, y)
+    local out = {}
+    for key, value in pairs(style or {}) do out[key] = value end
+    if out.bg then return out end
+    out.bg = row(y)
+    if not out.fg then out.fg, out.dim = out.dim and muted or text, false end
+    return out
+  end
+end
+
 -- A line that starts with \1 marks the cover: how many of the next lines draw it with characters,
 -- the space for the picture, which cover it is and its file. It is never printed.
 local function draw_ops(frame, ops, block)
   local skip = 0
+  local over = background(block, frame, ops or {})
   for _, op in ipairs(ops or {}) do
     local spans = moved(block, op.spans or {})
     local first = spans[1] and spans[1].text or ""
@@ -83,7 +133,7 @@ local function draw_ops(frame, ops, block)
     else
       local rendered = {}
       for _, span in ipairs(spans) do
-        local st = build_style(span.style)
+        local st = build_style(over and over(span.style, op.y) or span.style)
         rendered[#rendered + 1] = st and st(span.text) or span.text
       end
       frame:print(op.x, op.y, unpack(rendered))

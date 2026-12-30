@@ -8,8 +8,10 @@
 use crate::{
     cover::Cover,
     settings::{self, Layout, Settings},
+    store::{self, now_ms},
 };
 use rexkit_block::{DrawOp, Frame, Span, Style};
+use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 
 /// Pixels with less between their strongest and weakest channel count as gray.
@@ -84,7 +86,8 @@ fn hex([red, green, blue]: [u8; 3]) -> String {
 pub(super) fn wash(frame: &mut Frame, width: u16, rows: u16) {
     let set = settings::get();
     let rows = rows.min(frame.height.saturating_sub(1));
-    let off = set.layout == Layout::Classic || set.terminal_colors || set.high_contrast;
+    // The fading background colors the whole pane instead.
+    let off = set.layout == Layout::Classic || plain(&set) || set.fade_background;
     if off || rows == 0 {
         return;
     }
@@ -95,14 +98,7 @@ pub(super) fn wash(frame: &mut Frame, width: u16, rows: u16) {
     let under = channels(palette.background.unwrap_or(DARK));
     let text = palette.text.unwrap_or(LIGHT.0);
     let muted = palette.muted.unwrap_or(LIGHT.1);
-    let accent = accent(&set);
-    let needs = [(text, CONTRAST), (muted, FAINT), (&accent, FAINT)];
-    let reads = |percent: &u16| {
-        let behind = luminance(mix(under, color, *percent));
-        let enough = |&(words, least): &(&str, f32)| contrast(lightness(words), behind) >= least;
-        needs.iter().all(enough)
-    };
-    let Some(top) = (1..=8).rev().map(|step| step * 5).find(reads) else {
+    let Some(top) = strength(&set, color) else {
         return;
     };
     // From `top` at the first row to half of it at the last.
@@ -136,6 +132,75 @@ pub(super) fn wash(frame: &mut Frame, width: u16, rows: u16) {
         spans: vec![Span::styled(blank.clone(), Style::plain().bg(at(y)))],
     });
     frame.ops.splice(0..0, behind);
+}
+
+/// Whether the user asked for no colors of its own.
+const fn plain(set: &Settings) -> bool {
+    set.terminal_colors || set.high_contrast
+}
+
+/// The most of `color`, in percent, that the background takes with the text still readable on it.
+fn strength(set: &Settings, color: [u8; 3]) -> Option<u16> {
+    let palette = set.palette();
+    let under = channels(palette.background.unwrap_or(DARK));
+    let accent = accent(set);
+    let needs = [
+        (palette.text.unwrap_or(LIGHT.0), CONTRAST),
+        (palette.muted.unwrap_or(LIGHT.1), FAINT),
+        (&accent, FAINT),
+    ];
+    let reads = |percent: &u16| {
+        let behind = luminance(mix(under, color, *percent));
+        let enough = |&(words, least): &(&str, f32)| contrast(lightness(words), behind) >= least;
+        needs.iter().all(enough)
+    };
+    (1..=8).rev().map(|step| step * 5).find(reads)
+}
+
+/// The last change of the background's color.
+#[derive(Default, Serialize, Deserialize)]
+struct Fade {
+    from: String,
+    to: String,
+    at_ms: u64,
+}
+
+/// The line that has the Lua color the pane after the cover, going over from the color before.
+/// `None` when not asked for.
+pub(super) fn fade_marker() -> Option<String> {
+    let set = settings::get();
+    if !set.fade_background || plain(&set) {
+        return None;
+    }
+    let palette = set.palette();
+    let base = palette.background.unwrap_or(DARK);
+    let color = strongest(&Cover::load().rgb());
+    let to = color
+        .and_then(|color| Some(hex(mix(channels(base), color, strength(&set, color)?))))
+        .unwrap_or_else(|| base.to_owned());
+    let mut fade: Fade = store::load("fade.json").unwrap_or_default();
+    if fade.to != to {
+        let from = if fade.to.is_empty() {
+            base.to_owned()
+        } else {
+            fade.to
+        };
+        fade = Fade {
+            from,
+            to,
+            at_ms: now_ms(),
+        };
+        // Without it, the color comes at once.
+        let _ = store::save("fade.json", &fade);
+    }
+    Some(format!(
+        "\u{1}fade {} {} {base} {} {} {}",
+        fade.from,
+        fade.to,
+        palette.text.unwrap_or(LIGHT.0),
+        palette.muted.unwrap_or(LIGHT.1),
+        now_ms().saturating_sub(fade.at_ms)
+    ))
 }
 
 fn luminance(rgb: [u8; 3]) -> f32 {
@@ -245,6 +310,30 @@ mod tests {
                 assert!(contrast >= CONTRAST, "{color:?} on {background}");
             }
         }
+    }
+
+    #[test]
+    fn the_background_goes_from_the_last_color_to_the_next_when_asked() {
+        testing::login();
+        cover([200, 40, 60]);
+        assert_eq!(fade_marker(), None);
+        assert!(settings::update(|settings| settings.fade_background = true).is_ok());
+        let words = || -> Vec<String> {
+            let marker = fade_marker().unwrap_or_default();
+            marker.split(' ').map(str::to_owned).collect()
+        };
+        let red = words();
+        assert_eq!(
+            (&red[0][..], &red[1], &red[3]),
+            ("\u{1}fade", &red[3], &red[1])
+        );
+        cover([20, 60, 220]);
+        let blue = words();
+        assert_eq!(blue[1], red[2]);
+        assert_ne!(blue[2], blue[1]);
+        // A gray cover leaves the background as the theme has it.
+        cover([120, 120, 130]);
+        assert_eq!(words()[2], words()[3]);
     }
 
     #[test]

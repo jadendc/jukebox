@@ -55,6 +55,9 @@ impl Spotify {
         let path = store::path(store::CHANGED);
         let marker = format!("\u{1}wake {} {}", self.wake_ms(), path.display());
         frame.print(1, 1, vec![Span::raw(marker)]);
+        if let Some(fade) = super::tint::fade_marker() {
+            frame.print(1, 1, vec![Span::raw(fade)]);
+        }
     }
 
     /// How long this frame stays right, unless a background process changes a file.

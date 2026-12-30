@@ -30,6 +30,7 @@ pub(crate) struct Settings {
     accent: String,
     /// The accent color follows the cover of what plays.
     pub(crate) accent_from_cover: bool,
+    pub(crate) fade_background: bool,
     theme: Theme,
     /// No colors of Jukebox's own, so that the terminal's show.
     pub(crate) terminal_colors: bool,
