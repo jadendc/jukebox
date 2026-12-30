@@ -341,6 +341,10 @@ mod tests {
         assert!(pane.playing());
         pane.on_key(testing::key(" "));
         assert!(!pane.playing());
-        assert_eq!(testing::started(), [["play"], ["pause"]]);
+        // Sent in order, and only the last is left to send.
+        assert_eq!(testing::started(), [["queued"], ["queued"]]);
+        let waiting = crate::state::Queue::pop();
+        assert_eq!(waiting.as_deref(), Some(&["pause".to_owned()][..]));
+        assert!(crate::state::Queue::is_empty());
     }
 }

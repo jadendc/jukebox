@@ -20,6 +20,7 @@ mod info;
 mod install;
 mod live;
 mod lyrics;
+mod once;
 mod picture;
 mod settings;
 mod sleep;

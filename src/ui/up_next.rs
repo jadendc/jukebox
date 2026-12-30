@@ -622,6 +622,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn thirty_clicks_on_a_song_ask_for_it_once() {
+        drop(playing(100, 30));
+        queued("spotify:track:1", 3);
+        let before = testing::started().len();
+        // Rex starts the program anew for each.
+        for _ in 0..30 {
+            let mut pane = playing(100, 30);
+            queued("spotify:track:1", 3);
+            pane.on_mouse(testing::mouse(MouseKind::Down, 4, 23));
+        }
+        assert_eq!(testing::started().len() - before, 1);
+    }
+
     fn row(id: &str) -> Found {
         Found {
             kind: "song".to_owned(),

@@ -105,6 +105,8 @@ On the volume slider, `♪ ━━━━━●─────  60%`, click or dra
 
 `space`, `n` and the other playback keys work in the player, not in lists. Go back with `esc` to use them.
 
+Pressing the same again while it is under way, or within two seconds, does nothing: a burst of clicks starts a song once. A different song picked meanwhile wins.
+
 While something plays or is paused, a bar under a list shows it: on the left the cover, title (with `♥` when saved), artist and, for Soloist, the quality; in the middle shuffle, previous, play or pause, next and repeat over the progress bar; on the right lyrics, queue, devices and the volume slider. All of it can be clicked. A narrower pane drops the words on the right first, then shuffle and repeat. The row that plays is marked `▸`. In a pane narrower than 60 columns the bar is one row, and one shorter than 14 rows has none.
 
 Unfollowing a playlist of your own is how Spotify deletes it.

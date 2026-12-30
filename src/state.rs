@@ -283,9 +283,17 @@ impl Queue {
     }
 
     fn add(&mut self, words: &[&str]) {
-        // Only the last of several seeks or volumes in a row matters.
-        if let Some(&("seek" | "volume")) = words.first() {
-            if self.0.back().is_some_and(|last| last[0] == words[0]) {
+        // Only the last of several of a kind in a row matters.
+        let kind = |word: &str| match word {
+            "seek" => Some(0),
+            "volume" => Some(1),
+            "play" | "pause" => Some(2),
+            "shuffle" => Some(3),
+            "repeat" => Some(4),
+            _ => None,
+        };
+        if let Some(new) = words.first().and_then(|word| kind(word)) {
+            if self.0.back().and_then(|last| kind(&last[0])) == Some(new) {
                 self.0.pop_back();
             }
         }
@@ -326,6 +334,7 @@ pub(crate) fn forget() {
         "sleep.json",
         "upnext.json",
         "places.json",
+        "asked.json",
     ] {
         let _ = fs::remove_file(store::path(name));
     }

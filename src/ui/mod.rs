@@ -25,7 +25,7 @@ use crate::{
     api::{Playback, Source, Tab},
     auth, background, cover, desktop,
     lyrics::Lyrics,
-    sleep,
+    once, sleep,
     soloist::Player,
     state::{Listing, Queue, Report, UpNext},
     store::{self, now_ms},
@@ -48,7 +48,9 @@ const IDLE_MS: u64 = 60_000;
 /// Never ask again sooner than this.
 const SOONEST_MS: u64 = 2000;
 /// Commands that must not overtake one another on the way to Spotify.
-const ORDERED: [&str; 6] = ["seek", "volume", "shuffle", "repeat", "move", "jump"];
+const ORDERED: [&str; 8] = [
+    "seek", "volume", "shuffle", "repeat", "move", "jump", "play", "pause",
+];
 /// Commands after which a seek from before no longer counts. But for the first two, which set it
 /// themselves, neither does a play or pause.
 const MOVES: [&str; 10] = [
@@ -362,7 +364,7 @@ impl Spotify {
 
     /// Starts a background process.
     fn start(&mut self, words: &[&str]) {
-        if !self.logged_in {
+        if !self.logged_in || !once::claim(words) {
             return;
         }
         if words.iter().take(2).any(|word| MOVES.contains(word)) {
@@ -387,6 +389,7 @@ impl Spotify {
     /// Says that a background process didn't start, so that nothing waits for it.
     fn start_failed(&mut self, error: &str) {
         Queue::clear();
+        once::forget();
         self.report = Report::update(|report| {
             // Nothing was sent.
             report.release(|_, _| true);

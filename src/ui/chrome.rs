@@ -902,6 +902,7 @@ mod tests {
     #[test]
     fn a_click_on_either_line_chooses_the_row() {
         for (y, chosen) in [(5, 0), (6, 0), (7, 1), (8, 1), (23, 9), (24, 9)] {
+            crate::once::forget();
             let mut pane = covered(0);
             pane.on_resize(100, 30);
             pane.on_mouse(testing::mouse(MouseKind::Down, 4, y));
@@ -1096,6 +1097,7 @@ mod bar_tests {
             let y = probe.size.1 - probe.bar_rows(probe.size);
             let click = |line: u16, part: &str| {
                 let x = column(&rows[usize::from(line)], part)?;
+                crate::once::forget();
                 let mut pane = playing(columns, false, 434_000);
                 while crate::state::Queue::pop().is_some() {}
                 let before = testing::started().len();

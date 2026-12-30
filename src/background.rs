@@ -5,7 +5,7 @@
 
 use crate::{
     api::{self, Error, Found, Playback, Source, Window},
-    cover, desktop, info, live, lyrics, sleep, soloist,
+    cover, desktop, info, live, lyrics, once, sleep, soloist,
     state::{setting, Listing, Queue, Report, UpNext, ALL},
     store::{now_ms, Lock},
     sys, thumbs,
@@ -29,6 +29,9 @@ pub(crate) const HERE: &str = "--soloist";
 
 /// Does the work that `words` names. `false` if they name none.
 pub(crate) fn run(words: &[&str]) -> bool {
+    let Some(turn) = once::turn(words) else {
+        return true;
+    };
     // Soloist takes orders itself, and its events then say what changed.
     let asked = words.strip_prefix(&[HERE]).unwrap_or(words);
     if live::active() && soloist::ctl(asked) {
@@ -61,7 +64,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
         ["info", uri] => info::fetch(uri),
         ["thumbs", ref urls @ ..] => thumbs::fetch(urls),
         ["queued"] => drain(),
-        [HERE, ref command @ ..] => return play_here(command),
+        [HERE, ref command @ ..] => return play_here(command, turn),
         ["sleep"] => sleep::run(),
         ["detect-app"] => desktop::detect(),
         ["copy", url] => desktop::copy(url),
@@ -231,7 +234,7 @@ fn drain() {
 }
 
 /// Plays on this computer, and then listens to the Soloist that does it.
-fn play_here(words: &[&str]) -> bool {
+fn play_here(words: &[&str], turn: once::Turn) -> bool {
     // Read now: a poll may find nothing playing while Soloist starts.
     let report = Report::load();
     let last = report.playback.or(report.last);
@@ -248,6 +251,8 @@ fn play_here(words: &[&str]) -> bool {
         }
         Err(err) => (Err(err), None),
     };
+    // Listening goes on for as long as Soloist does, so others must not wait for it.
+    drop(turn);
     sys::sleep(SETTLE);
     refresh(done.err());
     if let Some((id, child)) = started {

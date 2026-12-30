@@ -429,6 +429,7 @@ mod tests {
             ..Found::default()
         };
         for name in ["Enter", "p"] {
+            crate::once::forget();
             let mut pane = showing(Source::Library, vec![part.clone()]);
             press(&mut pane, &[name]);
             assert_eq!(top(&pane), Some(Source::Podcasts));
@@ -466,6 +467,7 @@ mod tests {
     #[test]
     fn a_device_takes_over() {
         for name in ["Enter", "p"] {
+            crate::once::forget();
             let mut pane = showing(Source::Devices, vec![row("device", "d")]);
             press(&mut pane, &[name]);
             assert_eq!(pane.screen.trail.len(), 0);
@@ -526,11 +528,13 @@ mod tests {
             (Source::Episodes, format!("songs {both} 0")),
             (show, format!("songs {both} 0")),
         ] {
+            crate::once::forget();
             let mut pane = showing(source, songs());
             press(&mut pane, &["Down", "Enter"]);
             assert_eq!(done().pop(), Some(command));
         }
         // Liked Songs sorted or filtered go on as they are shown.
+        crate::once::forget();
         let mut pane = showing(Source::Liked, songs());
         press(&mut pane, &["S", "Enter"]);
         let shown = "songs spotify:track:3,spotify:track:2,spotify:track:1";
