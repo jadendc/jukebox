@@ -234,6 +234,15 @@ The settings also have large half-block letters (only for plain Latin letters, d
 
 Lyrics are off. They come from [LRCLIB](https://lrclib.net), not from Spotify, and LRCLIB gets the title, artist, album and length of each song whose lyrics you look at. **Spotify's [Developer Policy](https://developer.spotify.com/personal/documentation/policy) (III.5) doesn't allow lyrics from another service, so Spotify may end your app's access.** To turn them on anyway: the settings, or `rexkit-jukebox lyrics on`.
 
+## Sharing what plays
+
+Off until you turn it on, under settings, Sharing. You choose whether the album, cover, time left and a link go along, and whether a paused song still counts.
+
+- **Discord status.** Discord shows it under an application's name, so make one of your own at <https://discord.com/developers/applications>, copy its application ID and run `rexkit-jukebox discord <ID>`. Discord has to be running on the same computer.
+- **Now-playing files.** `nowplaying.txt` (`artist - title`) and `nowplaying.json` in Jukebox's folder, for stream overlays, status bars and scripts.
+
+One background process does both. It ends when sharing is turned off, or after ten minutes with nothing playing.
+
 ## Not possible
 
 Spotify doesn't offer these to third-party apps, so Jukebox doesn't have them:
