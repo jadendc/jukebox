@@ -33,6 +33,9 @@ const GATHER: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 200 }
 /// How far the song may be from where the pane reckons it is, before that is written down.
 const DRIFT_MS: u64 = 1000;
 
+/// How often the song shown is compared with the one Soloist plays.
+const CHECK: Duration = Duration::from_secs(10);
+
 /// Says that someone listens, and whether this computer is the one that plays.
 fn beat(active: bool) {
     let now = now_ms();
@@ -191,6 +194,18 @@ fn apply(event: &Value, device_id: &str) {
     }
 }
 
+/// Puts the song right where what is shown is another one. Spotify can still name the song from
+/// before just after a change, and written down late, that stays until the next event.
+fn reconcile(device_id: &str) {
+    let Some(state) = soloist::state() else {
+        return;
+    };
+    let shown = Report::load().playback.map(|now| now.uri);
+    if state["item"]["uri"].as_str() != shown.as_deref() {
+        apply(&state, device_id);
+    }
+}
+
 /// Listens until Soloist ends. Stops the `child` that this process started once it sits idle.
 pub(crate) fn follow(mut child: Option<Process>, device_id: &str) {
     let Some(mut trace) = soloist::trace() else {
@@ -235,6 +250,7 @@ fn listen(events: &Receiver<Value>, mut child: Option<&mut Process>, device_id: 
     let mut said: Option<(bool, Instant)> = None;
     // When to ask for the whole state.
     let mut ask: Option<Instant> = None;
+    let mut checked = Instant::now();
     loop {
         let beat_in = said.map_or(BEAT, |(_, at)| BEAT.saturating_sub(at.elapsed()));
         let wait = ask.map_or(beat_in, |at| {
@@ -273,6 +289,10 @@ fn listen(events: &Receiver<Value>, mut child: Option<&mut Process>, device_id: 
         }
         if ended {
             break;
+        }
+        if active && checked.elapsed() >= CHECK {
+            checked = Instant::now();
+            reconcile(device_id);
         }
         // Writes only when there is something new, or it is time to say that it is still there.
         if said.is_some_and(|(was, at)| was == active && at.elapsed() < BEAT) {
@@ -412,6 +432,35 @@ mod tests {
         listen(&events, None, "d");
         assert_eq!(testing::ran().len(), 1);
         assert_eq!(Report::load().playback.and_then(|now| now.volume), Some(30));
+    }
+
+    #[test]
+    fn puts_right_a_song_that_was_written_down_late() {
+        testing::login();
+        assert!(store::save("soloist.json", &"soloist").is_ok());
+        let old = Playback {
+            title: "Old".to_owned(),
+            uri: "spotify:track:0".to_owned(),
+            ..Playback::default()
+        };
+        Report::update(|report| report.playback = Some(old));
+        let state = json!({ "type": "playback_state", "item": { "uri": "spotify:track:1",
+            "decorations": { "identity": { "name": "New" } } } });
+        testing::program_says(true, &state.to_string());
+        testing::reply(200, "[false]");
+        reconcile("d");
+        let title = || Report::load().playback.map(|now| now.title);
+        assert_eq!(title(), Some("New".to_owned()));
+        // The same song is left as it is, with what only Spotify says of it.
+        Report::update(|report| {
+            if let Some(now) = &mut report.playback {
+                now.context = "spotify:album:a".to_owned();
+            }
+        });
+        testing::program_says(true, &state.to_string());
+        reconcile("d");
+        let context = Report::load().playback.map(|now| now.context);
+        assert_eq!(context, Some("spotify:album:a".to_owned()));
     }
 
     #[test]
