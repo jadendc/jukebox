@@ -28,7 +28,7 @@ cargo install --path jukebox
 rexkit-jukebox login CLIENT_ID
 rexkit-jukebox install
 rex config reload
-rex block new dev.rexkit.jukebox
+rex block new dev.rexkit.jukebox.player
 ```
 
 `login` opens your browser and waits up to 5 minutes for the answer, on port 8888.
@@ -212,7 +212,7 @@ rexkit-jukebox soloist PATH_TO_SOLOIST
 rexkit-jukebox player soloist
 ```
 
-Or choose it for one pane: `rex block new dev.rexkit.jukebox '{"player":"soloist"}'`. `rexkit-jukebox player app` goes back.
+Or choose it for one pane: `rex block new dev.rexkit.jukebox.player '{"player":"soloist"}'`. `rexkit-jukebox player app` goes back.
 
 With Soloist set up, the devices (`d`) also have a row to play with it, and one to go back to the Spotify app.
 

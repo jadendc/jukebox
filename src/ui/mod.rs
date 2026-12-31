@@ -866,7 +866,7 @@ impl RexBlock for Spotify {
             keys: None,
         };
         BlockSpec {
-            flavor: "dev.rexkit.jukebox".to_owned(),
+            flavor: "dev.rexkit.jukebox.player".to_owned(),
             plugin_name: "rexkit_jukebox".to_owned(),
             action_name: "rexkit_jukebox_open".to_owned(),
             title: "Jukebox".to_owned(),
