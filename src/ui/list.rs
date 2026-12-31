@@ -25,6 +25,11 @@ use rexkit_block::{
     Frame, KeyEvent, MouseEvent, MouseKind, Span, Style,
 };
 
+/// Whether the layout is the one with panels.
+fn paneled() -> bool {
+    super::surface::canvas(&crate::settings::get()).is_some()
+}
+
 /// Whether hearts tell anything here: every row of Liked Songs has one.
 fn hearted(listing: &Listing) -> bool {
     listing
@@ -203,8 +208,14 @@ impl Spotify {
         (title_style, under_style): (Option<Style>, Option<Style>),
     ) {
         let dim = Style::plain().dim();
-        frame.print_styled(TEXT_X, y, title, title_style.unwrap_or_default());
-        let under_style = under_style.unwrap_or_else(|| dim.clone());
+        Self::draw_title(frame, TEXT_X, y, &title, title_style);
+        let under_style = under_style.unwrap_or_else(|| {
+            if paneled() {
+                Style::plain().fg(super::deck::colors().2)
+            } else {
+                dim.clone()
+            }
+        });
         frame.print_styled(TEXT_X, y + 1, under, under_style);
         // Devices have no picture to wait for.
         if found.kind != "device" && !thumbs.draw(frame, 3, y, &found.image, pictures) {
@@ -212,6 +223,20 @@ impl Spotify {
                 frame.print_styled(3, y, "░░░░", dim.clone());
             }
         }
+    }
+
+    /// The first line of a row. With panels its name stands out from the columns after it, as in
+    /// the app.
+    fn draw_title(frame: &mut Frame, x: u16, y: u16, line: &str, style: Option<Style>) {
+        if !paneled() {
+            frame.print_styled(x, y, line, style.unwrap_or_default());
+            return;
+        }
+        // The name is padded, and at least two spaces set the next column off.
+        let (name, rest) = line.split_at(line.find("  ").unwrap_or(line.len()));
+        let name = Span::styled(name, style.unwrap_or_default().bold());
+        let rest = Span::styled(rest, Style::plain().fg(super::deck::colors().2));
+        frame.print(x, y, vec![name, rest]);
     }
 
     /// Shows an empty search box.
@@ -482,7 +507,7 @@ impl Spotify {
                         under.clone().unwrap_or_else(|| dim.clone()),
                     );
                     let title = table::text(plan, found);
-                    frame.print_styled(TEXT_X, row, title, style.unwrap_or_default());
+                    Self::draw_title(frame, TEXT_X, row, &title, style);
                     let who = truncate(&table::who(found), plan[0].2.min(room));
                     let under = under.unwrap_or_else(|| dim.clone());
                     frame.print_styled(TEXT_X, row + 1, who, under);

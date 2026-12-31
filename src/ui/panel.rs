@@ -28,6 +28,8 @@ const SMALLEST: u16 = 8;
 const PHOTO: u16 = 10;
 /// The lines of the lyrics and of the biography.
 const WORDS: usize = 5;
+/// The rows the lyrics take, wrapped. Always as many, so that what is under them stays put.
+const WORD_ROWS: usize = 8;
 const BIO: usize = 3;
 const NEXT: usize = 3;
 /// Time before asking about the same artist again.
@@ -55,7 +57,8 @@ struct Sheet<'a> {
 
 impl Sheet<'_> {
     fn room(&self) -> usize {
-        usize::from(self.frame.width.saturating_sub(LEFT + 1))
+        // One column is left free at the right of a card, inside and out.
+        usize::from(self.frame.width.saturating_sub(LEFT + 2))
     }
 
     /// Text at column `x` of this row, which stays the row.
@@ -64,7 +67,7 @@ impl Sheet<'_> {
         if self.y >= self.frame.height {
             return;
         }
-        let room = usize::from(self.frame.width.saturating_sub(x));
+        let room = usize::from(self.frame.width.saturating_sub(x + 2));
         let text = truncate(text, room);
         if let Some(hit) = hit {
             self.hits.push((self.y, x..x + cells(&text), hit));
@@ -189,6 +192,7 @@ impl Spotify {
             sheet.row(&format!("sleep: end of {end}"), dim.clone(), None);
         }
 
+        let bold_name = Style::plain().bold();
         let raised = raised();
         if lyrics::enabled() {
             sheet.heading("Lyrics");
@@ -203,13 +207,32 @@ impl Spotify {
                 };
                 words.push((says.to_owned(), false));
             }
+            let marked = if paneled() {
+                Style::plain().fg("#ffffff").bold()
+            } else {
+                Style::plain().fg(accent()).bold()
+            };
+            // Without cards there is no room to spare for a line's second row.
+            // Cards are dark enough for white words: the sung line is the bold one.
+            let other = if paneled() {
+                Style::plain().fg("#d0d0d0")
+            } else {
+                dim.clone()
+            };
+            let mut rows = Vec::new();
             for (words, current) in words {
-                let marked = if paneled() {
-                    Style::plain().fg("#ffffff").bold()
+                let style = if current { &marked } else { &other };
+                if paneled() {
+                    let lines = lines_by(&words, sheet.room(), 1, rexkit_block::widgets::width);
+                    rows.extend(lines.into_iter().map(|line| (line, style.clone())));
                 } else {
-                    Style::plain().fg(accent()).bold()
-                };
-                let style = if current { marked } else { dim.clone() };
+                    rows.push((words, style.clone()));
+                }
+            }
+            if paneled() {
+                rows.resize(WORD_ROWS, (String::new(), other));
+            }
+            for (words, style) in rows {
                 sheet.row(&words, style, Some(Hit::Lyrics));
             }
             if let Some(raised) = &raised {
@@ -236,7 +259,7 @@ impl Spotify {
             &now.artists
         };
         for (name, uri) in artists.iter().filter(|one| !one.0.is_empty()) {
-            sheet.row(name, plain.clone(), Some(Hit::Page(uri.clone())));
+            sheet.row(name, bold_name.clone(), Some(Hit::Page(uri.clone())));
         }
         if !now.album.is_empty() {
             let album = (!now.album_uri.is_empty()).then_some(Hit::Album);
@@ -304,7 +327,12 @@ impl Spotify {
         if info::may_ask().1 && !page.bio.is_empty() {
             let lines = lines_by(&page.bio, sheet.room(), 1, width);
             for words in lines.into_iter().take(BIO) {
-                sheet.row(&words, Style::plain(), link.clone());
+                let style = if paneled() {
+                    Style::plain().dim()
+                } else {
+                    Style::plain()
+                };
+                sheet.row(&words, style, link.clone());
             }
         }
     }

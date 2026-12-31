@@ -296,7 +296,7 @@ impl Spotify {
             let name = if plays {
                 Style::plain().fg(accent()).bold()
             } else {
-                Style::plain()
+                Style::plain().bold()
             };
             // The row whose list shows stands out, as far as its words go.
             let lit = open.is_some() && source_of(&row) == open;

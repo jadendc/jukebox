@@ -17,7 +17,7 @@ use rexkit_block::{Frame, MouseEvent, Style};
 /// The smallest pane that has them: the buttons on the right need the width.
 const LEAST: (u16, u16) = (116, 24);
 /// The rows of the bar: the buttons, the progress and the device.
-pub(super) const ROWS: u16 = 4;
+pub(super) const ROWS: u16 = 5;
 /// The columns and rows of a button.
 pub(super) const BUTTON: (u16, u16) = (4, 2);
 /// Where the title and the artist start, after the cover.
@@ -33,6 +33,8 @@ pub(super) enum Does {
     Key(&'static str),
     Command(&'static str),
     /// Shows, but Spotify doesn't allow it now.
+    /// Silences, or brings the volume back.
+    Mute,
     Nothing,
 }
 
@@ -47,7 +49,7 @@ pub(super) fn colors() -> (String, String, String) {
     let palette = crate::settings::get().palette();
     let canvas = palette.canvas.unwrap_or("#000000");
     let text = palette.text.unwrap_or("#ffffff");
-    let muted = palette.muted.unwrap_or("#b3b3b3");
+    let muted = palette.muted.unwrap_or("#a7a7a7");
     (canvas.to_owned(), text.to_owned(), muted.to_owned())
 }
 
@@ -110,7 +112,7 @@ impl Spotify {
         let volume = self.report.playback.as_ref()?.volume?;
         let mut slider = Slider {
             x: 0,
-            y: size.1 - ROWS + 2,
+            y: size.1 - ROWS + 3,
             cells: VOLUME,
             volume,
             buttons: true,
@@ -119,7 +121,7 @@ impl Spotify {
         Some(slider)
     }
 
-    /// The buttons of the bar, on its first two rows.
+    /// The buttons of the bar, on the two rows under its empty first one.
     fn spots(&self, size: (u16, u16), playback: &Playback) -> Vec<Spot> {
         let middle = size.0 / 2 - BUTTON.0 / 2;
         let command = |name: &'static str| {
@@ -166,7 +168,7 @@ impl Spotify {
             .deck_slider(size)
             .map_or_else(|| size.0.saturating_sub(1), |slider| slider.x);
         let right = [
-            (Icon::Volume, Does::Nothing),
+            (Icon::Volume, Does::Mute),
             (Icon::Devices, Does::Key("d")),
             (Icon::Queue, Does::Key("q")),
             (Icon::Lyrics, Does::Key("l")),
@@ -192,7 +194,7 @@ impl Spotify {
             "#000000".to_owned()
         } else if on {
             super::accent()
-        } else if spot.does == Does::Nothing && spot.icon != Icon::Volume {
+        } else if spot.does == Does::Nothing {
             // Greyed, as the app has what it doesn't allow.
             "#535353".to_owned()
         } else {
@@ -213,7 +215,8 @@ impl Spotify {
         let Some(playback) = &self.report.playback else {
             return;
         };
-        let y = frame.height - ROWS + 1;
+        // A row of canvas stays above, so that nothing touches the panels.
+        let y = frame.height - ROWS + 2;
         for spot in self.spots(size, playback) {
             let what = Self::look(&spot, playback);
             draw_button(frame, (spot.x, y), &what, says(spot.icon));
@@ -244,7 +247,7 @@ impl Spotify {
         }
         if let Some(says) = self.device_strip(frame.width) {
             let style = super::chrome::accent_fill();
-            frame.print_styled(1, y + ROWS - 1, says, style);
+            frame.print_styled(1, frame.height, says, style);
         }
         let url = &playback.thumb;
         let drawn = !url.is_empty()
@@ -276,6 +279,10 @@ impl Spotify {
             }
             return;
         }
+        // The first row is padding.
+        let Some(line) = line.checked_sub(1) else {
+            return;
+        };
         if line < BUTTON.1 {
             if event.x < TEXT - 1 {
                 self.playing_menu(true);
@@ -290,6 +297,7 @@ impl Spotify {
             match clicked(&row, event.x) {
                 Some(Does::Key(key)) => return self.player_key(key),
                 Some(Does::Command(command)) => return self.command(command),
+                Some(Does::Mute) => return self.toggle_mute(),
                 Some(Does::Nothing) => return,
                 None => {}
             }
@@ -398,11 +406,19 @@ mod tests {
         let press = |pane: &mut Spotify, x, line| {
             pane.on_mouse(testing::mouse(MouseKind::Down, x, top + line));
         };
-        press(&mut pane, at(Icon::Previous).x + 1, 1);
         press(&mut pane, at(Icon::Queue).x + 1, 0);
+        assert_eq!(pane.screen.trail, []);
+        press(&mut pane, at(Icon::Previous).x + 1, 2);
+        press(&mut pane, at(Icon::Queue).x + 1, 1);
         assert_eq!(pane.screen.trail.last(), Some(&crate::api::Source::Queue));
-        press(&mut pane, at(Icon::Devices).x + 1, 1);
+        press(&mut pane, at(Icon::Devices).x + 1, 2);
         assert_eq!(pane.screen.trail.last(), Some(&crate::api::Source::Devices));
+        press(&mut pane, at(Icon::Volume).x + 1, 1);
+        let volume = pane.report.playback.as_ref().and_then(|now| now.volume);
+        assert_eq!(volume, Some(0));
+        press(&mut pane, at(Icon::Volume).x + 1, 2);
+        let volume = pane.report.playback.as_ref().and_then(|now| now.volume);
+        assert_eq!(volume, Some(50));
         press(&mut pane, 3, 1);
         assert!(pane.screen.menu.is_some());
     }

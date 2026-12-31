@@ -104,7 +104,7 @@ mod tests {
             set.set_theme(Theme::Spotify);
         });
         assert_eq!(style_of(&frame, "in").bg.as_deref(), Some("#121212"));
-        assert_eq!(style_of(&frame, "faint").fg.as_deref(), Some("#b3b3b3"));
+        assert_eq!(style_of(&frame, "faint").fg.as_deref(), Some("#a7a7a7"));
         assert_eq!(style_of(&frame, "out"), Style::plain());
         // Nothing is drawn over the corners, which stay the card's.
         let drawn = testing::text_of(&frame.ops[0]);

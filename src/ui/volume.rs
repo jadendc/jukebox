@@ -186,7 +186,7 @@ impl Spotify {
     }
 
     /// Silences, or brings back what there was before.
-    fn toggle_mute(&mut self) {
+    pub(super) fn toggle_mute(&mut self) {
         let Some(volume) = self.report.playback.as_ref().and_then(|now| now.volume) else {
             return;
         };

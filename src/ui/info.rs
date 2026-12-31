@@ -403,7 +403,9 @@ impl Spotify {
         let Some(playback) = self.report.playback.as_ref().filter(|_| rows > 0) else {
             return;
         };
-        let line = y.checked_sub(self.footer_top());
+        // The tall bar's first row is padding.
+        let padding = u16::from(!super::chrome::slim(self.size) && self.tall(self.size));
+        let line = y.checked_sub(self.footer_top() + padding);
         let title = width(&playback.title);
         if super::chrome::slim(self.size) {
             // The title, a dot and the artist, on one line.

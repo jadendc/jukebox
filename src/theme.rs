@@ -88,7 +88,7 @@ impl Theme {
         match self {
             Self::Default => PLAIN,
             Self::Spotify => painted([
-                "#1ed760", "#ffffff", "#b3b3b3", "#121212", "#000000", "#2a2a2a", "#ffffff",
+                "#1ed760", "#ffffff", "#a7a7a7", "#121212", "#000000", "#2a2a2a", "#ffffff",
             ]),
             Self::Nord => painted([
                 "#88c0d0", "#d8dee9", "#8f9bb3", "#2e3440", "#20242d", "#434c5e", "#eceff4",

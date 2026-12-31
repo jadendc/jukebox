@@ -494,7 +494,7 @@ impl Spotify {
             let cells = (pane / 3).min(48);
             return Some(Bar {
                 x: pane.saturating_sub(2 * time + cells + 2) / 2 + time + 1,
-                y: height - rows + 3,
+                y: height - rows + 4,
                 cells,
             });
         }
