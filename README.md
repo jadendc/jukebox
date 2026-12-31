@@ -21,10 +21,10 @@ Create the Spotify app:
 2. Add the redirect URI `http://127.0.0.1:8888/callback`, exactly so.
 3. Copy its **Client ID**. Jukebox doesn't use the client secret.
 
-Then, from the top of this repository. The commands are the same on macOS, Linux and Windows:
+Then, in a terminal. The commands are the same on macOS, Linux and Windows:
 
 ```bash
-cargo install --path jukebox
+cargo install --git https://github.com/jadendc/jukebox
 rexkit-jukebox setup
 rex block new dev.rexkit.jukebox.player
 ```
@@ -42,7 +42,7 @@ While nothing plays, the player offers to resume the last song, pick a device or
 Get the new code, then:
 
 ```bash
-cargo install --path jukebox
+cargo install --git https://github.com/jadendc/jukebox
 rexkit-jukebox install
 rex config reload
 ```

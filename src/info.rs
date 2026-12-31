@@ -835,7 +835,7 @@ mod tests {
         // The next process keeps away too.
         let from: u64 = store::load("musicbrainz.json").unwrap_or_default();
         assert!(from > now_ms() + 60_000);
-        assert!(AGENT.ends_with("( https://github.com/ZBGC/rexkit-examples )"));
+        assert!(AGENT.ends_with("( https://github.com/jadendc/jukebox )"));
     }
 
     #[test]
