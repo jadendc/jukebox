@@ -33,7 +33,7 @@ rex block new dev.rexkit.jukebox.player
 
 Logging in opens your browser and waits up to 5 minutes for the answer, on port 8888.
 
-`rexkit-jukebox doctor` says what is set up (login, Soloist and its key, Rex) and what to do about the rest. It prints no secrets. A new pane starts with a short tour; `esc` skips it.
+`rexkit-jukebox doctor` says what is set up (login, Soloist and its key, Rex) and what to do about the rest. It also lists the latest requests that Spotify limited; until such a wait ends, Jukebox doesn't ask the same thing again, though it still sends what you press. It prints no secrets. A new pane starts with a short tour; `esc` skips it.
 
 While nothing plays, the player offers to resume the last song, pick a device or open Liked Songs: choose with up, down and `enter`, or click.
 

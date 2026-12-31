@@ -6,6 +6,7 @@
 
 mod catalog;
 mod edit;
+mod limits;
 mod player;
 mod releases;
 mod top;
@@ -18,6 +19,7 @@ pub(crate) use edit::{
     add, check_cover, create, is_saved, remove, rename, reorder, save_details, saved, toggle_saved,
     Details,
 };
+pub(crate) use limits::summary as limits;
 pub(crate) use player::{
     control, cover_url, device_named, next_device, play, play_liked, play_songs, playback, start,
     thumb_url, transfer, Playback, Quality,
@@ -137,6 +139,10 @@ fn send_jpeg(url: &str, base64: &str) -> Result<(), Error> {
 }
 
 fn exchange(method: &str, url: &str, body: Option<Body<'_>>) -> Result<Value, Error> {
+    // Here, because some callers drop the wait, and would ask again at once.
+    if let Some(seconds) = limits::held(method, url) {
+        return Err(Error::Wait(seconds));
+    }
     let token = auth::access_token(None)?;
     let agent = agent()?;
     let what = (method, url, body);
@@ -157,7 +163,11 @@ fn exchange(method: &str, url: &str, body: Option<Body<'_>>) -> Result<Value, Er
                 .header("Retry-After")
                 .and_then(|text| text.parse().ok());
             let body = response.into_json().unwrap_or(Value::Null);
-            Err(error(status, wait, &body))
+            let error = error(status, wait, &body);
+            if let Error::Wait(seconds) = error {
+                limits::record(method, url, seconds);
+            }
+            Err(error)
         }
         Err(err) => Err(Error::Other(err.to_string())),
     }

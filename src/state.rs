@@ -450,6 +450,8 @@ pub(crate) fn forget() {
         "popped.json",
         "hearts.json",
         "releases.json",
+        // Or another client ID would be held back by this one's wait.
+        "limits.json",
     ] {
         let _ = fs::remove_file(store::path(name));
     }
