@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A click on the volume bar no longer drops the volume to 0 after a song was dragged and let go outside the list.
 - Redrawing takes less CPU: the search box and large names no longer read a system font once their picture is saved.
 - On panels the scrollbar is a thin gray thumb without a track, instead of a line in the accent color.
 - The Spotify layout looks and reflows more like Spotify's desktop app: dark panels, a top bar, Home with cover cards, headers for albums, playlists and artists, cards in the panel of what is playing, and lyrics on the cover's color.

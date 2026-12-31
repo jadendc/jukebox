@@ -1044,6 +1044,10 @@ impl RexBlock for Spotify {
     }
 
     fn on_mouse(&mut self, mut event: MouseEvent) {
+        // A song let go outside the list is still held, and would shift every later release.
+        if event.kind == MouseKind::Down {
+            self.screen.drag = None;
+        }
         if self.edge_mouse(&event) || self.topbar_mouse(&event) {
             return;
         }

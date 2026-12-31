@@ -443,6 +443,21 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_its_volume_stays_where_it_was_clicked() {
+        let mut pane = pane(&[]);
+        let slider = pane.deck_slider((160, 40)).unwrap();
+        // The middle of its bar, pressed and let go.
+        let x = slider.x + 2 + VOLUME / 2;
+        // A song was grabbed and let go over this bar, so the list never heard of it.
+        pane.screen.drag = serde_json::from_str(r#"{"from":0,"to":0,"uri":"u"}"#).ok();
+        for kind in [MouseKind::Down, MouseKind::Up] {
+            pane.on_mouse(testing::mouse(kind, x, slider.y));
+            let volume = pane.report.playback.as_ref().and_then(|now| now.volume);
+            assert!(volume.is_some_and(|now| now > 0), "{kind:?} {volume:?}");
+        }
+    }
+
+    #[test]
     fn its_buttons_do_what_they_picture() {
         let mut pane = pane(&["skipping_prev"]);
         let playback = pane.report.playback.clone().unwrap_or_default();
