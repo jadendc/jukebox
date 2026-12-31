@@ -248,7 +248,7 @@ impl Spotify {
         }
 
         let page = Page::new(&lyrics, area, look);
-        let current = lyrics.current(self.report.progress_ms(now_ms()));
+        let current = lyrics.current(self.lyrics_ms());
         // Timed lines follow the music. Others are scrolled.
         let timed = lyrics.lines.iter().any(|(at, _)| at.is_some());
         let first = if timed {

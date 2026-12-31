@@ -115,11 +115,50 @@ local function background(block, frame, ops)
   end
 end
 
+-- Lines at the end of a frame say what it changes to later: at each coming line of the lyrics.
+-- Returns the frame as it is by now, and asks to be drawn again at the next change.
+local function by_now(block, ops)
+  local base, changes, at = {}, {}, 1
+  while at <= #ops do
+    local first = ops[at].spans and ops[at].spans[1] and ops[at].spans[1].text or ""
+    local ms, from, drop, count = first:match("^\1later (%d+) (%d+) (%d+) (%d+)$")
+    if ms then
+      local change = { ms = tonumber(ms), from = tonumber(from), drop = tonumber(drop), ops = {} }
+      for n = 1, tonumber(count) do change.ops[n] = ops[at + n] end
+      changes[#changes + 1] = change
+      at = at + 1 + #change.ops
+    else
+      base[#base + 1] = ops[at]
+      at = at + 1
+    end
+  end
+  if #changes == 0 then return base end
+  local since = (rex.time.monotonic() - block.cache.drawn_at) * 1000
+  local due, coming
+  for _, change in ipairs(changes) do
+    if change.ms <= since then due = change else coming = coming or change.ms end
+  end
+  if coming then
+    local turn = block.cache.drawn_at * 1000 + coming
+    if block.cache.turn ~= turn then
+      block.cache.turn = turn
+      block:after((coming - since) / 1000 + 0.01, function(self) self:redraw() end)
+    end
+  end
+  if not due then return base end
+  local out = {}
+  for i = 1, due.from do out[#out + 1] = base[i] end
+  for _, op in ipairs(due.ops) do out[#out + 1] = op end
+  for i = due.from + due.drop + 1, #base do out[#out + 1] = base[i] end
+  return out
+end
+
 -- A line that starts with \1 marks the cover: how many of the next lines draw it with characters,
 -- the space for the picture, which cover it is and its file. It is never printed.
 local function draw_ops(frame, ops, block)
   local skip = 0
-  local over = background(block, frame, ops or {})
+  ops = by_now(block, ops or {})
+  local over = background(block, frame, ops)
   local edge, held = {}, {} -- what each row has in its first two columns, or a picture there
   local function behind(x)
     return over and function(y)

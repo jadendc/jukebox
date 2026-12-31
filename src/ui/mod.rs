@@ -68,6 +68,8 @@ mod up_next;
 mod view;
 mod volume;
 mod wake;
+#[cfg(test)]
+pub(crate) use wake::LATER;
 
 use crate::{
     api::{Found, Playback, Source, Tab},

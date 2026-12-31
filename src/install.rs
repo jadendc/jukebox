@@ -184,6 +184,8 @@ mod tests {
         assert!(block.contains("  local started\n  for _, call in"));
         // A drag reaches the program, and hovering doesn't.
         assert!(block.contains(r#"if ev.kind == "move" and ev.button then kind = "drag" end"#));
+        let later = crate::ui::LATER.replace('\u{1}', "\\1");
+        assert!(block.contains(&later), "{later}");
         // Lua reads the marker that the pane writes.
         let marker = cover::MARKER.replace('\u{1}', "\\1");
         assert!(block.contains(&format!("\"^{marker} ")));

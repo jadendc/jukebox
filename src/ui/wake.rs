@@ -7,18 +7,24 @@ use std::cell::Cell;
 
 use super::{due_at, Mode, Spotify};
 use crate::store::{self, now_ms};
-use rexkit_block::{Frame, Span};
+use rexkit_block::{DrawOp, Frame, Span};
 
 /// The longest without a run. It covers what only time changes, such as the minutes of a timer.
 const LONGEST_MS: u64 = 10_000;
 /// How soon to run again while something is under way.
 const SOON_MS: u64 = 1000;
+/// The most coming lines of the lyrics that one frame holds.
+const MOST_LATER: usize = 8;
+/// Starts the line before what the Lua puts into the frame later.
+pub(crate) const LATER: &str = "\u{1}later ";
 
 thread_local! {
     /// Set while a frame for Rex is drawn: whether its progress bars move.
     static MOVING: Cell<Option<bool>> = const { Cell::new(None) };
     /// Whether the frame has something that moves and only this program can draw, such as dots.
     static ANIMATED: Cell<bool> = const { Cell::new(false) };
+    /// Set while a coming frame is worked out: where the song is then, for the lyrics.
+    static LYRICS_AT: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 /// Notes that the frame has to be drawn again soon.
@@ -49,11 +55,56 @@ impl Spotify {
         MOVING.set(Some(self.playing() && self.scrubbed().is_none()));
     }
 
+    /// Where the song is, as far as the lyrics go.
+    pub(super) fn lyrics_ms(&self) -> u64 {
+        let now = || self.report.progress_ms(now_ms());
+        LYRICS_AT.get().unwrap_or_else(now)
+    }
+
+    /// What changes in `frame` at each coming line of the lyrics within `wait`, so that the Lua
+    /// shows it without another run of this program. Returns the lines that say so, and how long
+    /// until a line that they leave out.
+    fn later(&self, frame: &Frame, wait: u64) -> (Vec<DrawOp>, u64) {
+        let shown = self.screen.lyrics_open || self.words_beside();
+        if !shown || !self.playing() || self.scrubbed().is_some() {
+            return (Vec::new(), wait);
+        }
+        let progress = self.report.progress_ms(now_ms());
+        let lyrics = self.lyrics();
+        let mut times: Vec<u64> = lyrics
+            .lines
+            .iter()
+            .filter_map(|(at, _)| *at)
+            .filter(|&at| at > progress && at - progress < wait)
+            .collect();
+        times.sort_unstable();
+        times.dedup();
+        let mut lines = Vec::new();
+        for &at in times.iter().take(MOST_LATER) {
+            LYRICS_AT.set(Some(at));
+            let mut then = Frame::new(frame.width, frame.height);
+            self.draw(&mut then);
+            super::look::adapt(&mut then);
+            let (from, drop, put) = changed(&frame.ops, &then.ops);
+            let marker = format!("{LATER}{} {from} {drop} {}", at - progress, put.len());
+            lines.push(DrawOp {
+                x: 1,
+                y: 1,
+                spans: vec![Span::raw(marker)],
+            });
+            lines.extend_from_slice(put);
+        }
+        LYRICS_AT.set(None);
+        let left_out = times.get(MOST_LATER).map_or(wait, |at| at - progress);
+        (lines, left_out)
+    }
+
     /// After it, says when to wake.
     pub(super) fn end_frame(&self, frame: &mut Frame) {
+        let (later, wait) = self.later(frame, self.wake_ms());
         MOVING.set(None);
         let path = store::path(store::CHANGED);
-        let marker = format!("\u{1}wake {} {}", self.wake_ms(), path.display());
+        let marker = format!("\u{1}wake {wait} {}", path.display());
         frame.print(1, 1, vec![Span::raw(marker)]);
         // Where there are panels, only the view's fades.
         let areas = self.areas_for((frame.width, frame.height));
@@ -72,6 +123,8 @@ impl Spotify {
         if let Some(fade) = super::tint::fade_marker(over) {
             frame.print(1, 1, vec![Span::raw(fade)]);
         }
+        // Last, so that the lines they replace keep their places.
+        frame.ops.extend(later);
     }
 
     /// How long this frame stays right, unless a background process changes a file.
@@ -92,23 +145,35 @@ impl Spotify {
         }
         let now = now_ms();
         let asked = store::load("polled.json").unwrap_or(0);
-        let mut wait = due_at(&self.report, asked).saturating_sub(now);
-        if (screen.lyrics_open || self.words_beside()) && self.playing() {
-            let progress = self.report.progress_ms(now);
-            let lyrics = self.lyrics();
-            let next = lyrics.lines.iter().filter_map(|(at, _)| *at);
-            if let Some(at) = next.filter(|&at| at > progress).min() {
-                wait = wait.min(at - progress);
-            }
-        }
-        wait.min(LONGEST_MS)
+        due_at(&self.report, asked)
+            .saturating_sub(now)
+            .min(LONGEST_MS)
     }
+}
+
+/// Where `then` differs from `now`: after how many lines, how many to drop, and what to put there.
+/// A progress bar's marker is never a difference, as the Lua moves the bar itself.
+fn changed<'a>(now: &[DrawOp], then: &'a [DrawOp]) -> (usize, usize, &'a [DrawOp]) {
+    let bar = |span: &Span| span.text.starts_with("\u{1}bar ");
+    let same = |(one, other): &(&DrawOp, &DrawOp)| {
+        (one.x, one.y, one.spans.len()) == (other.x, other.y, other.spans.len())
+            && (one.spans.iter().zip(&other.spans)).all(|(a, b)| a == b || bar(a) && bar(b))
+    };
+    let from = now.iter().zip(then).take_while(same).count();
+    let ends = now[from..].iter().rev().zip(then[from..].iter().rev());
+    let after = ends.take_while(same).count();
+    (
+        from,
+        now.len() - from - after,
+        &then[from..then.len() - after],
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{api::Playback, lyrics::Lyrics, state::Report, testing};
+    use rexkit_block::RexBlock;
 
     fn pane() -> Spotify {
         let mut pane = testing::pane();
@@ -142,6 +207,58 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_holds_what_the_coming_lines_change() {
+        let mut pane = pane();
+        assert!(store::save("polled.json", &now_ms()).is_ok());
+        assert!(crate::settings::update(|set| set.lyrics = true).is_ok());
+        let lyrics = Lyrics {
+            uri: "spotify:track:1".to_owned(),
+            lines: vec![
+                (Some(0), "first".to_owned()),
+                (Some(2000), "second".to_owned()),
+            ],
+            problem: None,
+        };
+        assert!(store::save("lyrics.json", &lyrics).is_ok());
+        pane.screen.lyrics_open = true;
+        pane.on_resize(80, 24);
+        let drawn = |at: Option<u64>| {
+            LYRICS_AT.set(at);
+            let mut frame = Frame::new(80, 24);
+            pane.draw(&mut frame);
+            super::super::look::adapt(&mut frame);
+            LYRICS_AT.set(None);
+            frame.ops
+        };
+        ANIMATED.set(false);
+        pane.begin_frame();
+        let mut frame = Frame::new(80, 24);
+        pane.render(&mut frame);
+        pane.end_frame(&mut frame);
+        let text = |op: &DrawOp| op.spans.first().map(|span| span.text.clone());
+        let at = frame
+            .ops
+            .iter()
+            .position(|op| text(op).is_some_and(|text| text.starts_with(LATER)));
+        let at = at.unwrap_or(frame.ops.len());
+        let marker = frame.ops.get(at).and_then(text).unwrap_or_default();
+        let numbers: Vec<usize> = marker
+            .split_whitespace()
+            .filter_map(|word| word.parse().ok())
+            .collect();
+        let [delay, from, drop, count] = numbers[..] else {
+            panic!("{marker}");
+        };
+        assert!(delay <= 2000 && count > 0, "{marker}");
+        let mut later = drawn(Some(0));
+        later.splice(from..from + drop, frame.ops[at + 1..=at + count].to_vec());
+        let then = drawn(Some(2000));
+        assert_eq!(changed(&later, &then).2, [] as [DrawOp; 0]);
+        // The line is not a reason to wake any more.
+        assert!(pane.wake_ms() > 2000);
+    }
+
+    #[test]
     fn wakes_soon_only_when_something_is_under_way() {
         let mut pane = pane();
         assert!(store::save("polled.json", &now_ms()).is_ok());
@@ -155,7 +272,6 @@ mod tests {
         };
         assert!(store::save("lyrics.json", &lyrics).is_ok());
         pane.screen.lyrics_open = true;
-        assert!(pane.wake_ms() <= 2000);
         animated();
         assert_eq!(pane.wake_ms(), SOON_MS);
         ANIMATED.set(false);

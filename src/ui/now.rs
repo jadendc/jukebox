@@ -166,7 +166,7 @@ impl Spotify {
         if !lyrics::enabled() || lyrics.uri != self.uri() {
             return Vec::new();
         }
-        let current = lyrics.current(self.report.progress_ms(crate::store::now_ms()));
+        let current = lyrics.current(self.lyrics_ms());
         let from = current.unwrap_or(0).saturating_sub(1);
         let lines = lyrics.lines.iter().enumerate().skip(from).take(most);
         lines
