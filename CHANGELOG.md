@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The install command uses `--locked`, so that it builds with the versions that were tested.
+- A lock that one process took over from a slow one is no longer removed when the slow one ends.
 
 ## 0.2.0 - 2026-12-31
 

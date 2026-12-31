@@ -18,7 +18,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     process,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -163,20 +163,30 @@ pub(crate) fn remove_partial() {
 }
 
 /// A file that only one process at a time can make, held until dropped.
-pub(crate) struct Lock(PathBuf);
+pub(crate) struct Lock {
+    file: PathBuf,
+    /// Written in the file, to tell it from the lock of one who took it over.
+    owner: String,
+}
 
 impl Lock {
     /// Tries `tries` times, `wait` apart. A lock older than `stale` was left behind by a process
     /// that was stopped.
     pub(crate) fn take(name: &str, stale: Duration, tries: u32, wait: Duration) -> Option<Self> {
+        static TAKEN: AtomicU64 = AtomicU64::new(0);
         let file = path(name);
         if let Some(dir) = file.parent() {
             let _ = fs::create_dir_all(dir);
         }
+        // No two locks of one process, nor of two that run at once, are alike.
+        let count = TAKEN.fetch_add(1, Ordering::Relaxed);
+        let owner = format!("{} {count}", process::id());
         for _ in 0..tries {
             let mut options = fs::OpenOptions::new();
-            if options.write(true).create_new(true).open(&file).is_ok() {
-                return Some(Self(file));
+            if let Ok(mut made) = options.write(true).create_new(true).open(&file) {
+                // Unwritten, the file is left to turn stale, as no drop would know it.
+                made.write_all(owner.as_bytes()).ok()?;
+                return Some(Self { file, owner });
             }
             let old = fs::metadata(&file)
                 .and_then(|data| data.modified())
@@ -197,7 +207,10 @@ impl Lock {
 
 impl Drop for Lock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        // Another process may have taken it for stale, and hold it now.
+        if fs::read_to_string(&self.file).is_ok_and(|owner| owner == self.owner) {
+            let _ = fs::remove_file(&self.file);
+        }
     }
 }
 
@@ -232,6 +245,18 @@ mod tests {
         assert!(Lock::take("a.lock", Duration::ZERO, 20, Duration::from_millis(1)).is_some());
         drop(held);
         assert!(Lock::brief("a.lock").is_some());
+    }
+
+    #[test]
+    fn a_lock_that_was_taken_over_stays_with_its_new_holder() {
+        let first = Lock::brief("a.lock");
+        // Stale at once, so this one takes it over.
+        let second = Lock::take("a.lock", Duration::ZERO, 20, Duration::from_millis(1));
+        assert!(second.is_some());
+        drop(first);
+        assert!(Lock::brief("a.lock").is_none());
+        drop(second);
+        assert!(!path("a.lock").exists());
     }
 
     #[test]
