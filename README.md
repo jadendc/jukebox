@@ -23,6 +23,24 @@ Jukebox is a Spotify client in a terminal pane: play, search and manage your mus
 
 The pictures are drawn from Jukebox's own screen output, with made-up music and playlists.
 
+## What it looks like
+
+**The pane takes the color of the cover**, and fades to the next one when the song changes. Turn it on in the settings, under Looks: "Fading background", and "Color from cover" for the accent.
+
+![The queue in the color of the cover, going over from one song's to the next](docs/media/colors.gif)
+
+**Lyrics** fill the pane in a deep shade of the cover, the current line in white.
+
+![Lyrics for two songs, one on a brown background and one on a teal one](docs/media/lyrics.png)
+
+**Themes** repaint the whole pane: Spotify, Nord, Dracula, Gruvbox, a light paper one, or amber with your terminal's colors.
+
+![The Nord, Dracula, Gruvbox and paper themes](docs/media/themes.png)
+
+**Any pane size.** It drops what does not fit, down to a few lines.
+
+![The pane at 60 by 16 cells and at 44 by 8](docs/media/sizes.png)
+
 ## Why use it
 
 - **A fraction of the memory.** Playing on this computer, Jukebox took 181 MB, counting Soloist and what Rex needs to draw it; the Spotify desktop app took 1,022 MB.
