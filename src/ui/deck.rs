@@ -56,9 +56,11 @@ pub(super) fn colors() -> (String, String, String) {
 
 /// Draws an icon button from row `y`, two rows high. `says` stands for it until the picture shows.
 pub(super) fn draw_button(frame: &mut Frame, (x, y): (u16, u16), what: &Button, says: &str) {
+    // Until the picture shows, a disc's color is that of its letters: what is behind them must be
+    // the ground, which also fills the cells that the picture doesn't reach.
     let style = Style::plain()
-        .fg(what.disc.as_ref().map_or(&what.ink, |_| &what.ink).as_str())
-        .bg(what.disc.as_ref().unwrap_or(&what.ground).as_str());
+        .fg(what.disc.as_ref().unwrap_or(&what.ink).as_str())
+        .bg(what.ground.as_str());
     let place = Place {
         x,
         y,
@@ -66,7 +68,7 @@ pub(super) fn draw_button(frame: &mut Frame, (x, y): (u16, u16), what: &Button, 
         rows: BUTTON.1,
     };
     match art::button(what) {
-        Some(path) => art::show(frame, &place, &path, None, (says, style)),
+        Some(path) => art::show(frame, &place, &path, Some(&what.ground), (says, style)),
         None => {
             frame.print_styled(x + 1, y, says, style);
         }
@@ -411,6 +413,13 @@ mod tests {
         let shown = testing::screen_of(&pane, 160, 40);
         assert!(shown.contains("Song") && shown.contains("Band"), "{shown}");
         assert!(shown.contains("Playing on PC"), "{shown}");
+        // Each says what is behind it, or strips of another color show around it.
+        let bottom = frame.ops.iter().filter(|op| op.y > 40 - ROWS);
+        let pictures = bottom
+            .map(testing::text_of)
+            .filter(|text| text.starts_with(art::MARKER));
+        let bare: Vec<_> = pictures.filter(|text| text.contains(" - ")).collect();
+        assert_eq!(bare, Vec::<String>::new());
         // A smaller one keeps the short bars.
         assert!(!pane.tall((100, 40)) && !pane.tall((160, 20)));
     }
