@@ -1,0 +1,5 @@
+[default.extend-words]
+# A test types the letters.
+ba = "ba"
+# What a media player does.
+seeked = "seeked"

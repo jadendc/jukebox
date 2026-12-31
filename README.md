@@ -1,5 +1,9 @@
 # Jukebox
 
+[![CI](https://github.com/jadendc/jukebox/actions/workflows/ci.yml/badge.svg)](https://github.com/jadendc/jukebox/actions/workflows/ci.yml)
+![Line coverage: at least 90%](https://img.shields.io/badge/line%20coverage-%E2%89%A590%25-brightgreen)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Jukebox is a Spotify client for [Rex](https://www.superlogical.com/rex): a block that plays, searches and manages your music from a terminal pane.
 
 **Jukebox is not meant to replace Spotify.** It is a terminal-focused alternative. It is not made or endorsed by Spotify. All music, podcasts, audiobooks, covers and information about them come from Spotify.

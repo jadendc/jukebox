@@ -1,0 +1,63 @@
+# Run it by hand to prepare a release branch. Merging that branch's pull request publishes it.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Which part of the version to raise (current: keep it, for the first release)"
+        type: choice
+        options: [patch, minor, major, current]
+        default: patch
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  prepare:
+    name: Prepare the release branch
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Raise the version and date the notes
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          version=$(python3 .github/release.py prepare "$BUMP")
+          cargo update --workspace
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "release/v$version"
+          git commit -am "chore: release v$version"
+          git push origin "release/v$version"
+          echo "[Open the pull request for v$version](https://github.com/$GITHUB_REPOSITORY/compare/main...release/v$version?quick_pull=1)" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Tag and publish
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Publish a version that has notes and no tag yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -nE 's/^version = "([0-9.]+)"/\1/p' Cargo.toml)
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            exit 0
+          fi
+          python3 .github/release.py notes "$version" > "$RUNNER_TEMP/notes.md"
+          if ! grep -q . "$RUNNER_TEMP/notes.md"; then
+            exit 0
+          fi
+          gh release create "v$version" --target "$GITHUB_SHA" --title "v$version" --notes-file "$RUNNER_TEMP/notes.md"
