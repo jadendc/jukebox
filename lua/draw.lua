@@ -131,7 +131,7 @@ local function draw_ops(frame, ops, block)
     if op.x > 2 then return end
     for y = op.y, op.y + rows - 1 do held[y] = true end
   end
-  for _, op in ipairs(ops or {}) do
+  for at_op, op in ipairs(ops or {}) do
     local spans = moved(block, op.spans or {})
     local first = spans[1] and spans[1].text or ""
     if first:sub(1, 1) == "\1" then
@@ -144,14 +144,18 @@ local function draw_ops(frame, ops, block)
           hold(op, skip)
         end
       end
-      -- A button or a large name. Where it has clear parts, the color named shows through them,
-      -- or the fade where there is one.
+      -- A button or a large name. Where it has clear parts, each row shows through them the color
+      -- of the line that it stands in for, which may have a tint of its own.
       local high, broad, under, art = first:match("^\1art (%d+) (%d+) (%S+) (.+)$")
       if art then
-        local fade = behind(op.x)
         local place = { x = op.x, y = op.y, width = tonumber(broad), height = tonumber(high) }
         if under ~= "-" then
-          place.back = function(y) return fade and fade(y) or under end
+          place.back = function(y)
+            local line = ops[at_op + 1 + y - op.y]
+            local style = line and line.spans and line.spans[1] and line.spans[1].style
+            if over then style = over(style, op.x, y) end
+            return style and style.bg or under
+          end
         end
         if show_thumb(block, frame, art, place) then
           skip = tonumber(high)
