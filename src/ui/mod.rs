@@ -68,6 +68,7 @@ use crate::{
     api::{Found, Playback, Source, Tab},
     auth, background, cover, desktop,
     hearts::Hearts,
+    kept_lists,
     library::{self, Library},
     lyrics::Lyrics,
     once, sleep,
@@ -97,6 +98,10 @@ const SOONEST_MS: u64 = 2000;
 /// Commands that must not overtake one another on the way to Spotify.
 const ORDERED: [&str; 7] = [
     "seek", "volume", "shuffle", "repeat", "move", "play", "pause",
+];
+/// Commands that change what a list holds.
+const EDITS: [&str; 7] = [
+    "add", "remove", "move", "rename", "details", "create", "save",
 ];
 /// Commands after which a seek from before no longer counts. But for the first two, which set it
 /// themselves, neither does a play or pause.
@@ -548,6 +553,10 @@ impl Spotify {
             return false;
         }
         self.keep_before_of(words);
+        // Before it is done too, so that a list opened meanwhile isn't taken as it was.
+        if words.first().is_some_and(|word| EDITS.contains(word)) {
+            kept_lists::expire();
+        }
         if words.iter().take(2).any(|word| MOVES.contains(word)) {
             // Soloist's play comes with a word before it, and holds nothing.
             let sets = matches!(words, ["play" | "pause"]);

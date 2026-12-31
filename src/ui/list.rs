@@ -262,7 +262,7 @@ impl Spotify {
             self.screen.tab = *tab;
         }
         // Loading already, so that `load_rows` has nothing to write. A list seen before shows as it
-        // was, until the answer is here.
+        // was, until the answer is here, and a young one needs none.
         let kept = kept_lists::show(&source, until);
         let mut listing = kept.unwrap_or_else(|| Listing {
             source: Some(source.clone()),
@@ -274,8 +274,17 @@ impl Spotify {
             matches!(source, Source::Search { .. }) && matches!(self.screen.mode, Mode::Search);
         // A kept order is only right with every row.
         listing.all = self.screen.reordered();
+        // A young list is only asked for the rows that it lacks.
+        let from = if listing.loading {
+            Some(0)
+        } else {
+            listing.next.filter(|_| listing.wants(listing.rows.len()))
+        };
+        listing.loading = from.is_some();
         self.new_listing(listing);
-        self.ask_for_rows(&source, 0);
+        if let Some(offset) = from {
+            self.ask_for_rows(&source, offset);
+        }
     }
 
     fn back(&mut self) {
