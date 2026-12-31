@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Theme {
     /// Amber, on the terminal's own colors.
-    #[default]
+    #[cfg_attr(test, default)]
     Default,
+    #[cfg_attr(not(test), default)]
     Spotify,
     Nord,
     Dracula,
@@ -36,6 +37,8 @@ pub(crate) struct Palette {
     /// In place of dim text.
     pub(crate) muted: Option<&'static str>,
     pub(crate) background: Option<&'static str>,
+    /// What shows between the panels, where the layout has them.
+    pub(crate) canvas: Option<&'static str>,
     /// The buttons that don't stand out, and the words on them.
     pub(crate) button: &'static str,
     pub(crate) on_button: &'static str,
@@ -49,19 +52,21 @@ const PLAIN: Palette = Palette {
     text: None,
     muted: None,
     background: None,
+    canvas: None,
     button: "#4a4d55",
     on_button: "#ffffff",
 };
 
 /// A theme that paints the whole pane, so that it reads on any terminal.
 const fn painted(
-    [accent, text, muted, background, button, on_button]: [&'static str; 6],
+    [accent, text, muted, background, canvas, button, on_button]: [&'static str; 7],
 ) -> Palette {
     Palette {
         accent,
         text: Some(text),
         muted: Some(muted),
         background: Some(background),
+        canvas: Some(canvas),
         button,
         on_button,
     }
@@ -70,7 +75,7 @@ const fn painted(
 impl Theme {
     pub(crate) const fn name(self) -> &'static str {
         match self {
-            Self::Default => "default",
+            Self::Default => "amber",
             Self::Spotify => "Spotify",
             Self::Nord => "Nord",
             Self::Dracula => "Dracula",
@@ -83,19 +88,19 @@ impl Theme {
         match self {
             Self::Default => PLAIN,
             Self::Spotify => painted([
-                "#1db954", "#ffffff", "#a7a7a7", "#121212", "#2a2a2a", "#ffffff",
+                "#1ed760", "#ffffff", "#b3b3b3", "#121212", "#000000", "#2a2a2a", "#ffffff",
             ]),
             Self::Nord => painted([
-                "#88c0d0", "#d8dee9", "#8f9bb3", "#2e3440", "#434c5e", "#eceff4",
+                "#88c0d0", "#d8dee9", "#8f9bb3", "#2e3440", "#20242d", "#434c5e", "#eceff4",
             ]),
             Self::Dracula => painted([
-                "#bd93f9", "#f8f8f2", "#8b93b8", "#282a36", "#44475a", "#f8f8f2",
+                "#bd93f9", "#f8f8f2", "#8b93b8", "#282a36", "#191a21", "#44475a", "#f8f8f2",
             ]),
             Self::Gruvbox => painted([
-                "#fabd2f", "#ebdbb2", "#a89984", "#282828", "#504945", "#ebdbb2",
+                "#fabd2f", "#ebdbb2", "#a89984", "#282828", "#1a1a1a", "#504945", "#ebdbb2",
             ]),
             Self::Paper => painted([
-                "#a85400", "#222222", "#666666", "#faf4e8", "#ddd4c0", "#222222",
+                "#a85400", "#222222", "#666666", "#faf4e8", "#e6dcc6", "#ddd4c0", "#222222",
             ]),
         }
     }
@@ -104,7 +109,7 @@ impl Theme {
 /// White on black, and nothing faint.
 pub(crate) const fn high_contrast(accent: &'static str) -> Palette {
     painted([
-        accent, "#ffffff", "#ffffff", "#000000", "#ffffff", "#000000",
+        accent, "#ffffff", "#ffffff", "#000000", "#000000", "#ffffff", "#000000",
     ])
 }
 
@@ -117,6 +122,7 @@ mod tests {
         for (at, theme) in THEMES.into_iter().enumerate() {
             let palette = theme.palette();
             assert_eq!(palette.background.is_some(), at > 0, "{}", theme.name());
+            assert_eq!(palette.canvas.is_some(), at > 0);
             assert_eq!(palette.text.is_some(), palette.muted.is_some());
             assert!(THEMES[at + 1..]
                 .iter()

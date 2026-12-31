@@ -1,7 +1,8 @@
-//! What goes above the rows of a playlist, under the header of the page: its cover, its name, how
+//! What goes above the rows of a playlist or an album, under the header of the page: its cover, its name, how
 //! much is in it, and buttons to play or shuffle it. It only draws what the list has loaded.
 
 use super::{
+    big,
     chrome::{accent_fill, print_to, quiet_fill},
     Spotify, View,
 };
@@ -10,6 +11,12 @@ use rexkit_block::{widgets::width, Frame, MouseEvent, MouseKind, Style};
 
 /// Its lines: the name, the count, the buttons and an empty one.
 const ROWS: u16 = 4;
+/// With a large cover: the cover, an empty line, the buttons and another.
+const TALL_ROWS: u16 = TALL_COVER / 2 + 3;
+/// The columns of the large cover.
+const TALL_COVER: u16 = 16;
+/// The smallest view that has the large one.
+const TALL_FROM: (u16, u16) = (70, 28);
 /// A shorter view keeps its lines for the songs.
 const LEAST_HEIGHT: u16 = 14;
 /// A narrower one has no room for the cover, as its rows don't either.
@@ -19,6 +26,12 @@ const SHUFFLE: &str = " ⇄ shuffle ";
 /// The columns of the two buttons.
 const PLAY_X: u16 = 3;
 const SHUFFLE_X: u16 = 12;
+/// What the header is of.
+struct Head<'a> {
+    uri: &'a str,
+    name: &'a str,
+    kind: &'static str,
+}
 
 /// The line that says how much is in the list. The count and the time are only known once every
 /// row is here.
@@ -40,16 +53,25 @@ pub(super) fn amount(listing: &Listing) -> String {
 }
 
 impl Spotify {
-    /// The address and name of the playlist that has a header. `None` where none shows.
-    fn headed(&self) -> Option<(&str, &str)> {
-        match self.screen.trail.last() {
-            Some(Source::Playlist { uri, name })
-                if self.screen.view == View::List && self.body().1 >= LEAST_HEIGHT =>
-            {
-                Some((uri, name))
-            }
-            _ => None,
+    /// The playlist or album that has a header. `None` where none shows.
+    fn headed(&self) -> Option<Head<'_>> {
+        if self.screen.view != View::List || self.body().1 < LEAST_HEIGHT {
+            return None;
         }
+        let (uri, name, kind) = match self.screen.trail.last()? {
+            Source::Playlist { uri, name } => (uri, name, "Playlist"),
+            // Only the Spotify layout heads an album, as the app does.
+            Source::Album { uri, name } if paneled() => (uri, name, "Album"),
+            _ => return None,
+        };
+        Some(Head { uri, name, kind })
+    }
+
+    /// Whether the header is the tall one, with a large cover and name.
+    pub(super) fn tall_header(&self) -> bool {
+        let (wide, height) = self.body();
+        let roomy = wide >= TALL_FROM.0 && height >= TALL_FROM.1;
+        roomy && paneled() && !crate::settings::get().compact && self.headed().is_some()
     }
 
     fn header_has_cover(&self) -> bool {
@@ -58,14 +80,18 @@ impl Spotify {
 
     /// The rows that the header takes above the list. None without one.
     pub(super) fn header_rows(&self) -> u16 {
-        self.headed().map_or(0, |_| ROWS)
+        let rows = if self.tall_header() { TALL_ROWS } else { ROWS };
+        self.headed().map_or(0, |_| rows)
     }
 
     /// Draws it from row `top`, when `header_rows` isn't 0.
     pub(super) fn draw_header(&self, frame: &mut Frame, listing: &Listing, top: u16) {
-        let Some((_, name)) = self.headed() else {
+        let Some(Head { name, kind, .. }) = self.headed() else {
             return;
         };
+        if self.tall_header() {
+            return self.draw_tall_header(frame, listing, top, (name, kind));
+        }
         let mut x = 3;
         if self.header_has_cover() {
             let url = self.header_cover(listing).unwrap_or_default();
@@ -87,11 +113,62 @@ impl Spotify {
         frame.print_styled(SHUFFLE_X, top + 2, SHUFFLE, quiet_fill());
     }
 
+    fn draw_tall_header(
+        &self,
+        frame: &mut Frame,
+        listing: &Listing,
+        top: u16,
+        (name, kind): (&str, &str),
+    ) {
+        let url = self.header_cover(listing).unwrap_or_default();
+        let thumbs = self.thumbs();
+        if !thumbs.draw_card(frame, (3, top), TALL_COVER, url, self.marks_pictures()) {
+            let blank = "░".repeat(usize::from(TALL_COVER));
+            for y in top..top + TALL_COVER / 2 {
+                frame.print_styled(3, y, blank.clone(), Style::plain().dim());
+            }
+        }
+        let x = 3 + TALL_COVER + 2;
+        let end = frame.width;
+        let plain = Style::plain();
+        let bold = Style::plain().bold();
+        // The words stand on the foot of the cover, as in the app.
+        let foot = top + TALL_COVER / 2 - 1;
+        let year = listing.about.as_ref().and_then(|about| about.year);
+        let counted = match (year.filter(|_| kind == "Album"), amount(listing)) {
+            (Some(year), songs) if !songs.is_empty() => format!("{year} · {songs}"),
+            (_, songs) => songs,
+        };
+        print_to(frame, (x, foot), end, &counted, Style::plain().dim());
+        let large = big::draws(name) && big::width(name) < usize::from(end.saturating_sub(x));
+        let above = if large {
+            let first = foot - 1 - u16::try_from(big::ROWS).unwrap_or(0);
+            for (y, row) in (first..).zip(big::rows(name)) {
+                frame.print_styled(x, y, row, bold.clone());
+            }
+            first - 1
+        } else {
+            print_to(frame, (x, foot - 2), end, name, bold);
+            foot - 4
+        };
+        print_to(frame, (x, above), end, kind, plain);
+        let buttons = top + TALL_COVER / 2 + 1;
+        frame.print_styled(PLAY_X, buttons, PLAY, accent_fill());
+        frame.print_styled(SHUFFLE_X, buttons, SHUFFLE, quiet_fill());
+        let colors = thumbs.rgb(url);
+        super::tint::head(frame, &colors, (top, buttons));
+    }
+
     /// `true` if the event was for one of its buttons.
     pub(super) fn header_mouse(&mut self, event: &MouseEvent) -> bool {
         // Its first row is under those of the page's header.
-        let buttons = self.rows_from().saturating_sub(ROWS) + 2;
-        let Some((uri, _)) = self.headed() else {
+        let below = if self.tall_header() {
+            TALL_COVER / 2 + 1
+        } else {
+            2
+        };
+        let buttons = self.rows_from().saturating_sub(self.header_rows()) + below;
+        let Some(Head { uri, .. }) = self.headed() else {
             return false;
         };
         if event.kind != MouseKind::Down || event.y != buttons {
@@ -119,6 +196,11 @@ impl Spotify {
         let image = listing.about.as_ref()?.image.as_str();
         Some(image).filter(|url| !url.is_empty())
     }
+}
+
+/// Whether the layout is the one with panels.
+fn paneled() -> bool {
+    super::surface::canvas(&crate::settings::get()).is_some()
 }
 
 #[cfg(test)]
@@ -198,5 +280,44 @@ mod tests {
             let last = started.last().map(|words| words[..2].join(" "));
             assert_eq!(last, Some(format!("{command} spotify:playlist:p")));
         }
+    }
+
+    fn tall(source: Source) -> Spotify {
+        let mut pane = pane(3, None);
+        assert!(settings::update(|set| {
+            set.layout = settings::Layout::Spotify;
+            set.set_theme(crate::theme::Theme::Spotify);
+        })
+        .is_ok());
+        pane.screen.trail = vec![source];
+        pane.on_resize(120, 40);
+        pane
+    }
+
+    #[test]
+    fn a_roomy_pane_heads_an_album_with_a_large_cover_and_name() {
+        let pane = tall(Source::Album {
+            uri: "spotify:album:1".to_owned(),
+            name: "Tides".to_owned(),
+        });
+        assert!(pane.tall_header());
+        assert_eq!(pane.header_rows(), TALL_ROWS);
+        let shown = testing::screen_of(&pane, 120, 40);
+        assert!(shown.contains("Album") && shown.contains("play"), "{shown}");
+        assert!(shown.contains(&big::rows("Tides")[0]), "{shown}");
+    }
+
+    #[test]
+    fn a_name_too_long_for_large_letters_stays_small() {
+        let name = "A name that goes on and on well past the edge of any pane".to_owned();
+        let pane = tall(Source::Playlist {
+            uri: "spotify:playlist:1".to_owned(),
+            name,
+        });
+        let shown = testing::screen_of(&pane, 120, 40);
+        assert!(
+            shown.contains("Playlist") && shown.contains("A name that"),
+            "{shown}"
+        );
     }
 }

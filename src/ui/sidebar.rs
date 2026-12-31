@@ -12,6 +12,7 @@
 use super::{
     accent,
     chrome::{accent_fill, clicked, quiet_fill},
+    layout::FOLDED,
     Spotify, View,
 };
 use crate::{
@@ -51,6 +52,8 @@ pub(super) struct Browse {
     top: usize,
     /// The lines that Home is scrolled by.
     pub(super) home_top: u16,
+    /// The one part of Home that shows, or 0 for all.
+    pub(super) home_only: u8,
 }
 
 /// The chips as they wrap in a sidebar this wide, each with its column and row.
@@ -90,7 +93,7 @@ pub(super) fn about(found: &Found) -> String {
     if found.by.is_empty() {
         kind.to_owned()
     } else {
-        format!("{kind} · {}", found.by)
+        format!("{kind} • {}", found.by)
     }
 }
 
@@ -106,7 +109,8 @@ struct Places {
 impl Places {
     fn new(wide: u16) -> Self {
         let set = settings::get();
-        let folded = set.fold_side;
+        // Folded by hand, or for lack of room.
+        let folded = set.fold_side || wide <= FOLDED;
         let covers = folded || set.layout == Layout::Spotify;
         let chips_end = chips(wide).last().map_or(2, |chip| chip.1);
         Self {
@@ -171,7 +175,7 @@ impl Spotify {
     fn side_shown(&self, wide: u16) -> (Places, Vec<(u16, Found)>) {
         let places = Places::new(wide);
         let rows = self.side_rows();
-        let fit = places.fit(self.footer_top());
+        let fit = places.fit(self.body().1);
         let top = self.screen.browse.top.min(rows.len().saturating_sub(fit));
         let shown = rows.into_iter().skip(top).take(fit).enumerate();
         let shown = shown.map(|(at, row)| (places.line(at), row)).collect();
@@ -218,11 +222,15 @@ impl Spotify {
         if places.folded {
             frame.print_styled(3, 1, "›", fold);
         } else {
-            frame.print_styled(2, 1, "Your Library", Style::plain().bold());
+            frame.print_styled(3, 1, "Your Library", Style::plain().bold());
             frame.print_styled(wide.saturating_sub(2), 1, "‹", fold);
             for (x, y, label, shelf) in chips(wide) {
                 let on = self.screen.browse.shelf == shelf;
-                let style = if on { accent_fill() } else { quiet_fill() };
+                let style = if on {
+                    super::chrome::chip_fill()
+                } else {
+                    quiet_fill()
+                };
                 frame.print_styled(x, y, label, style);
             }
         }
@@ -232,6 +240,7 @@ impl Spotify {
         let from = self.playing_from();
         // From the third column, as the chips are.
         let text = if places.covers { 8 } else { 3 };
+        let open = self.open_list();
         for (y, row) in shown {
             let plays = Self::plays(&row, &from);
             let name = if plays {
@@ -239,6 +248,11 @@ impl Spotify {
             } else {
                 Style::plain()
             };
+            // The row whose list shows stands out, as far as its words go.
+            let lit = open.is_some() && source_of(&row) == open;
+            let raised = settings::get().palette().button;
+            let on = |style: Style| if lit { style.bg(raised) } else { style };
+            let name = on(name);
             if places.covers {
                 self.draw_cover(frame, (3, y), &row);
             }
@@ -250,24 +264,29 @@ impl Spotify {
             }
             // Two columns at the right for the marks.
             let room = usize::from(wide.saturating_sub(text + 3));
-            frame.print_styled(text, y, truncate(&row.name, room), name);
+            // Lit, the words fill their room, so that the row reads as one bar.
+            let fill = if lit { room } else { 0 };
+            let said = |words: &str| format!("{:fill$}", truncate(words, room));
+            frame.print_styled(text, y, said(&row.name), name);
             let mark = wide.saturating_sub(2);
             if places.covers {
-                frame.print_styled(text, y + 1, truncate(&about(&row), room), dim.clone());
+                frame.print_styled(text, y + 1, said(&about(&row)), on(dim.clone()));
             }
             if plays {
                 let x = if places.covers { mark } else { mark - 2 };
-                frame.print_styled(x, y, "♪", Style::plain().fg(accent()));
+                frame.print_styled(x, y, "♪", on(Style::plain().fg(accent())));
             }
-            if row.uri != LIKED {
-                let (sign, style) = if super::pins::is_pinned(&row.uri) {
-                    ("*", Style::plain().fg(accent()))
-                } else {
-                    ("+", dim.clone())
-                };
-                frame.print_styled(mark, y + places.tall - 1, sign, style);
+            if row.uri != LIKED && super::pins::is_pinned(&row.uri) {
+                let style = on(Style::plain().fg(accent()));
+                frame.print_styled(mark, y + places.tall - 1, "*", style);
             }
         }
+    }
+
+    /// The list in the middle, if one shows.
+    fn open_list(&self) -> Option<Source> {
+        let listed = self.screen.view == View::List;
+        self.screen.trail.last().filter(|_| listed).cloned()
     }
 
     /// Opens a list in the middle, from which `esc` comes back to here.
@@ -282,7 +301,7 @@ impl Spotify {
     }
 
     fn scroll_side(&mut self, down: bool) {
-        let fit = Places::new(self.side_width()).fit(self.footer_top());
+        let fit = Places::new(self.side_width()).fit(self.body().1);
         let last = self.side_rows().len().saturating_sub(fit);
         let top = self.screen.browse.top.min(last);
         self.screen.browse.top = if down {
@@ -318,6 +337,10 @@ impl Spotify {
             event.x + 3 >= wide
         };
         if event.y == 1 && fold {
+            // Folded for lack of room, it has no room to unfold in: the library opens instead.
+            if places.folded && !settings::get().fold_side {
+                return self.player_key("b");
+            }
             if let Err(err) = settings::update(|set| set.fold_side = !set.fold_side) {
                 self.report.problem = Some(err.to_string());
             }
@@ -337,7 +360,10 @@ impl Spotify {
             return;
         };
         let right = event.button.as_deref() == Some("right");
-        let marked = !places.folded && event.x + 3 >= wide && event.y == line + places.tall - 1;
+        let marked = !places.folded
+            && super::pins::is_pinned(&row.uri)
+            && event.x + 3 >= wide
+            && event.y == line + places.tall - 1;
         if (right || marked) && row.uri != LIKED {
             self.flip_pin(&row.uri);
             return;

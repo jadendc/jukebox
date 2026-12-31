@@ -11,8 +11,8 @@ Jukebox is a Spotify client in a terminal pane: play, search and manage your mus
 **Jukebox is not meant to replace Spotify.** It is a terminal-focused alternative, and it is not made or endorsed by Spotify. All music, podcasts, audiobooks, covers and information about them come from Spotify. Jukebox plays no sound itself: the Spotify app, a phone, a speaker or another device does.
 
 <p>
-  <img src="docs/media/now-playing.png" width="32%" alt="The player, with the song that plays and its cover">
-  <img src="docs/media/library.png" width="32%" alt="The library, with playlists, albums and artists">
+  <img src="docs/media/now-playing.png" width="32%" alt="The queue, with the song that plays and its lyrics beside it">
+  <img src="docs/media/library.png" width="32%" alt="Home, with the library beside rows of covers">
   <img src="docs/media/search.png" width="32%" alt="Search results">
 </p>
 

@@ -76,13 +76,15 @@ end
 -- Colors the pane when a line asks for it: from the last cover's color to this one's, paler further
 -- down. Returns how a span is styled over its row, or nothing.
 local function background(block, frame, ops)
-  local from, to, base, text, muted, age
+  local from, to, base, text, muted, age, left, right, upper, bottom
   for _, op in ipairs(ops) do
     local first = op.spans and op.spans[1] and op.spans[1].text or ""
-    from, to, base, text, muted, age = first:match("^\1fade (%S+) (%S+) (%S+) (%S+) (%S+) (%d+)$")
+    from, to, base, text, muted, age, left, right, upper, bottom =
+      first:match("^\1fade (%S+) (%S+) (%S+) (%S+) (%S+) (%d+) (%d+) (%d+) (%d+) (%d+)$")
     if from then break end
   end
   if not from then return end
+  left, right, upper, bottom = tonumber(left), tonumber(right), tonumber(upper), tonumber(bottom)
   local since = (rex.time.monotonic() - block.cache.drawn_at) * 1000
   local part = math.min(1, (tonumber(age) + since) / FADE_MS)
   local top = mix(from, to, part)
@@ -94,16 +96,22 @@ local function background(block, frame, ops)
   end
   local rows = {}
   local function row(y)
-    rows[y] = rows[y] or mix(top, base, 0.8 * (y - 1) / math.max(frame.height - 1, 1))
+    rows[y] = rows[y] or mix(top, base, 0.8 * (y - upper) / math.max(frame.height - 1, 1))
     return rows[y]
   end
-  local blank = string.rep(" ", frame.width)
-  for y = 1, frame.height do
-    frame:print(1, y, build_style({ bg = row(y) })(blank))
+  local blank = string.rep(" ", right - left + 1)
+  for y = upper, math.min(bottom, frame.height) do
+    frame:print(left, y, build_style({ bg = row(y) })(blank))
   end
-  return function(style, y)
+  return function(style, x, y)
+    if x < left or x > right or y < upper or y > bottom then return style end
     local out = {}
     for key, value in pairs(style or {}) do out[key] = value end
+    -- A panel's round corner is drawn in its color.
+    if out.fg and out.fg:lower() == base and out.bg then
+      out.fg = row(y)
+      return out
+    end
     -- The theme paints its own background everywhere: that one gives way.
     if out.bg and out.bg:lower() ~= base then return out end
     out.bg = row(y)
@@ -118,7 +126,12 @@ local function draw_ops(frame, ops, block)
   local skip = 0
   local over = background(block, frame, ops or {})
   local edge, held = {}, {} -- what each row has in its first two columns, or a picture there
-  local back = over and function(y) return over(nil, y).bg end
+  local function behind(x)
+    return over and function(y)
+      local style = over(nil, x, y)
+      return style and style.bg
+    end
+  end
   local function hold(op, rows)
     if op.x > 2 then return end
     for y = op.y, op.y + rows - 1 do held[y] = true end
@@ -129,7 +142,8 @@ local function draw_ops(frame, ops, block)
     if first:sub(1, 1) == "\1" then
       local tall, wide, file = first:match("^\1thumb (%d+) (%d+) (.+)$")
       if file then
-        local place = { x = op.x, y = op.y, width = tonumber(wide), height = tonumber(tall), back = back }
+        local place =
+          { x = op.x, y = op.y, width = tonumber(wide), height = tonumber(tall), back = behind(op.x) }
         if show_thumb(block, frame, file, place) then
           skip = tonumber(tall)
           hold(op, skip)
@@ -137,7 +151,7 @@ local function draw_ops(frame, ops, block)
       end
       local rows, width, height, key, path = first:match("^\1cover (%d+) (%d+) (%d+) (%S+) (.+)$")
       local at = path and { x = op.x, y = op.y, width = tonumber(width), height = tonumber(height) }
-      if at then at.back = back end
+      if at then at.back = behind(op.x) end
       if at and show_cover(block, frame, path, key, at) then
         skip = tonumber(rows)
         hold(op, skip)
@@ -147,7 +161,7 @@ local function draw_ops(frame, ops, block)
     else
       local rendered = {}
       for _, span in ipairs(spans) do
-        local st = build_style(over and over(span.style, op.y) or span.style)
+        local st = build_style(over and over(span.style, op.x, op.y) or span.style)
         rendered[#rendered + 1] = st and st(span.text) or span.text
       end
       frame:print(op.x, op.y, unpack(rendered))
@@ -168,7 +182,7 @@ local function draw_ops(frame, ops, block)
         local cells = {}
         for x = 1, 2 do
           local cell = edge[y] and edge[y][x] or { " " }
-          cells[x] = build_style(over(cell[2], y))(cell[1])
+          cells[x] = build_style(over(cell[2], x, y) or {})(cell[1])
         end
         frame:print(1, y, unpack(cells))
       end

@@ -342,7 +342,11 @@ impl Spotify {
         // A page has its keys where the tabs' screens have their title.
         let title = self.title(&listing, cells);
         let hints_row = if page_header {
-            let title: String = title.into_iter().map(|span| span.text).collect();
+            let mut title: String = title.into_iter().map(|span| span.text).collect();
+            // The tall header says it in large letters.
+            if self.tall_header() {
+                title.clear();
+            }
             draw_page_header(frame, &title, &format!("esc back · {help}"));
             None
         } else {
@@ -481,14 +485,16 @@ impl Spotify {
                 frame.print_styled(3, row, truncate(&text, cells), style);
             }
             if table::on() && (selects || plays) {
-                let fill = if selects {
+                // With panels, the app's gray marks the selection, and the text keeps its colors.
+                let loud = selects && super::surface::canvas(&crate::settings::get()).is_none();
+                let fill = if loud {
                     accent_fill()
                 } else {
                     quiet_fill().fg(accent())
                 };
                 // Without the empty line that may be the row's own.
                 for y in row..row + tall.min(own - above) {
-                    table::bar(frame, y, &fill, selects, cover.is_some(), end);
+                    table::bar(frame, y, &fill, loud, cover.is_some(), end);
                 }
             }
         }

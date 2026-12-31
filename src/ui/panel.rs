@@ -16,7 +16,7 @@ use crate::{
 };
 use rexkit_block::{
     widgets::{truncate, width},
-    Frame, MouseEvent, MouseKind, Style,
+    DrawOp, Frame, MouseEvent, MouseKind, Span, Style,
 };
 use std::ops::Range;
 
@@ -77,8 +77,54 @@ impl Sheet<'_> {
 
     fn heading(&mut self, text: &str) {
         self.y += 1;
-        self.row(text, Style::plain().fg(accent()).bold(), None);
+        let words = Style::plain().bold();
+        let style = if paneled() { words } else { words.fg(accent()) };
+        self.row(text, style, None);
     }
+
+    /// Puts what is from row `top` on a card of `color`, with `words` for text of no color.
+    fn card(&mut self, top: u16, color: &str, words: Option<&str>) {
+        let rows = top..self.y.min(self.frame.height);
+        for op in &mut self.frame.ops {
+            if !rows.contains(&op.y) {
+                continue;
+            }
+            for span in &mut op.spans {
+                // What the Lua reads is left as it is.
+                if span.text.starts_with('\u{1}') {
+                    continue;
+                }
+                let style = span.style.get_or_insert_with(Style::plain);
+                if style.bg.is_none() {
+                    style.bg = Some(color.to_owned());
+                    if let (None, Some(words)) = (&style.fg, words) {
+                        style.fg = Some(words.to_owned());
+                        style.dim = false;
+                    }
+                }
+            }
+        }
+        let blank = " ".repeat(usize::from(self.frame.width.saturating_sub(2)));
+        let behind = rows.map(|y| DrawOp {
+            x: 1,
+            y,
+            spans: vec![Span::styled(blank.clone(), Style::plain().bg(color))],
+        });
+        // First, so that the words go over it.
+        self.frame.ops.splice(0..0, behind);
+    }
+}
+
+/// Whether the layout is the one with panels.
+fn paneled() -> bool {
+    super::surface::canvas(&crate::settings::get()).is_some()
+}
+
+/// The color of a card that has none of the cover's. `None` without panels.
+fn raised() -> Option<String> {
+    let palette = crate::settings::get().palette();
+    let under = palette.background.filter(|_| paneled())?;
+    Some(super::tint::halfway(under, palette.button))
 }
 
 impl Spotify {
@@ -120,8 +166,10 @@ impl Spotify {
             sheet.row(&format!("sleep: end of {end}"), dim.clone(), None);
         }
 
+        let raised = raised();
         if lyrics::enabled() {
             sheet.heading("Lyrics");
+            let top = sheet.y - 1;
             let mut words = self.snippet(WORDS);
             if words.is_empty() {
                 let looked = self.lyrics().uri == now.uri;
@@ -133,17 +181,31 @@ impl Spotify {
                 words.push((says.to_owned(), false));
             }
             for (words, current) in words {
-                let marked = Style::plain().fg(accent()).bold();
+                let marked = if paneled() {
+                    Style::plain().fg("#ffffff").bold()
+                } else {
+                    Style::plain().fg(accent()).bold()
+                };
                 let style = if current { marked } else { dim.clone() };
                 sheet.row(&words, style, Some(Hit::Lyrics));
+            }
+            if let Some(raised) = &raised {
+                let color = super::tint::card(&cover.rgb());
+                let words = color.is_some().then_some("#f0f0f0");
+                sheet.card(top, color.as_deref().unwrap_or(raised), words);
             }
         }
 
         if !now.artist_uri.is_empty() {
+            let top = sheet.y + 1;
             self.artist_card(&mut sheet, &now.artist_uri, &now.artist_name);
+            if let Some(color) = &raised {
+                sheet.card(top, color, None);
+            }
         }
 
         sheet.heading("Credits");
+        let top = sheet.y - 1;
         let first = [(now.artist_name.clone(), now.artist_uri.clone())];
         let artists = if now.artists.is_empty() {
             &first[..]
@@ -157,6 +219,9 @@ impl Spotify {
             let album = (!now.album_uri.is_empty()).then_some(Hit::Album);
             sheet.row(&now.album, dim, album);
         }
+        if let Some(color) = &raised {
+            sheet.card(top, color, None);
+        }
 
         // The Now page has the queue beside this.
         let listed = self.screen.view == View::Player && !menu && !self.screen.help;
@@ -167,9 +232,13 @@ impl Spotify {
         };
         if !coming.is_empty() {
             sheet.heading("Next in queue");
+            let top = sheet.y - 1;
             for (nth, next) in coming.iter().enumerate() {
                 let says = format!("{} · {}", next.name, next.by);
                 sheet.row(&says, plain.clone(), Some(Hit::Next(nth)));
+            }
+            if let Some(color) = &raised {
+                sheet.card(top, color, None);
             }
         }
         sheet.hits
@@ -231,7 +300,7 @@ impl Spotify {
         if event.kind != MouseKind::Down {
             return;
         }
-        let mut frame = Frame::new(self.panel_width(), self.footer_top());
+        let mut frame = Frame::new(self.panel_width(), self.body().1);
         let hit = self
             .panel(&mut frame)
             .into_iter()

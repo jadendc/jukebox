@@ -920,9 +920,10 @@ mod tests {
     }
 
     #[test]
-    fn each_row_has_the_smallest_picture_of_spotifys_own() {
+    fn each_row_has_a_picture_of_spotifys_own_large_enough_for_a_card() {
         let images = json!([
             { "url": "https://i.scdn.co/image/large", "width": 640 },
+            { "url": "https://i.scdn.co/image/medium", "width": 300 },
             { "url": "https://i.scdn.co/image/small", "width": 64 },
             { "url": "https://example.com/64/a", "width": 10 },
         ]);
@@ -936,9 +937,15 @@ mod tests {
             json!({ "uri": "u", "type": "show", "images": unsized_ones }),
         ] {
             let found = row(&item);
+            // Sizes not named, the last is the smallest.
+            let want = if item["type"] == "show" {
+                "small"
+            } else {
+                "medium"
+            };
             assert_eq!(
-                found.map(|found| found.image).as_deref(),
-                Some("https://i.scdn.co/image/small")
+                found.map(|found| found.image),
+                Some(format!("https://i.scdn.co/image/{want}"))
             );
         }
         let none = row(&json!({ "uri": "u", "type": "device" }));

@@ -83,16 +83,22 @@ pub(crate) fn cover_url<'a>(
     )
 }
 
-/// The smallest of Spotify's own pictures in a list of them, which may name no sizes and then has
-/// the largest first. Empty without one.
+/// The smallest of Spotify's own pictures in a list of them that is large enough for a card, or else
+/// the largest of the rest. The list may name no sizes and then has the largest first. Empty without
+/// one.
 pub(crate) fn thumb_url(images: &Value) -> String {
+    const CARD_PIXELS: u64 = 160;
     let smallest = images
         .as_array()
         .into_iter()
         .flatten()
         .rev()
         .filter(|one| one["url"].as_str().is_some_and(cover::from_spotify))
-        .min_by_key(|one| one["width"].as_u64().unwrap_or(u64::MAX));
+        .min_by_key(|one| {
+            let width = one["width"].as_u64().unwrap_or(u64::MAX);
+            let small = width < CARD_PIXELS;
+            (small, if small { u64::MAX - width } else { width })
+        });
     clean(
         smallest
             .and_then(|one| one["url"].as_str())

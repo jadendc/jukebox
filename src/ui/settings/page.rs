@@ -35,7 +35,7 @@ pub(super) fn section_at(x: u16, y: u16) -> Option<Section> {
 pub(super) fn draw_rail(frame: &mut Frame, on: Section) {
     for (y, (section, name, _)) in (TOP..).step_by(2).zip(SECTIONS) {
         let style = if section == on {
-            accent_fill()
+            crate::ui::chrome::chip_fill()
         } else {
             Style::plain()
         };

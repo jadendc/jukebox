@@ -55,7 +55,21 @@ impl Spotify {
         let path = store::path(store::CHANGED);
         let marker = format!("\u{1}wake {} {}", self.wake_ms(), path.display());
         frame.print(1, 1, vec![Span::raw(marker)]);
-        if let Some(fade) = super::tint::fade_marker() {
+        // Where there are panels, only the view's fades.
+        let areas = self.areas_for((frame.width, frame.height));
+        let panels = super::surface::canvas(&crate::settings::get()).is_some();
+        let over = if panels {
+            let bottom = areas.view.1 + areas.top - 1;
+            (
+                areas.side + 1,
+                areas.side + areas.view.0,
+                areas.top + 1,
+                bottom,
+            )
+        } else {
+            (1, frame.width, 1, frame.height)
+        };
+        if let Some(fade) = super::tint::fade_marker(over) {
             frame.print(1, 1, vec![Span::raw(fade)]);
         }
     }

@@ -4,7 +4,7 @@
 //! Addresses are written out, and wrap over as many lines as they need, each of them a link.
 
 use super::{
-    accent,
+    accent, big,
     feedback::waiting,
     line,
     nav::{draw_page_header, over_back},
@@ -51,6 +51,32 @@ struct Layout {
     /// Where each link goes, and the name of what it goes to.
     links: Vec<(String, String)>,
     photo: Option<Cover>,
+    /// The lines of the photo and the large name, which its color goes behind. 0 without them.
+    head: usize,
+}
+
+/// Writes the name in large letters under the photo, as the app heads a page, where the layout has
+/// panels and the name fits.
+fn large_name(layout: &mut Layout, artist: bool, columns: u16) {
+    let room = usize::from(columns.saturating_sub(4));
+    let paneled = super::surface::canvas(&crate::settings::get()).is_some();
+    let title = &layout.title;
+    if !paneled || !big::draws(title) || title.is_empty() || big::width(title) > room {
+        return;
+    }
+    let kind = if artist { "Artist" } else { "Song" };
+    let large = big::rows(title).map(|row| (row, Style::plain().bold()));
+    let lines = std::iter::once((kind.to_owned(), Style::plain())).chain(large);
+    for (text, style) in lines {
+        layout.lines.push(vec![Piece {
+            x: 3,
+            text,
+            style,
+            link: None,
+        }]);
+    }
+    layout.head = layout.lines.len();
+    layout.lines.push(Vec::new());
 }
 
 /// Splits `text` into lines of at most `room` columns, between words where it can.
@@ -167,6 +193,7 @@ fn layout(uri: &str, kept: Option<Page>, (columns, height): (u16, u16)) -> Layou
         lines: Vec::new(),
         links: Vec::new(),
         photo: None,
+        head: 0,
     };
     let wide_enough = columns >= cover::COLUMNS + 6 && height >= 22;
     if wide_enough && !page.image.is_empty() {
@@ -176,6 +203,7 @@ fn layout(uri: &str, kept: Option<Page>, (columns, height): (u16, u16)) -> Layou
             layout.lines.resize_with(PHOTO, Vec::new);
         }
     }
+    large_name(&mut layout, artist, columns);
     let beside = artist && columns >= TWO_COLUMNS;
     let all = usize::from(columns.saturating_sub(4));
     let top = layout.lines.len();
@@ -497,7 +525,8 @@ impl Spotify {
             (frame.width, frame.height),
         );
         let keys = "esc back · tab link · enter open · y copy link · o Spotify · a article";
-        draw_page_header(frame, &page.title, keys);
+        let title = if page.head == 0 { &page.title } else { "" };
+        draw_page_header(frame, title, keys);
         let top = usize::from(self.screen.page_top);
         if let Some(photo) = page.photo.as_ref().filter(|_| top == 0) {
             photo.draw(frame, 3, TOP, self.shows_pictures);
@@ -514,6 +543,10 @@ impl Spotify {
                 let room = usize::from(frame.width.saturating_sub(piece.x));
                 frame.print_styled(piece.x, y, truncate(&piece.text, room), style);
             }
+        }
+        let shown = page.head.saturating_sub(top);
+        if let (Some(photo), Ok(rows @ 1..)) = (&page.photo, u16::try_from(shown)) {
+            super::tint::head(frame, &photo.rgb(), (TOP, (TOP + rows - 1).min(end)));
         }
         let says = self.report.note.as_deref();
         if let Some(says) = says.or(self.report.problem.as_deref()) {
@@ -630,6 +663,21 @@ mod tests {
     fn asked() -> Vec<String> {
         let words = testing::started();
         words.iter().map(|words| words.join(" ")).collect()
+    }
+
+    #[test]
+    fn a_page_with_panels_has_its_name_in_large_letters() {
+        let mut pane = playing(&[("The Band", ARTIST)]);
+        assert!(crate::settings::update(|set| {
+            set.layout = crate::settings::Layout::Spotify;
+            set.set_theme(crate::theme::Theme::Spotify);
+        })
+        .is_ok());
+        kept(&[band()]);
+        pane.open_info(ARTIST);
+        let said = testing::screen_of(&pane, 100, 40);
+        assert!(said.contains("Artist"), "{said}");
+        assert!(said.contains(&big::rows("The Band")[0]), "{said}");
     }
 
     #[test]

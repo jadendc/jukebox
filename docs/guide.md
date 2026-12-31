@@ -129,6 +129,8 @@ Pressing the same again while it is under way, or within two seconds, does nothi
 
 ## Screens and the bar
 
+The default look is the Spotify layout with the Spotify theme. It puts the library, the view and what is playing on separate dark panels, with a bar over them: `‹` `›`, Home, what is playing, the search box, `?` and `⚙`. Home shows rows of covers, with chips to show one kind; albums and playlists are headed by a large cover and name; queue and recently played sit at the top of the Now page. As the pane narrows, the panel at the right goes first, then the library shrinks to its covers. What follows about tabs on top is of the Classic and Compact layouts, and of themes that paint no panels.
+
 Tabs on top lead to what is playing (Now), search, your library and the queue. Click one, or press its key; `tab` and `shift+tab` go along them, also from the search box.
 
 On any screen, `<` goes back to the screen seen before and `>` forward again, as in a browser (the last 8 each way; while you type, they are text). This is apart from `esc`, which goes up from where you are. A pane opened again starts on the last screen (not the settings); "Reopen last screen" in the settings turns that off.

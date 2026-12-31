@@ -119,6 +119,11 @@ impl Spotify {
         if self.section(size).is_none() {
             let y = self.queue_place(size).2;
             line(frame, 3, y, "Queue", Style::plain().fg(accent()));
+            // Known to be empty, not still on its way: a blank page would look broken.
+            let next = self.up_next();
+            if next.after == self.uri() && next.rows.is_empty() {
+                line(frame, 3, y + 2, "Nothing is queued.", Style::plain().dim());
+            }
         }
         if credit {
             let y = frame.height.saturating_sub(1);
@@ -237,7 +242,10 @@ impl Spotify {
         let Some(now) = &self.report.playback else {
             return (Vec::new(), None);
         };
-        let device = if now.device.is_empty() {
+        let device = if self.has_topbar() {
+            // The strip under the bar names it.
+            "devices".to_owned()
+        } else if now.device.is_empty() {
             String::new()
         } else {
             player::device_text(now)

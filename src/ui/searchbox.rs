@@ -71,7 +71,7 @@ impl Spotify {
         }
         let over = place(self.body().0)
             .is_some_and(|(x, width)| event.y == TAB_ROW && (x..x + width).contains(&event.x));
-        if over {
+        if over && !self.has_topbar() {
             self.open_box();
         }
         over

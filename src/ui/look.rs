@@ -16,10 +16,11 @@ const fn ascii(glyph: char) -> char {
         '♪' => 'V',
         '♥' => '*',
         '♡' => '+',
+        '⌕' => '/',
         '⋯' => ':',
         '░' | '…' => '.',
         '↓' => 'v',
-        '↑' => '^',
+        '↑' | '⌂' => '^',
         '⇄' => 'x',
         '↻' => '@',
         other => other,
@@ -51,6 +52,8 @@ pub(super) fn adapt(frame: &mut Frame) {
     if !now.plain && !now.high_contrast && !now.terminal_colors && palette.text.is_none() {
         return;
     }
+    // Under the panels, and behind what isn't in one.
+    let under = super::surface::canvas(&now).or(palette.background);
     for span in frame.ops.iter_mut().flat_map(|op| &mut op.spans) {
         // What the Lua reads, such as a picture's path, is left as it is.
         if span.text.starts_with('\u{1}') {
@@ -72,7 +75,7 @@ pub(super) fn adapt(frame: &mut Frame) {
                     style.dim = false;
                 }
                 if style.bg.is_none() {
-                    style.bg = palette.background.map(str::to_owned);
+                    style.bg = under.map(str::to_owned);
                 }
             }
         }
@@ -80,7 +83,7 @@ pub(super) fn adapt(frame: &mut Frame) {
             span.text = span.text.chars().map(ascii).collect();
         }
     }
-    if let Some(background) = palette.background.filter(|_| !now.terminal_colors) {
+    if let Some(background) = under.filter(|_| !now.terminal_colors) {
         // Under all else.
         let blank = " ".repeat(usize::from(frame.width));
         let rows = (1..=frame.height).map(|y| DrawOp {
