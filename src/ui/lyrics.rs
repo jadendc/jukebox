@@ -138,8 +138,7 @@ impl Spotify {
         let Some(song) = &self.report.playback else {
             return;
         };
-        // Without its length yet, LRCLIB answers 400.
-        if !lyrics::enabled() || song.duration_ms < 1000 || self.lyrics().has(&song.uri) {
+        if !lyrics::enabled() || !lyrics::ready(song) || self.lyrics().has(&song.uri) {
             return;
         }
         let stamp = store::path("lyrics-asked.json");
@@ -331,6 +330,7 @@ mod tests {
         let playback = Playback {
             title: "Title".to_owned(),
             artist: "Artist".to_owned(),
+            artist_name: "Artist".to_owned(),
             uri: uri.to_owned(),
             duration_ms: 100_000,
             ..Playback::default()

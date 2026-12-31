@@ -10,6 +10,7 @@
 - The device list opens even while Spotify says playback can't be moved, instead of the button and `d` doing nothing.
 - The heart and the menu on the tall bar are larger, beside both the title and the artist.
 - The lyrics in the panel stand in from the edges of their card.
+- Lyrics are no longer asked for before a song's title, artist and length are known, which LRCLIB answered with HTTP 400.
 - Lyrics sit on a deep color of the cover, with the sung line white and the others in lighter and fainter shades of it.
 - The side panel has a button that collapses it to a strip, and more room above its cover.
 - The side panel scrolls under its names, with a larger cover and artist photo and more of the lyrics, biography and queue.
