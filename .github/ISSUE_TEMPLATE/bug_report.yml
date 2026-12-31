@@ -1,0 +1,24 @@
+name: Bug report
+description: Something in Jukebox doesn't work
+labels: ["bug"]
+body:
+  - type: textarea
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How to make it happen again
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Output of `rexkit-jukebox doctor`
+      description: It prints no secrets. Never paste tokens or your Soloist API key.
+  - type: input
+    attributes:
+      label: System
+      placeholder: "OS, Rex version, what plays (Spotify app, web player, Soloist)"
+    validations:
+      required: true
