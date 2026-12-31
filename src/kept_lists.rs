@@ -13,7 +13,6 @@ use crate::{
     store::{self, now_ms, Lock},
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{fs, path::PathBuf};
 
 /// The most lists kept, and the most bytes that they take together.
@@ -54,7 +53,7 @@ fn dir() -> PathBuf {
 
 fn file(source: &Source) -> Option<PathBuf> {
     let of = serde_json::to_vec(source).ok()?;
-    let name = format!("{:x}", Sha256::digest(of));
+    let name = store::digest(of);
     Some(dir().join(format!("{}.json", &name[..32])))
 }
 

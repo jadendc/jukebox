@@ -12,7 +12,6 @@ use crate::{api, picture::Picture, settings, store};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rexkit_block::{Frame, Span, Style};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::io::Read;
 
 pub(crate) const COLUMNS: u16 = 32;
@@ -68,7 +67,7 @@ pub(crate) fn key(url: &str) -> String {
     let key: String = end.chars().filter(char::is_ascii_alphanumeric).collect();
     // A grid's name is four long ids, too long for a file name in a deep folder.
     if key.len() > 64 {
-        format!("{:x}", Sha256::digest(key))
+        store::digest(key)
     } else if key.is_empty() {
         "0".to_owned()
     } else {
