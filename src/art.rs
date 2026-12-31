@@ -285,7 +285,7 @@ pub(crate) fn button(button: &Button) -> Option<PathBuf> {
         disc,
         dot,
     } = button;
-    let (path, there) = kept(&format!("6 {icon:?} {ink} {ground} {disc:?} {dot}"));
+    let (path, there) = kept(&format!("7 {icon:?} {ink} {ground} {disc:?} {dot}"));
     if there {
         return Some(path);
     }
@@ -300,6 +300,12 @@ pub(crate) fn button(button: &Button) -> Option<PathBuf> {
     let disc = disc.as_deref().map(rgb);
     // Without a circle around it, an icon may be larger.
     let scale = if disc.is_some() { 0.72 } else { 0.86 };
+    // The icons beside the volume sit lower, level with its line, which is on their second row.
+    let low = matches!(
+        icon,
+        Icon::Lyrics | Icon::Queue | Icon::Devices | Icon::Volume
+    );
+    let drop = if low { 0.2 } else { 0.0 };
     let mut pixels = Vec::with_capacity(side * side * 4);
     let points = SAMPLES * side;
     #[allow(clippy::cast_precision_loss)] // A picture is a few hundred pixels wide.
@@ -313,7 +319,10 @@ pub(crate) fn button(button: &Button) -> Option<PathBuf> {
             for down in 0..SAMPLES {
                 for across in 0..SAMPLES {
                     let at = (place(x, across), place(y, down));
-                    let near = (0.5 + (at.0 - 0.5) / scale, 0.5 + (at.1 - 0.5) / scale);
+                    let near = (
+                        0.5 + (at.0 - 0.5) / scale,
+                        0.5 + (at.1 - drop - 0.5) / scale,
+                    );
                     let color = if drawn.iter().any(|shape| shape.has(near))
                         && !cut.iter().any(|shape| shape.has(near))
                     {

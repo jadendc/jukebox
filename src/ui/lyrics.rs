@@ -289,10 +289,19 @@ impl Spotify {
         };
         let chosen = look.other_color();
         let on_cover = tinted && chosen.is_none();
-        let light = on_cover.then(|| "#f0f0f0".to_owned());
+        let tones = on_cover
+            .then(|| super::tint::tones(&Cover::load().rgb()))
+            .flatten();
+        let light = on_cover.then(|| {
+            let coming = tones.as_ref().map(|tones| tones.coming.clone());
+            coming.unwrap_or_else(|| "#f0f0f0".to_owned())
+        });
         let other = styled(chosen.or(light), stands_in, plain);
         // On the cover's color, what was sung fades into it.
-        let faded = on_cover.then(|| super::tint::halfway(under, "#ffffff"));
+        let faded = on_cover.then(|| {
+            let over = tones.as_ref().map(|tones| tones.over.clone());
+            over.unwrap_or_else(|| super::tint::halfway(under, "#ffffff"))
+        });
         let earlier = faded.map(|color| styled(Some(color), stands_in, Style::plain()));
         let mut y = words_row(area);
         let shown = page.blocks.iter().enumerate().skip(first);

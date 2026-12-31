@@ -259,6 +259,9 @@ struct Screen {
     /// The volume from before it was muted here.
     #[serde(default)]
     unmuted: Option<u8>,
+    /// How many rows the panel is scrolled down, under its names.
+    #[serde(default)]
+    panel_top: u16,
     /// The recent search that is selected.
     #[serde(default)]
     recent_at: usize,

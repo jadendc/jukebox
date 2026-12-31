@@ -155,20 +155,68 @@ fn fade_down(
     frame.ops.splice(0..0, behind);
 }
 
-/// The color of the picture whose colors `rgb` are, darkened until white reads on it.
-pub(super) fn card(rgb: &[u8]) -> Option<String> {
-    let color = color_of(rgb)?;
-    let reads = |percent: &u16| {
-        let behind = luminance(mix([0; 3], color, *percent));
-        contrast(1.0, behind) >= CONTRAST
+/// The colors of the lyrics on a card of the cover's hue.
+pub(super) struct Tones {
+    pub(super) card: String,
+    /// The lines that are over, and those still to come.
+    pub(super) over: String,
+    pub(super) coming: String,
+}
+
+/// The app's own way with lyrics: a deep, full color behind, and lighter ones of the same hue for
+/// the words, so that the white of the sung line stands out from both.
+pub(super) fn tones(rgb: &[u8]) -> Option<Tones> {
+    let [red, green, blue] = color_of(rgb)?.map(|part| f32::from(part) / 255.0);
+    let most = red.max(green).max(blue);
+    let chroma = most - red.min(green).min(blue);
+    // A cover without color of its own keeps the card gray.
+    let colored = chroma >= 0.1;
+    let sixth = if !colored {
+        0.0
+    } else if red >= most {
+        ((green - blue) / chroma).rem_euclid(6.0)
+    } else if green >= most {
+        (blue - red) / chroma + 2.0
+    } else {
+        (red - green) / chroma + 4.0
     };
-    let percent = (4..=16).rev().map(|step| step * 5).find(reads)?;
-    Some(hex(mix([0; 3], color, percent)))
+    let tone = |full: f32, light: f32| {
+        let full = if colored { full } else { 0.0 };
+        hex(from_hsl(sixth * 60.0, full, light))
+    };
+    Some(Tones {
+        card: tone(0.85, 0.14),
+        over: tone(0.45, 0.42),
+        coming: tone(0.65, 0.68),
+    })
+}
+
+/// A color from its hue in degrees, and its saturation and lightness from 0 to 1.
+fn from_hsl(hue: f32, saturation: f32, light: f32) -> [u8; 3] {
+    let reach = saturation * light.min(1.0 - light);
+    [0.0_f32, 8.0, 4.0].map(|turn| {
+        let at = (turn + hue / 30.0).rem_euclid(12.0);
+        let part = reach.mul_add(-(at - 3.0).min(9.0 - at).clamp(-1.0, 1.0), light);
+        // Between 0 and 255 by the clamp.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let byte = (part * 255.0).round().clamp(0.0, 255.0) as u8;
+        byte
+    })
+}
+
+/// The color of the card behind the lyrics of the picture whose colors `rgb` are.
+pub(super) fn card(rgb: &[u8]) -> Option<String> {
+    tones(rgb).map(|tones| tones.card)
 }
 
 /// Halfway from one `#rrggbb` to another.
 pub(super) fn halfway(one: &str, other: &str) -> String {
-    hex(mix(channels(one), channels(other), 50))
+    blend(one, other, 50)
+}
+
+/// `percent` of `over` on `under`, which is what `over` looks like at that opacity.
+pub(super) fn blend(under: &str, over: &str, percent: u16) -> String {
+    hex(mix(channels(under), channels(over), percent))
 }
 
 /// Whether the user asked for no colors of its own.

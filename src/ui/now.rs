@@ -7,6 +7,7 @@
 //!                                     up next
 //! ```
 
+use super::layout::RAIL;
 use super::{
     accent, cells,
     chrome::slim,
@@ -55,15 +56,21 @@ pub(super) struct Word {
 }
 
 impl Spotify {
-    /// The columns of the panel, where there is one.
+    /// The columns of the panel, where it is open.
     pub(super) fn panel_width(&self) -> u16 {
-        self.areas_for(self.size).panel
+        let panel = self.areas_for(self.size).panel;
+        if panel == RAIL {
+            0
+        } else {
+            panel
+        }
     }
 
     /// Whether something stands right of the view: the panel, or the lyrics in its place.
     fn has_right_part(&self) -> bool {
         let areas = self.areas_for(self.size);
         let words = areas.overlay.filter(|words| words.x > 1);
+        // Collapsed, the panel still counts: the view widens, as it was, and the bar has the player.
         areas.panel > 0 || areas.top > 0 && words.is_some()
     }
 

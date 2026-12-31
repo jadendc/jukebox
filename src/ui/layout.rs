@@ -66,6 +66,8 @@ const SIDE: u16 = 28;
 const PANEL: u16 = 40;
 /// The pane width from which there is room for the sidebar's covers alone.
 const RAIL_FROM: u16 = 80;
+/// The panel when it is collapsed: a strip with the button that opens it.
+pub(super) const RAIL: u16 = 3;
 /// Folded, the sidebar shows covers only.
 pub(super) const FOLDED: u16 = 7;
 /// The columns that the view keeps, however wide the others are asked to be.
@@ -96,6 +98,8 @@ fn beside(width: u16, set: &Settings) -> (u16, u16) {
     };
     let panel = if shows(PANEL_FROM, set.hide_panel) && set.layout == Layout::Spotify {
         or(set.panel_width, PANEL, PANEL_LIMITS).min(width.saturating_sub(MIDDLE + left))
+    } else if super::surface::canvas(set).is_some() && shows(PANEL_FROM, false) {
+        RAIL
     } else {
         0
     };

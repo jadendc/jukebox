@@ -54,7 +54,8 @@ impl Spotify {
         if areas.side > 0 && event.x == areas.side && !settings::get().fold_side {
             Some(Edge::Side)
         } else {
-            let panel = areas.panel > 0 && event.x == areas.side + areas.view.0 + 1;
+            let panel =
+                areas.panel > super::layout::RAIL && event.x == areas.side + areas.view.0 + 1;
             panel.then_some(Edge::Panel)
         }
     }

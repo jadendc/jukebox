@@ -143,7 +143,11 @@ impl Cover {
 /// The kept pixels as a square `side` pixels along, each the mean of those it stands for.
 fn shrunk(rgb: &[u8], side: usize) -> Vec<[u8; 3]> {
     let kept = usize::from(COLUMNS);
-    let span = |at: usize| at * kept / side..(at + 1) * kept / side;
+    // At least one, for a cover that is wider than it has pixels.
+    let span = |at: usize| {
+        let from = at * kept / side;
+        from..((at + 1) * kept / side).max(from + 1)
+    };
     let mean = |left: usize, top: usize| {
         let mut sum = [0_usize; 3];
         let mut count = 0;
