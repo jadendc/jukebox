@@ -95,6 +95,7 @@ pub(super) const fn says(icon: Icon) -> &'static str {
         Icon::Volume => "vol",
         Icon::Heart => "♥",
         Icon::HeartOff => "♡",
+        Icon::More => "⋯",
     }
 }
 
@@ -212,14 +213,14 @@ impl Spotify {
         }
     }
 
-    /// The heart and the menu after the names, each with its column, its label and its key. The
-    /// heart is a picture as wide as a button, on both rows of the names.
+    /// The heart and the menu after the names, each with its column, its label and its key. Each is
+    /// a picture as wide as a button, on both rows of the names.
     pub(super) fn deck_marks(&self, size: (u16, u16)) -> Vec<(u16, &'static str, &'static str)> {
         let Some(playback) = &self.report.playback else {
             return Vec::new();
         };
         let heart = self.liked();
-        let taken = heart.map_or(0, |_| BUTTON.0 + 1) + 2;
+        let taken = heart.map_or(0, |_| BUTTON.0) + BUTTON.0;
         let Some(room) = Self::deck_text_end(size).checked_sub(TEXT + taken) else {
             return Vec::new();
         };
@@ -228,9 +229,9 @@ impl Spotify {
         let mut marks = Vec::new();
         if let Some(liked) = heart {
             marks.push((x, if liked { " ♥  " } else { " ♡  " }, "f"));
-            x += BUTTON.0 + 1;
+            x += BUTTON.0;
         }
-        marks.push((x, "⋯", "."));
+        marks.push((x, " ⋯  ", "."));
         marks
     }
 
@@ -250,15 +251,14 @@ impl Spotify {
         let marks = self.deck_marks(size);
         let (canvas, _, muted) = colors();
         for &(x, label, key) in &marks {
-            if key != "f" {
-                frame.print_styled(x, y, label, Style::plain().fg(&muted));
-                continue;
-            }
-            let liked = label.contains('♥');
-            let icon = if liked { Icon::Heart } else { Icon::HeartOff };
+            let icon = match key {
+                "." => Icon::More,
+                _ if label.contains('♥') => Icon::Heart,
+                _ => Icon::HeartOff,
+            };
             let what = Button {
                 icon,
-                ink: if liked {
+                ink: if icon == Icon::Heart {
                     super::accent()
                 } else {
                     muted.clone()

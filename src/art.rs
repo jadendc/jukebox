@@ -40,6 +40,8 @@ pub(crate) enum Icon {
     /// Filled for what is liked, and else its outline.
     Heart,
     HeartOff,
+    /// Three dots, for the menu.
+    More,
 }
 
 /// A part of an icon, in a square that is 1 wide.
@@ -143,6 +145,9 @@ fn shapes(icon: Icon) -> (Vec<Shape>, Vec<Shape>) {
             cut = heart(0.68);
             heart(1.0)
         }
+        Icon::More => [0.28, 0.5, 0.72]
+            .map(|x| Shape::Disc((x, 0.5), 0.065))
+            .into(),
         Icon::Note => vec![
             Shape::Disc((0.39, 0.69), 0.11),
             Shape::Line((0.47, 0.69), (0.47, 0.26), 0.07),
@@ -580,6 +585,7 @@ mod tests {
             Icon::Note,
             Icon::Heart,
             Icon::HeartOff,
+            Icon::More,
             Icon::Help,
             Icon::Gear,
             Icon::Shuffle,
