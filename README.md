@@ -16,11 +16,24 @@ Jukebox is a Spotify client in a terminal pane: play, search and manage your mus
   <img src="docs/media/search.png" width="32%" alt="Search results">
 </p>
 <p>
-  <img src="docs/media/artist.png" width="49%" alt="An artist's page, with the photo, the name in large letters and the biography">
-  <img src="docs/media/playlist.png" width="49%" alt="A playlist, headed by its cover, over its songs">
+  <img src="docs/media/album.png" width="32%" alt="An album, its songs numbered under its cover and name">
+  <img src="docs/media/artist.png" width="32%" alt="An artist's page, with the photo, the name in large letters and the biography">
+  <img src="docs/media/playlist.png" width="32%" alt="A playlist, headed by its cover, over its songs">
 </p>
 
 The pictures are drawn from Jukebox's own screen output, with made-up music and playlists.
+
+## Why use it
+
+- **About a tenth of the memory.** Playing on this computer, Jukebox and Soloist took 96 MB; the Spotify desktop app took 970 MB.
+- **Beside your work.** It is a pane in your terminal, down to a two-row mini player, so there is no window to switch to.
+- **Keys for everything**, and the mouse where you want it.
+- **A familiar look:** your library, the view and a now-playing panel with lyrics, credits and the artist.
+- **Open source**, and remote services such as Wikipedia and lyrics stay off until you turn them on.
+
+![Memory: Jukebox with Soloist 96 MB, the Spotify app 970 MB. CPU: 1.65% and 0.52% of one core](docs/media/resources.png)
+
+The Spotify app is the better choice for CPU time, where Jukebox used about three times as much (still about 0.1% of this 16-thread processor), and for [what third-party apps can't do](docs/guide.md#not-possible). [How this was measured](docs/guide.md#resource-use).
 
 ## Rex and RexKit
 
