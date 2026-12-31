@@ -161,6 +161,33 @@ fn the_selected_and_playing_rows_are_on_bars_across_the_pane() {
 }
 
 #[test]
+fn the_bar_of_a_device_has_no_hole_for_a_cover() {
+    let mut pane = listed(Source::Devices, 0, 90, 30);
+    Listing::update(|listing| {
+        listing.rows = vec![Found {
+            kind: "device".to_owned(),
+            name: "Speaker".to_owned(),
+            uri: "d".to_owned(),
+            ..Found::default()
+        }];
+    });
+    pane.screen.list.selected = 0;
+    let top = pane.rows_from();
+    let drawn = frame(&pane);
+    fits(&drawn);
+    for y in top..top + 2 {
+        let filled: u16 = drawn
+            .ops
+            .iter()
+            .filter(|op| op.y == y)
+            .filter(|op| op.spans[0].style.as_ref().is_some_and(|s| s.bg.is_some()))
+            .map(|op| cells(&testing::text_of(op)))
+            .sum();
+        assert_eq!(filled, 90, "{y}");
+    }
+}
+
+#[test]
 fn a_long_list_has_a_scrollbar_to_click_and_drag() {
     let mut pane = listed(Source::Liked, 40, 90, 30);
     let top = pane.rows_from();

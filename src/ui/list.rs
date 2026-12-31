@@ -492,9 +492,11 @@ impl Spotify {
                 } else {
                     quiet_fill().fg(accent())
                 };
+                // Devices have no cover for the bar to go around.
+                let art = cover.is_some() && found.kind != "device";
                 // Without the empty line that may be the row's own.
                 for y in row..row + tall.min(own - above) {
-                    table::bar(frame, y, &fill, loud, cover.is_some(), end);
+                    table::bar(frame, y, &fill, loud, art, end);
                 }
             }
         }

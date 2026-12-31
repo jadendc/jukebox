@@ -2,7 +2,6 @@
 //! much is in it, and buttons to play or shuffle it. It only draws what the list has loaded.
 
 use super::{
-    big,
     chrome::{accent_fill, print_to, quiet_fill},
     Spotify, View,
 };
@@ -140,18 +139,8 @@ impl Spotify {
             (_, songs) => songs,
         };
         print_to(frame, (x, foot), end, &counted, Style::plain().dim());
-        let large = big::draws(name) && big::width(name) < usize::from(end.saturating_sub(x));
-        let above = if large {
-            let first = foot - 1 - u16::try_from(big::ROWS).unwrap_or(0);
-            for (y, row) in (first..).zip(big::rows(name)) {
-                frame.print_styled(x, y, row, bold.clone());
-            }
-            first - 1
-        } else {
-            print_to(frame, (x, foot - 2), end, name, bold);
-            foot - 4
-        };
-        print_to(frame, (x, above), end, kind, plain);
+        print_to(frame, (x, foot - 2), end, kind, plain);
+        print_to(frame, (x, foot - 1), end, name, bold);
         let buttons = top + TALL_COVER / 2 + 1;
         frame.print_styled(PLAY_X, buttons, PLAY, accent_fill());
         frame.print_styled(SHUFFLE_X, buttons, SHUFFLE, quiet_fill());
@@ -295,7 +284,7 @@ mod tests {
     }
 
     #[test]
-    fn a_roomy_pane_heads_an_album_with_a_large_cover_and_name() {
+    fn a_roomy_pane_heads_an_album_with_a_large_cover_and_its_name() {
         let pane = tall(Source::Album {
             uri: "spotify:album:1".to_owned(),
             name: "Tides".to_owned(),
@@ -304,11 +293,11 @@ mod tests {
         assert_eq!(pane.header_rows(), TALL_ROWS);
         let shown = testing::screen_of(&pane, 120, 40);
         assert!(shown.contains("Album") && shown.contains("play"), "{shown}");
-        assert!(shown.contains(&big::rows("Tides")[0]), "{shown}");
+        assert!(shown.contains("Tides"), "{shown}");
     }
 
     #[test]
-    fn a_name_too_long_for_large_letters_stays_small() {
+    fn a_long_name_is_cut_off_at_the_edge() {
         let name = "A name that goes on and on well past the edge of any pane".to_owned();
         let pane = tall(Source::Playlist {
             uri: "spotify:playlist:1".to_owned(),

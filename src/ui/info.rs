@@ -4,7 +4,7 @@
 //! Addresses are written out, and wrap over as many lines as they need, each of them a link.
 
 use super::{
-    accent, big,
+    accent,
     feedback::waiting,
     line,
     nav::{draw_page_header, over_back},
@@ -51,23 +51,24 @@ struct Layout {
     /// Where each link goes, and the name of what it goes to.
     links: Vec<(String, String)>,
     photo: Option<Cover>,
-    /// The lines of the photo and the large name, which its color goes behind. 0 without them.
+    /// The lines of the photo and the name under it, which its color goes behind. 0 without them.
     head: usize,
 }
 
-/// Writes the name in large letters under the photo, as the app heads a page, where the layout has
-/// panels and the name fits.
-fn large_name(layout: &mut Layout, artist: bool, columns: u16) {
-    let room = usize::from(columns.saturating_sub(4));
+/// Writes what the page is of and its name under the photo, as the app heads a page, where the
+/// layout has panels.
+fn head_name(layout: &mut Layout, artist: bool, columns: u16) {
     let paneled = super::surface::canvas(&crate::settings::get()).is_some();
-    let title = &layout.title;
-    if !paneled || !big::draws(title) || title.is_empty() || big::width(title) > room {
+    if !paneled || layout.title.is_empty() {
         return;
     }
     let kind = if artist { "Artist" } else { "Song" };
-    let large = big::rows(title).map(|row| (row, Style::plain().bold()));
-    let lines = std::iter::once((kind.to_owned(), Style::plain())).chain(large);
-    for (text, style) in lines {
+    let room = usize::from(columns.saturating_sub(4));
+    let name = truncate(&layout.title, room);
+    for (text, style) in [
+        (kind.to_owned(), Style::plain()),
+        (name, Style::plain().bold()),
+    ] {
         layout.lines.push(vec![Piece {
             x: 3,
             text,
@@ -203,7 +204,7 @@ fn layout(uri: &str, kept: Option<Page>, (columns, height): (u16, u16)) -> Layou
             layout.lines.resize_with(PHOTO, Vec::new);
         }
     }
-    large_name(&mut layout, artist, columns);
+    head_name(&mut layout, artist, columns);
     let beside = artist && columns >= TWO_COLUMNS;
     let all = usize::from(columns.saturating_sub(4));
     let top = layout.lines.len();
@@ -666,7 +667,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_with_panels_has_its_name_in_large_letters() {
+    fn a_page_with_panels_has_its_name_under_the_photo() {
         let mut pane = playing(&[("The Band", ARTIST)]);
         assert!(crate::settings::update(|set| {
             set.layout = crate::settings::Layout::Spotify;
@@ -677,7 +678,7 @@ mod tests {
         pane.open_info(ARTIST);
         let said = testing::screen_of(&pane, 100, 40);
         assert!(said.contains("Artist"), "{said}");
-        assert!(said.contains(&big::rows("The Band")[0]), "{said}");
+        assert!(said.contains("The Band"), "{said}");
     }
 
     #[test]
