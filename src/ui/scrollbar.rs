@@ -3,6 +3,9 @@
 use super::{accent, table, Spotify};
 use rexkit_block::{Frame, MouseEvent, MouseKind, Style};
 
+/// The thumb on panels: gray, as the desktop app's, which a line of the accent color was not.
+const THUMB: &str = "#5a5a5a";
+
 /// Draws it in the last column, over the rows from `top`, where `page` of `total` show from `first`.
 pub(super) fn draw(
     frame: &mut Frame,
@@ -18,11 +21,13 @@ pub(super) fn draw(
     let thumb = (rows * page / total).max(1);
     let from = (rows - thumb) * first.min(total - page) / (total - page);
     let x = frame.width;
+    let paneled = super::surface::canvas(&crate::settings::get()).is_some();
     for (row, y) in (top..top + height).enumerate() {
-        let (mark, style) = if (from..from + thumb).contains(&row) {
-            ("┃", Style::plain().fg(accent()))
-        } else {
-            ("│", Style::plain().dim())
+        let (mark, style) = match (from..from + thumb).contains(&row) {
+            true if paneled => ("│", Style::plain().fg(THUMB)),
+            true => ("┃", Style::plain().fg(accent())),
+            false if paneled => continue,
+            false => ("│", Style::plain().dim()),
         };
         frame.print_styled(x, y, mark, style);
     }
@@ -53,5 +58,36 @@ impl Spotify {
         let last = usize::from(height.saturating_sub(1)).max(1);
         let row = usize::from(event.y.saturating_sub(top)).min(last);
         Some(row * total.saturating_sub(page) / last)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{settings, testing, theme::Theme};
+
+    fn marks(theme: Theme) -> Vec<(String, Option<String>)> {
+        assert!(settings::update(|set| {
+            set.layout = settings::Layout::Spotify;
+            set.set_theme(theme);
+        })
+        .is_ok());
+        let mut frame = Frame::new(20, 10);
+        // Rows count from 1.
+        draw(&mut frame, (1, 10), 0, 5, 20);
+        let mark = |op: &rexkit_block::DrawOp| {
+            let style = op.spans.first().and_then(|span| span.style.clone());
+            (testing::text_of(op), style.and_then(|style| style.fg))
+        };
+        frame.ops.iter().map(mark).collect()
+    }
+
+    #[test]
+    fn on_panels_it_is_a_quiet_thumb_without_a_track() {
+        let _pane = testing::pane();
+        let gray = Some(THUMB.to_owned());
+        assert_eq!(marks(Theme::Spotify), vec![("│".to_owned(), gray); 2]);
+        // Without panels the whole bar shows, in the accent color.
+        assert_eq!(marks(Theme::Default).len(), 10);
     }
 }
