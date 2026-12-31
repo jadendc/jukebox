@@ -180,13 +180,13 @@ fn shapes(icon: Icon) -> (Vec<Shape>, Vec<Shape>) {
         // A microphone held at a slant, in outline as the app draws it: the round head with a
         // band across it, and a handle that narrows.
         Icon::Lyrics => {
-            const LINE: f32 = 0.065;
-            let mut all = vec![Shape::Arc((0.63, 0.37), 0.17, LINE, (0.0, 360.0))];
+            const LINE: f32 = 0.06;
+            let mut all = vec![Shape::Arc((0.61, 0.39), 0.14, LINE, (0.0, 360.0))];
             all.extend(path(
                 LINE,
-                &[(0.51, 0.25), (0.22, 0.69), (0.31, 0.78), (0.75, 0.49)],
+                &[(0.51, 0.29), (0.27, 0.66), (0.34, 0.73), (0.71, 0.49)],
             ));
-            all.push(Shape::Line((0.51, 0.25), (0.75, 0.49), LINE));
+            all.push(Shape::Line((0.51, 0.29), (0.71, 0.49), LINE));
             all
         }
         Icon::Queue => vec![
@@ -285,7 +285,7 @@ pub(crate) fn button(button: &Button) -> Option<PathBuf> {
         disc,
         dot,
     } = button;
-    let (path, there) = kept(&format!("3 {icon:?} {ink} {ground} {disc:?} {dot}"));
+    let (path, there) = kept(&format!("4 {icon:?} {ink} {ground} {disc:?} {dot}"));
     if there {
         return Some(path);
     }
