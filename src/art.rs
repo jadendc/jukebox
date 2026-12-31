@@ -275,6 +275,13 @@ fn kept(what: &str) -> (PathBuf, bool) {
     (path, there)
 }
 
+/// How many pixels wide the kept picture at `path` is.
+fn width_of(path: &PathBuf) -> Option<usize> {
+    let file = std::io::BufReader::new(fs::File::open(path).ok()?);
+    let reader = png::Decoder::new(file).read_info().ok()?;
+    usize::try_from(reader.info().width).ok()
+}
+
 /// Writes pixels of red, green, blue and alpha as a PNG, whole or not at all, as another process
 /// may be reading.
 fn save(path: &PathBuf, (width, height): (usize, usize), pixels: &[u8]) -> Option<()> {
@@ -439,6 +446,13 @@ fn letters(
 /// `text` in large letters, `rows` rows high and no wider than `room` columns: its file and the
 /// columns it takes. `None` without a font that has all its letters, or where it doesn't fit.
 pub(crate) fn name(text: &str, color: &str, (room, rows): (u16, u16)) -> Option<(PathBuf, u16)> {
+    // The pane is drawn by a new program each time, and reading a system font is most of what
+    // that costs: look for the picture first.
+    let (path, there) = kept(&format!("name 1 {text} {color} {rows}"));
+    if there {
+        let columns = u16::try_from(width_of(&path)? / CELL.0).ok()?;
+        return (columns <= room).then_some((path, columns));
+    }
     let font = font(text)?;
     let height = CELL.1 * usize::from(rows);
     #[allow(clippy::cast_precision_loss)]
@@ -448,10 +462,6 @@ pub(crate) fn name(text: &str, color: &str, (room, rows): (u16, u16)) -> Option<
     let columns = u16::try_from((width.ceil() as usize + 4).div_ceil(CELL.0)).ok()?;
     if columns > room {
         return None;
-    }
-    let (path, there) = kept(&format!("name 1 {text} {color} {rows}"));
-    if there {
-        return Some((path, columns));
     }
     let wide = usize::from(columns) * CELL.0;
     #[allow(clippy::cast_possible_truncation)]
@@ -470,7 +480,6 @@ pub(crate) fn name(text: &str, color: &str, (room, rows): (u16, u16)) -> Option<
 /// A box with round ends that says `says` halfway down it, after a magnifying glass: the search
 /// box, in colors of ink, fill and what is around it.
 pub(crate) fn pill(says: &str, colors: [&str; 3], (columns, rows): (u16, u16)) -> Option<PathBuf> {
-    let font = font(says)?;
     let [ink, fill, ground] = colors;
     let (path, there) = kept(&format!(
         "pill 1 {says} {ink} {fill} {ground} {columns} {rows}"
@@ -478,6 +487,7 @@ pub(crate) fn pill(says: &str, colors: [&str; 3], (columns, rows): (u16, u16)) -
     if there {
         return Some(path);
     }
+    let font = font(says)?;
     let (wide, height) = (CELL.0 * usize::from(columns), CELL.1 * usize::from(rows));
     #[allow(clippy::cast_precision_loss)]
     let (across, tall) = (wide as f32, height as f32);
@@ -573,6 +583,21 @@ mod tests {
         let info = reader.next_frame(&mut pixels).unwrap();
         let at = (y * info.width as usize + x) * 4;
         [pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]]
+    }
+
+    #[test]
+    fn a_kept_picture_needs_no_font() {
+        testing::login();
+        // No font has this letter, so only a look at the kept files can answer for it.
+        let text = "\u{10fffd}";
+        let (named, _) = kept(&format!("name 1 {text} #ffffff 2"));
+        save(&named, (CELL.0 * 3, 1), &[0; CELL.0 * 3 * 4]).unwrap();
+        assert_eq!(name(text, "#ffffff", (3, 2)), Some((named, 3)));
+        assert_eq!(name(text, "#ffffff", (2, 2)), None);
+        let (boxed, _) = kept(&format!("pill 1 {text} #000000 #111111 #222222 9 2"));
+        save(&boxed, (1, 1), &[0; 4]).unwrap();
+        let colors = ["#000000", "#111111", "#222222"];
+        assert_eq!(pill(text, colors, (9, 2)), Some(boxed));
     }
 
     #[test]
