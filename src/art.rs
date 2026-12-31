@@ -1,0 +1,681 @@
+//! Pictures that the pane draws for itself: round buttons with icons, and large names. A terminal
+//! has one size of text, so what is to be larger than it has to be a picture.
+//!
+//! Each is made once, kept as a PNG file, and shown the way the covers are.
+
+// The lint and `unreachable_pub` want opposite things here.
+#![allow(clippy::redundant_pub_crate)]
+
+use crate::store;
+use rexkit_block::{Frame, Span, Style};
+use sha2::{Digest, Sha256};
+use std::{fmt::Write as _, fs, path::PathBuf};
+
+/// How the marker starts. No text from Spotify has control characters.
+pub(crate) const MARKER: &str = "\u{1}art";
+/// The pixels of a cell that pictures are made for: enough that a sharp screen shows them sharp.
+const CELL: (usize, usize) = (20, 40);
+/// Points across and down each pixel that are tried, which is what smooths the edges.
+const SAMPLES: usize = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Icon {
+    Back,
+    Forward,
+    Home,
+    Note,
+    Help,
+    Gear,
+    Shuffle,
+    Repeat,
+    RepeatOne,
+    Previous,
+    Play,
+    Pause,
+    Next,
+    Lyrics,
+    Queue,
+    Devices,
+    Volume,
+    /// Filled for what is liked, and else its outline.
+    Heart,
+    HeartOff,
+    /// Three dots, for the menu.
+    More,
+}
+
+/// A part of an icon, in a square that is 1 wide.
+enum Shape {
+    /// A line with round ends, of this width.
+    Line((f32, f32), (f32, f32), f32),
+    Disc((f32, f32), f32),
+    /// The part of a circle's edge from one angle to another, clockwise from 3 o'clock.
+    Arc((f32, f32), f32, f32, (f32, f32)),
+    Poly(Vec<(f32, f32)>),
+}
+
+impl Shape {
+    fn has(&self, (x, y): (f32, f32)) -> bool {
+        let from = |(ax, ay): (f32, f32)| (x - ax).hypot(y - ay);
+        match self {
+            Self::Line(a, b, width) => {
+                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                let along = f32::mul_add(y - a.1, dy, (x - a.0) * dx)
+                    / f32::mul_add(dy, dy, dx * dx).max(1e-6);
+                let along = along.clamp(0.0, 1.0);
+                from((f32::mul_add(along, dx, a.0), f32::mul_add(along, dy, a.1))) <= width / 2.0
+            }
+            Self::Disc(center, radius) => from(*center) <= *radius,
+            Self::Arc(center, radius, width, (start, end)) => {
+                let angle = (y - center.1).atan2(x - center.0).to_degrees();
+                (from(*center) - radius).abs() <= width / 2.0
+                    && (angle - start).rem_euclid(360.0) <= end - start
+            }
+            Self::Poly(points) => {
+                // Inside if a ray to the right crosses the edge an odd number of times.
+                let mut inside = false;
+                let mut last = points.last().copied().unwrap_or_default();
+                for &(px, py) in points {
+                    if (py > y) != (last.1 > y) && x < (last.0 - px) * (y - py) / (last.1 - py) + px
+                    {
+                        inside = !inside;
+                    }
+                    last = (px, py);
+                }
+                inside
+            }
+        }
+    }
+}
+
+fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Shape {
+    Shape::Poly(vec![
+        (left, top),
+        (right, top),
+        (right, bottom),
+        (left, bottom),
+    ])
+}
+
+fn triangle(a: (f32, f32), b: (f32, f32), c: (f32, f32)) -> Shape {
+    Shape::Poly(vec![a, b, c])
+}
+
+fn path(width: f32, points: &[(f32, f32)]) -> Vec<Shape> {
+    let lines = points.windows(2);
+    lines
+        .map(|pair| Shape::Line(pair[0], pair[1], width))
+        .collect()
+}
+
+/// What an icon is made of, and what is cut out of that.
+/// A heart about the middle, `size` of its usual one.
+fn heart(size: f32) -> Vec<Shape> {
+    let at = |x: f32, y: f32| (size.mul_add(x, 0.5), size.mul_add(y, 0.51));
+    vec![
+        Shape::Disc(at(-0.11, -0.07), 0.125 * size),
+        Shape::Disc(at(0.11, -0.07), 0.125 * size),
+        Shape::Poly(vec![
+            at(-0.224, -0.02),
+            at(0.0, -0.1),
+            at(0.224, -0.02),
+            at(0.0, 0.23),
+        ]),
+    ]
+}
+
+fn shapes(icon: Icon) -> (Vec<Shape>, Vec<Shape>) {
+    const W: f32 = 0.085;
+    let mut cut = Vec::new();
+    let drawn = match icon {
+        Icon::Back => path(W, &[(0.57, 0.29), (0.38, 0.5), (0.57, 0.71)]),
+        Icon::Forward => path(W, &[(0.43, 0.29), (0.62, 0.5), (0.43, 0.71)]),
+        Icon::Home => {
+            cut.push(rect(0.43, 0.56, 0.57, 0.8));
+            vec![Shape::Poly(vec![
+                (0.5, 0.2),
+                (0.78, 0.44),
+                (0.78, 0.76),
+                (0.22, 0.76),
+                (0.22, 0.44),
+            ])]
+        }
+        Icon::Heart => heart(1.0),
+        Icon::HeartOff => {
+            cut = heart(0.68);
+            heart(1.0)
+        }
+        Icon::More => [0.28, 0.5, 0.72]
+            .map(|x| Shape::Disc((x, 0.5), 0.065))
+            .into(),
+        Icon::Note => vec![
+            Shape::Disc((0.39, 0.69), 0.11),
+            Shape::Line((0.47, 0.69), (0.47, 0.26), 0.07),
+            Shape::Line((0.47, 0.27), (0.69, 0.35), 0.1),
+        ],
+        Icon::Help => vec![
+            Shape::Arc((0.5, 0.39), 0.15, W, (180.0, 450.0)),
+            Shape::Line((0.5, 0.54), (0.5, 0.6), W),
+            Shape::Disc((0.5, 0.75), 0.055),
+        ],
+        Icon::Gear => {
+            cut.push(Shape::Disc((0.5, 0.5), 0.1));
+            let mut all = vec![Shape::Disc((0.5, 0.5), 0.22)];
+            for tooth in 0..8_u8 {
+                let (sin, cos) = (f32::from(tooth) * 45.0).to_radians().sin_cos();
+                let at = |far: f32| (far.mul_add(cos, 0.5), far.mul_add(sin, 0.5));
+                all.push(Shape::Line(at(0.18), at(0.3), 0.1));
+            }
+            all
+        }
+        Icon::Shuffle => {
+            let mut all = path(W, &[(0.2, 0.34), (0.35, 0.34), (0.6, 0.66), (0.7, 0.66)]);
+            all.extend(path(
+                W,
+                &[(0.2, 0.66), (0.35, 0.66), (0.6, 0.34), (0.7, 0.34)],
+            ));
+            all.push(triangle((0.68, 0.22), (0.68, 0.46), (0.84, 0.34)));
+            all.push(triangle((0.68, 0.54), (0.68, 0.78), (0.84, 0.66)));
+            all
+        }
+        Icon::Repeat | Icon::RepeatOne => {
+            let mut all = vec![
+                Shape::Line((0.36, 0.32), (0.62, 0.32), W),
+                Shape::Arc((0.62, 0.44), 0.12, W, (270.0, 360.0)),
+                Shape::Line((0.74, 0.44), (0.74, 0.56), W),
+                Shape::Arc((0.62, 0.56), 0.12, W, (0.0, 90.0)),
+                Shape::Line((0.62, 0.68), (0.38, 0.68), W),
+                Shape::Arc((0.38, 0.56), 0.12, W, (90.0, 180.0)),
+                Shape::Line((0.26, 0.56), (0.26, 0.44), W),
+                Shape::Arc((0.38, 0.44), 0.12, W, (180.0, 270.0)),
+                triangle((0.58, 0.19), (0.58, 0.45), (0.75, 0.32)),
+            ];
+            if icon == Icon::RepeatOne {
+                all.extend(path(0.06, &[(0.46, 0.46), (0.52, 0.42), (0.52, 0.59)]));
+            }
+            all
+        }
+        Icon::Previous => vec![
+            Shape::Line((0.31, 0.31), (0.31, 0.69), W),
+            triangle((0.72, 0.27), (0.72, 0.73), (0.35, 0.5)),
+        ],
+        Icon::Next => vec![
+            Shape::Line((0.69, 0.31), (0.69, 0.69), W),
+            triangle((0.28, 0.27), (0.28, 0.73), (0.65, 0.5)),
+        ],
+        Icon::Play => vec![triangle((0.38, 0.27), (0.38, 0.73), (0.76, 0.5))],
+        Icon::Pause => vec![rect(0.34, 0.29, 0.45, 0.71), rect(0.55, 0.29, 0.66, 0.71)],
+        // A microphone held at a slant, in outline as the app draws it: the round head with a
+        // band across it, and a handle that narrows.
+        Icon::Lyrics => {
+            const LINE: f32 = 0.06;
+            let mut all = vec![Shape::Arc((0.61, 0.39), 0.14, LINE, (0.0, 360.0))];
+            all.extend(path(
+                LINE,
+                &[(0.51, 0.29), (0.27, 0.66), (0.34, 0.73), (0.71, 0.49)],
+            ));
+            all.push(Shape::Line((0.51, 0.29), (0.71, 0.49), LINE));
+            all
+        }
+        Icon::Queue => vec![
+            rect(0.24, 0.24, 0.76, 0.4),
+            Shape::Line((0.27, 0.56), (0.73, 0.56), 0.07),
+            Shape::Line((0.27, 0.72), (0.73, 0.72), 0.07),
+        ],
+        Icon::Devices => {
+            let mut all = path(
+                0.075,
+                &[
+                    (0.22, 0.27),
+                    (0.78, 0.27),
+                    (0.78, 0.62),
+                    (0.22, 0.62),
+                    (0.22, 0.27),
+                ],
+            );
+            all.push(Shape::Line((0.5, 0.63), (0.5, 0.74), 0.075));
+            all.push(Shape::Line((0.36, 0.76), (0.64, 0.76), 0.075));
+            all
+        }
+        Icon::Volume => vec![
+            Shape::Poly(vec![
+                (0.18, 0.39),
+                (0.32, 0.39),
+                (0.49, 0.24),
+                (0.49, 0.76),
+                (0.32, 0.61),
+                (0.18, 0.61),
+            ]),
+            Shape::Arc((0.49, 0.5), 0.15, 0.07, (-50.0, 50.0)),
+            Shape::Arc((0.49, 0.5), 0.29, 0.07, (-50.0, 50.0)),
+        ],
+    };
+    (drawn, cut)
+}
+
+/// `#rrggbb` as bytes. Black for anything else.
+fn rgb(color: &str) -> [u8; 3] {
+    let byte = |at| {
+        color
+            .get(at..at + 2)
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+    };
+    [1, 3, 5].map(|at| byte(at).unwrap_or(0))
+}
+
+/// Where the picture that `what` describes is kept, and whether it is there.
+fn kept(what: &str) -> (PathBuf, bool) {
+    let digest = Sha256::digest(what.as_bytes());
+    let name: String = digest.iter().take(8).fold(String::new(), |mut all, byte| {
+        let _ = write!(all, "{byte:02x}");
+        all
+    });
+    let path = store::path("art").join(format!("{name}.png"));
+    let there = path.exists();
+    (path, there)
+}
+
+/// Writes pixels of red, green, blue and alpha as a PNG, whole or not at all, as another process
+/// may be reading.
+fn save(path: &PathBuf, (width, height): (usize, usize), pixels: &[u8]) -> Option<()> {
+    fs::create_dir_all(path.parent()?).ok()?;
+    let part = path.with_extension(format!("{}.part", std::process::id()));
+    let file = fs::File::create(&part).ok()?;
+    let size = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+    let mut encoder = png::Encoder::new(file, size.0, size.1);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().ok()?;
+    writer.write_image_data(pixels).ok()?;
+    writer.finish().ok()?;
+    fs::rename(part, path).ok()
+}
+
+/// An icon, ready to show.
+pub(crate) struct Button {
+    pub(crate) icon: Icon,
+    pub(crate) ink: String,
+    /// The color around it, or empty where what is behind shows through.
+    pub(crate) ground: String,
+    /// The color of a circle behind it.
+    pub(crate) disc: Option<String>,
+    /// A dot under it, for what is on.
+    pub(crate) dot: bool,
+}
+
+/// The file of `button`, square.
+pub(crate) fn button(button: &Button) -> Option<PathBuf> {
+    let side = CELL.1 * 2;
+    let Button {
+        icon,
+        ink,
+        ground,
+        disc,
+        dot,
+    } = button;
+    let (path, there) = kept(&format!("7 {icon:?} {ink} {ground} {disc:?} {dot}"));
+    if there {
+        return Some(path);
+    }
+    let (mut drawn, cut) = shapes(*icon);
+    if *dot {
+        drawn.push(Shape::Disc((0.5, 0.92), 0.05));
+    }
+    // Inside the picture, which fills the bar, so that they don't touch its edges.
+    let circle = Shape::Disc((0.5, 0.5), 0.41);
+    let clear = ground.is_empty();
+    let (ink, ground) = (rgb(ink), rgb(ground));
+    let disc = disc.as_deref().map(rgb);
+    // Without a circle around it, an icon may be larger.
+    let scale = if disc.is_some() { 0.72 } else { 0.86 };
+    // The icons beside the volume sit lower, level with its line, which is on their second row.
+    let low = matches!(
+        icon,
+        Icon::Lyrics | Icon::Queue | Icon::Devices | Icon::Volume
+    );
+    let drop = if low { 0.2 } else { 0.0 };
+    let mut pixels = Vec::with_capacity(side * side * 4);
+    let points = SAMPLES * side;
+    #[allow(clippy::cast_precision_loss)] // A picture is a few hundred pixels wide.
+    let place = |pixel: usize, sample: usize| {
+        (pixel * SAMPLES + sample) as f32 / points as f32 + 0.5 / points as f32
+    };
+    for y in 0..side {
+        for x in 0..side {
+            let mut sum = [0_usize; 3];
+            let mut covered = 0;
+            for down in 0..SAMPLES {
+                for across in 0..SAMPLES {
+                    let at = (place(x, across), place(y, down));
+                    let near = (
+                        0.5 + (at.0 - 0.5) / scale,
+                        0.5 + (at.1 - drop - 0.5) / scale,
+                    );
+                    let color = if drawn.iter().any(|shape| shape.has(near))
+                        && !cut.iter().any(|shape| shape.has(near))
+                    {
+                        Some(ink)
+                    } else {
+                        disc.filter(|_| circle.has(at))
+                            .or_else(|| (!clear).then_some(ground))
+                    };
+                    let Some(color) = color else {
+                        continue;
+                    };
+                    covered += 1;
+                    for (total, part) in sum.iter_mut().zip(color) {
+                        *total += usize::from(part);
+                    }
+                }
+            }
+            let byte = |total: usize| u8::try_from(total).unwrap_or(255);
+            let mean = sum.map(|total| byte(total / covered.max(1)));
+            pixels.extend_from_slice(&mean);
+            pixels.push(byte(covered * 255 / (SAMPLES * SAMPLES)));
+        }
+    }
+    save(&path, (side, side), &pixels)?;
+    Some(path)
+}
+
+/// The bold fonts of the systems, the first that is there being used.
+const FONTS: [&str; 5] = [
+    "C:/Windows/Fonts/segoeuib.ttf",
+    "C:/Windows/Fonts/arialbd.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+];
+
+/// The bold font of the system, if it has all the letters of `text`.
+fn font(text: &str) -> Option<fontdue::Font> {
+    let found = FONTS.iter().find(|path| fs::metadata(path).is_ok())?;
+    let font = fontdue::Font::from_bytes(fs::read(found).ok()?, fontdue::FontSettings::default());
+    let font = font.ok()?;
+    let has_all = text
+        .chars()
+        .all(|letter| letter == ' ' || font.lookup_glyph_index(letter) != 0);
+    (has_all && !text.trim().is_empty()).then_some(font)
+}
+
+/// How wide `text` is at `size`, in pixels.
+fn advance(font: &fontdue::Font, text: &str, size: f32) -> f32 {
+    let letters = text.chars();
+    letters
+        .map(|letter| font.metrics(letter, size).advance_width)
+        .sum()
+}
+
+/// How much of each pixel of a picture the letters cover, from column `left`, on `baseline`.
+fn letters(
+    font: &fontdue::Font,
+    (text, size): (&str, f32),
+    (wide, height): (usize, usize),
+    (left, baseline): (f32, i64),
+) -> Option<Vec<u8>> {
+    let mut all = vec![0; wide * height];
+    let mut pen = left;
+    for letter in text.chars() {
+        let (metrics, coverage) = font.rasterize(letter, size);
+        #[allow(clippy::cast_possible_truncation)]
+        let from = pen.round() as i64 + i64::from(metrics.xmin);
+        let top = baseline - i64::from(metrics.ymin) - i64::try_from(metrics.height).ok()?;
+        for (at, &alpha) in coverage.iter().enumerate() {
+            let x = from + i64::try_from(at % metrics.width).ok()?;
+            let y = top + i64::try_from(at / metrics.width).ok()?;
+            let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
+                continue;
+            };
+            if x < wide && y < height {
+                let pixel = &mut all[y * wide + x];
+                *pixel = (*pixel).max(alpha);
+            }
+        }
+        pen += metrics.advance_width;
+    }
+    Some(all)
+}
+
+/// `text` in large letters, `rows` rows high and no wider than `room` columns: its file and the
+/// columns it takes. `None` without a font that has all its letters, or where it doesn't fit.
+pub(crate) fn name(text: &str, color: &str, (room, rows): (u16, u16)) -> Option<(PathBuf, u16)> {
+    let font = font(text)?;
+    let height = CELL.1 * usize::from(rows);
+    #[allow(clippy::cast_precision_loss)]
+    let size = height as f32 * 0.78;
+    let width = advance(&font, text, size);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let columns = u16::try_from((width.ceil() as usize + 4).div_ceil(CELL.0)).ok()?;
+    if columns > room {
+        return None;
+    }
+    let (path, there) = kept(&format!("name 1 {text} {color} {rows}"));
+    if there {
+        return Some((path, columns));
+    }
+    let wide = usize::from(columns) * CELL.0;
+    #[allow(clippy::cast_possible_truncation)]
+    let baseline = (size * 0.98) as i64;
+    let covered = letters(&font, (text, size), (wide, height), (0.0, baseline))?;
+    let [red, green, blue] = rgb(color);
+    // Clear around the letters, so that the color behind the page shows.
+    let pixels: Vec<u8> = covered
+        .iter()
+        .flat_map(|&alpha| [red, green, blue, alpha])
+        .collect();
+    save(&path, (wide, height), &pixels)?;
+    Some((path, columns))
+}
+
+/// A box with round ends that says `says` halfway down it, after a magnifying glass: the search
+/// box, in colors of ink, fill and what is around it.
+pub(crate) fn pill(says: &str, colors: [&str; 3], (columns, rows): (u16, u16)) -> Option<PathBuf> {
+    let font = font(says)?;
+    let [ink, fill, ground] = colors;
+    let (path, there) = kept(&format!(
+        "pill 1 {says} {ink} {fill} {ground} {columns} {rows}"
+    ));
+    if there {
+        return Some(path);
+    }
+    let (wide, height) = (CELL.0 * usize::from(columns), CELL.1 * usize::from(rows));
+    #[allow(clippy::cast_precision_loss)]
+    let (across, tall) = (wide as f32, height as f32);
+    let size = tall * 0.38;
+    #[allow(clippy::cast_possible_truncation)]
+    let baseline = size.mul_add(0.34, tall * 0.5) as i64;
+    let covered = letters(&font, (says, size), (wide, height), (tall * 1.05, baseline))?;
+    // In units of the height.
+    let glass = [
+        Shape::Arc((0.6, 0.47), 0.13, 0.055, (0.0, 360.0)),
+        Shape::Line((0.69, 0.56), (0.79, 0.67), 0.06),
+    ];
+    let [ink, fill, ground] = [ink, fill, ground].map(rgb);
+    let radius = tall * 0.46;
+    let mut pixels = Vec::with_capacity(wide * height * 4);
+    for y in 0..height {
+        for x in 0..wide {
+            #[allow(clippy::cast_precision_loss)]
+            let at = (x as f32 + 0.5, y as f32 + 0.5);
+            // How far the pixel is from the line down the middle of the box.
+            let along = at.0.clamp(radius, (across - radius).max(radius));
+            let far = (at.0 - along).hypot(at.1 - tall / 2.0);
+            let inside = (radius - far + 0.5).clamp(0.0, 1.0);
+            let lens = glass
+                .iter()
+                .any(|shape| shape.has((at.0 / tall, at.1 / tall)));
+            let letter = if lens {
+                1.0
+            } else {
+                f32::from(covered[y * wide + x]) / 255.0
+            };
+            for channel in 0..3 {
+                let mix = |from: u8, to: u8, part: f32| {
+                    (f32::from(to) - f32::from(from)).mul_add(part, f32::from(from))
+                };
+                let under = mix(ground[channel], fill[channel], inside);
+                let over = (f32::from(ink[channel]) - under).mul_add(letter, under);
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                pixels.push(over.round() as u8);
+            }
+            pixels.push(255);
+        }
+    }
+    save(&path, (wide, height), &pixels)?;
+    Some(path)
+}
+
+/// Where a picture goes and how many cells it takes.
+pub(crate) struct Place {
+    pub(crate) x: u16,
+    pub(crate) y: u16,
+    pub(crate) columns: u16,
+    pub(crate) rows: u16,
+}
+
+/// Marks the place for the Lua, over `says`, which shows in the middle row until the picture does.
+/// `behind` is the color around a picture that has clear parts.
+pub(crate) fn show(
+    frame: &mut Frame,
+    place: &Place,
+    path: &std::path::Path,
+    behind: Option<&str>,
+    (says, style): (&str, Style),
+) {
+    let Place {
+        x,
+        y,
+        columns,
+        rows,
+    } = *place;
+    let behind = behind.unwrap_or("-");
+    let marker = format!("{MARKER} {rows} {columns} {behind} {}", path.display());
+    frame.print(x, y, vec![Span::raw(marker)]);
+    // One line for each row, as the Lua leaves out that many once the picture is up.
+    for row in 0..rows {
+        let room = usize::from(columns);
+        let text = if row == rows / 2 { says } else { "" };
+        frame.print_styled(x, y + row, format!("{text:^room$.room$}"), style.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use crate::testing;
+
+    fn pixel(path: &PathBuf, x: usize, y: usize) -> [u8; 4] {
+        let decoder = png::Decoder::new(std::io::BufReader::new(fs::File::open(path).unwrap()));
+        let mut reader = decoder.read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        let at = (y * info.width as usize + x) * 4;
+        [pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]]
+    }
+
+    #[test]
+    fn every_icon_is_drawn_on_its_circle() {
+        testing::login();
+        let icons = [
+            Icon::Back,
+            Icon::Forward,
+            Icon::Home,
+            Icon::Note,
+            Icon::Heart,
+            Icon::HeartOff,
+            Icon::More,
+            Icon::Help,
+            Icon::Gear,
+            Icon::Shuffle,
+            Icon::Repeat,
+            Icon::RepeatOne,
+            Icon::Previous,
+            Icon::Play,
+            Icon::Pause,
+            Icon::Next,
+            Icon::Lyrics,
+            Icon::Queue,
+            Icon::Devices,
+            Icon::Volume,
+        ];
+        for icon in icons {
+            let what = Button {
+                icon,
+                ink: "#ffffff".to_owned(),
+                ground: "#000000".to_owned(),
+                disc: Some("#333333".to_owned()),
+                dot: icon == Icon::Shuffle,
+            };
+            let path = button(&what).unwrap();
+            // Outside the circle, and inside it beside the icon.
+            assert_eq!(pixel(&path, 0, 0), [0, 0, 0, 255], "{icon:?}");
+            assert_eq!(pixel(&path, 10, 40), [51, 51, 51, 255], "{icon:?}");
+            let (drawn, _) = shapes(icon);
+            assert!(!drawn.is_empty());
+            // The kept one is used again.
+            assert_eq!(button(&what), Some(path));
+            let through = Button {
+                ground: String::new(),
+                ..what
+            };
+            assert_eq!(pixel(&button(&through).unwrap(), 0, 0)[3], 0);
+        }
+    }
+
+    #[test]
+    fn a_name_is_drawn_where_there_is_a_font_and_room() {
+        testing::login();
+        if !FONTS.iter().any(|path| fs::metadata(path).is_ok()) {
+            assert!(name("Band", "#ffffff", (80, 4)).is_none());
+            return;
+        }
+        let (path, columns) = name("The Band", "#ffffff", (80, 4)).unwrap();
+        assert!(columns > 8 && columns <= 80, "{columns}");
+        assert_eq!(pixel(&path, 0, 0)[3], 0);
+        assert_eq!(name("The Band", "#ffffff", (80, 4)), Some((path, columns)));
+        assert!(name("The Band", "#ffffff", (3, 4)).is_none());
+        assert!(name(" ", "#ffffff", (80, 4)).is_none());
+        // A letter that the font lacks.
+        assert!(name("\u{10ffff}", "#ffffff", (80, 4)).is_none());
+    }
+
+    #[test]
+    fn the_search_box_has_round_ends() {
+        testing::login();
+        let colors = ["#ffffff", "#333333", "#000000"];
+        match pill("Search", colors, (20, 2)) {
+            Some(path) => {
+                // Around its corner, and inside it.
+                assert_eq!(pixel(&path, 0, 0), [0, 0, 0, 255]);
+                assert_eq!(pixel(&path, 200, 5), [51, 51, 51, 255]);
+                assert_eq!(pill("Search", colors, (20, 2)), Some(path));
+            }
+            None => assert!(font("Search").is_none()),
+        }
+    }
+
+    #[test]
+    fn a_picture_is_marked_over_what_stands_for_it() {
+        let mut frame = Frame::new(20, 5);
+        let place = Place {
+            x: 2,
+            y: 1,
+            columns: 6,
+            rows: 3,
+        };
+        show(
+            &mut frame,
+            &place,
+            std::path::Path::new("a.png"),
+            None,
+            ("▸", Style::plain()),
+        );
+        let lines: Vec<_> = frame.ops.iter().map(testing::text_of).collect();
+        assert_eq!(
+            lines,
+            ["\u{1}art 3 6 - a.png", "      ", "  ▸   ", "      "]
+        );
+    }
+}

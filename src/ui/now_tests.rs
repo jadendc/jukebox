@@ -208,6 +208,13 @@ fn a_click_on_the_panel_does_what_it_names() {
         crate::once::forget();
         let mut pane = pane(180, 45);
         pane.on_key(testing::key("b"));
+        // The panel is scrolled down to it.
+        for _ in 0..40 {
+            if lines(&pane).join("\n").contains(text) {
+                break;
+            }
+            pane.on_mouse(testing::mouse(MouseKind::ScrollDown, 178, 20));
+        }
         let at = found(&pane, text, false);
         click(&mut pane, at);
         pane

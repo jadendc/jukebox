@@ -12,7 +12,7 @@ Jukebox plays no sound itself. A device does, such as the Spotify app, a tab wit
 - [Explicit songs](#explicit-songs), [about a song or an artist](#about-a-song-or-an-artist)
 - [Settings](#settings), [covers](#covers)
 - [Soloist](#play-on-this-computer-with-soloist), [lyrics](#lyrics), [sharing](#sharing-what-plays)
-- [Not possible](#not-possible), [how often it asks Spotify](#how-often-it-asks-spotify), [what it saves](#what-it-saves)
+- [Not possible](#not-possible), [how often it asks Spotify](#how-often-it-asks-spotify), [what it saves](#what-it-saves), [resource use](#resource-use)
 
 ## Set up
 
@@ -88,6 +88,8 @@ Run `rexkit-jukebox install` after every update, because it writes the block's f
 | `u` | Back to the playlist, album or Liked Songs that plays, scrolled as you left it, or else at the song (also `‹ Back to …` above the queue) |
 | `,` | Settings |
 | `g`, `w` | About the song, about the artist |
+| `H` | Home (Spotify-like and Compact layouts) |
+| `B`, `N` | Hide or show the sidebar, the panel of what is playing |
 | `r` | Refresh |
 
 You can also click the buttons (lyrics among them), shuffle and repeat, the progress bar and the device's name. On the progress bar, here and in the bar, you can also drag: the song moves once, where you let go.
@@ -95,6 +97,8 @@ You can also click the buttons (lyrics among them), shuffle and repeat, the prog
 On the volume slider, `♪ ━━━━━●───── − 60% +`, click or drag to set the volume and turn the wheel over it to step by 5%, as the keys do. A narrow pane shows only the number, and a device without a volume shows neither.
 
 ### Lists
+
+In the Spotify-like and Compact layouts, a click selects a song and a double click plays it. Drag a song to move it within a playlist, and click with the right button for a menu.
 
 | Key | What it does |
 | --- | --- |
@@ -129,11 +133,17 @@ Pressing the same again while it is under way, or within two seconds, does nothi
 
 ## Screens and the bar
 
+The default look is the Spotify layout with the Spotify theme. It puts the library, the view and what is playing on separate dark panels, with a bar over them: `‹` `›`, Home, what is playing, the search box, `?` and `⚙`. Home shows rows of covers, with chips to show one kind; albums and playlists are headed by a large cover beside their name; the queue and recently played share a pair of buttons at the top of their lists.
+
+In a pane of at least 116 columns and 24 rows that shows pictures, both bars are taller: the buttons are round, with drawn icons (on the bottom bar also for lyrics, queue and devices), the cover is larger, and a button Spotify doesn't allow just then is greyed. Smaller panes, and "Words on buttons" or "Plain symbols", keep the bars in characters. The names of albums, playlists, artists and songs head their pages in large letters, drawn with a bold font of your system. An album lists its songs by number, under who it is by, its year and its length, with round buttons to play or shuffle it. The panel of what is playing has, over the cover, what the music plays from and the album's name; a click on either opens it. The panel scrolls with the wheel under those names. `›` beside them, or `N`, collapses it to a strip that opens it again.
+
+The library's sidebar shows from 110 columns (covers only from 80) and the panel from 150. As the pane narrows, the panel goes first, then the library shrinks to its covers. `‹` or `›` at the sidebar's top folds it to covers. In the Compact layout and themes without panels, drag the lines beside the sidebar and panel to resize them. What follows about tabs on top is of the Classic and Compact layouts, and of themes that paint no panels.
+
 Tabs on top lead to what is playing (Now), search, your library and the queue. Click one, or press its key; `tab` and `shift+tab` go along them, also from the search box.
 
 On any screen, `<` goes back to the screen seen before and `>` forward again, as in a browser (the last 8 each way; while you type, they are text). This is apart from `esc`, which goes up from where you are. A pane opened again starts on the last screen (not the settings); "Reopen last screen" in the settings turns that off.
 
-While something plays or is paused, a bar at the bottom of every view shows it: on the left the cover, title (with `♥` when saved), artist and, for Soloist, the quality; in the middle shuffle, previous, play or pause, next and repeat over the progress bar; on the right lyrics, queue, devices and the volume slider. All of it can be clicked. A narrower pane drops the words on the right first, then shuffle and repeat. The row that plays, and the playlist or album that plays, is marked `▸`. In a pane narrower than 60 columns or shorter than 14 rows the bar is one row, and one shorter than 8 rows has none. `?` (help) and `⚙` (settings) are at the top right of every screen, or `help` and `settings` in words with plain symbols.
+While something plays or is paused, a bar at the bottom of every view shows it: on the left the cover, title, artist and, in the Classic layout with Soloist, the quality; in the middle shuffle, previous, play or pause, next and repeat over the progress bar; on the right lyrics, queue, devices and the volume slider. All of it can be clicked. The tall bar has a heart (filled when saved) and a `⋯` menu beside the names, and under it a `♪ Playing on …` line that opens Devices. Smaller bars mark a saved song with `♥` after its title. A narrower pane drops the words on the right first, then shuffle and repeat. The row that plays, and the playlist or album that plays, is marked `▸`. In a pane narrower than 60 columns or shorter than 14 rows the bar is one row, and one shorter than 8 rows has none. `?` (help) and `⚙` (settings) are at the top right of every screen, or `help` and `settings` in words with plain symbols.
 
 Beside the volume number, `−` and `+` move it by the volume step set in the settings (down to 1%; a drag on the bar can't go below 5%), and a click on `♪` mutes, then brings the level back. A click on the time after the progress bar shows the time left, and another the length.
 
@@ -193,17 +203,18 @@ They get the name and version of this app, and nothing about you or your account
 
 Press `,`, or click `⚙` at the top right. The sections have a tab each: click one, or press `tab` and `shift+tab`. Up and down choose, `enter` or left and right change (a right click goes the other way), `esc` goes back. A change applies at once.
 
-- **Looks**: theme (the usual colors, Spotify, Nord, Dracula, Gruvbox or a light paper one; all but the first paint the whole pane), accent color (presets, or six hex digits), color from cover (the accent follows the cover of what plays, kept readable on the background), terminal colors (none of Jukebox's own, but for the covers), high contrast (white on black, no dim text), plain ASCII symbols, words on the transport buttons, compact rows without covers, bigger click targets (room between rows, and a click beside or below a button counts), pictures.
-- **Playing**: volume step, hide explicit songs, Spotify app or Soloist, Soloist loudness, sleep timer.
+- **Looks**: layout (Spotify-like at first, compact or classic), theme (Spotify at first; amber, which keeps your terminal's colors; Nord, Dracula, Gruvbox or a light paper one; all but amber paint the whole pane), accent and custom color (presets, or six hex digits), color from cover (the accent follows the cover of what plays, kept readable on the background), fading background, terminal colors (none of Jukebox's own, but for the covers), high contrast (white on black, no dim text), plain symbols, words on buttons, compact rows without covers, bigger click targets (room between rows, and a click beside or below a button counts), pictures, sidebar, now-playing panel.
+- **Playing**: volume step, hide explicit songs, Spotify app or Soloist, Soloist loudness, fade out on sleep, sleep timer.
 - **Lyrics**: how they look (see [Lyrics](#lyrics)).
+- **Sharing**: Discord status and now-playing files, and what they include (see [sharing](#sharing-what-plays)).
 - **Online**: MusicBrainz, Wikipedia and lyrics, each off until you turn it on, and each saying what it sends. While one is off, nothing is sent to it.
-- **More**: recent searches, low power mode (asks Spotify less often and shows no small covers), a notification of the computer's when the song changes (off at first; Linux needs `notify-send`), the song as the pane's title, and restoring the defaults, which takes two presses. It doesn't log out.
+- **More**: recent searches and clearing them, reopen last screen, low power mode (asks Spotify less often and shows no small covers), a notification of the computer's when the song changes (off at first; Linux needs `notify-send`), the song as the pane's title, and restoring the defaults, which takes two presses. It doesn't log out.
 
 They are kept in `settings.json`, which `pictures`, `lyrics`, `player` and `normalize` also write. Where Soloist is stays apart. Font size and screen readers are up to your terminal. Soloist has no setting for audio quality: choose it in a Spotify app, under the device's quality settings ([how](https://support.spotify.com/us/article/lossless-audio-quality/)). The player shows the quality that Soloist reports.
 
 ## Covers
 
-In a pane 80 columns or wider, the cover is beside the player. In a pane 60 columns or wider, the bar under a list has a small one, and where there is room for several, each row of a list and of "Up next" is two lines beside its cover: the title, then the artist, album and year. Shorter and narrower panes keep rows of one line, without covers.
+From 54 columns the cover is beside the player, growing with the pane. In a pane 60 columns or wider, the bar under a list has a small one, and where there is room for several, each row of a list and of "Up next" is two lines beside its cover: the title, then the artist, album and year. Shorter and narrower panes keep rows of one line, without covers.
 
 In a small pane the player has no bar under it, and where the songs around the current one don't fit, a line names the next: `Next: …`. Below 9 rows or 28 columns it is a mini player without tabs: the title, the buttons and the progress bar. In a pane of one or two rows that is all that shows, whatever the view, and keys that would open another view do nothing there.
 
@@ -241,7 +252,7 @@ With Soloist chosen, playing starts it if it isn't running, and plays on this co
 - **full**: everything above the bar. Up, down, PgUp and PgDn scroll, `space` plays or pauses.
 - **bottom strip**: a few lines above the bar.
 
-The settings also have large half-block letters (only for plain Latin letters, digits and punctuation; other lines stay normal), bold, italic where your terminal shows it, alignment, line spacing, the lines of the strip, the width of the panel, the colors of the current line, the other lines and the background, and opacity. The font is Rex's own, and nothing shows through: opacity only fades the colors toward the background, or toward black where none is chosen. With "Plain symbols" on, letters are not enlarged.
+The settings also have large half-block letters (only for plain Latin letters, digits and punctuation; other lines stay normal), bold, italic where your terminal shows it, alignment, line spacing, the lines of the strip, the width of the panel, the colors of the current line, the other lines and the background, and opacity. Where panels are painted and no colors are chosen, the lyrics sit on a deep color of the cover, the current line white and the others in shades of it. The font is Rex's own, and nothing shows through: opacity only fades the words toward what is behind them. With "Plain symbols" on, letters are not enlarged.
 
 Lyrics are off. They come from [LRCLIB](https://lrclib.net), not from Spotify, and LRCLIB gets the title, artist, album and length of each song whose lyrics you look at. **Spotify's [Developer Policy](https://developer.spotify.com/personal/documentation/policy) (III.5) doesn't allow lyrics from another service, so Spotify may end your app's access.** To turn them on anyway: the settings, or `rexkit-jukebox lyrics on`.
 
@@ -277,3 +288,22 @@ While Soloist plays on this computer, a background process listens to Soloist in
 ## What it saves
 
 Login tokens are in `tokens.json`, in `%APPDATA%\rexkit-jukebox` on Windows and `~/.config/rexkit-jukebox` elsewhere. Settings, the last thing shown, the rows of up to 30 lists and the record of rate limits are kept there too. Anyone who can read the tokens can control your playback. `rexkit-jukebox logout` deletes the login and what was saved about your account; settings stay. Spotify ends a login after 6 months; then log in again.
+
+## Resource use
+
+Measured on 31 December 2026 on Windows 10, with a Ryzen 7 9800X3D (8 cores, 16 threads). Each figure is the average over 5 minutes while the same 13-minute song played. For Jukebox, its pane showed in Rex. For the Spotify app, the Jukebox pane was closed and the app's window was in front. Memory is private memory, summed over the processes. CPU is worked out from the cycles that each process used. "Of one core" is that share of a single core; "Task Manager" divides it by the 16 threads, which is the scale Task Manager uses (worked out, not read from it).
+
+| While playing | Memory | CPU, Task Manager | CPU, of one core |
+| --- | --- | --- | --- |
+| Jukebox | 3.1 MB | 0.04% | 0.70% |
+| Soloist, playing on this computer | 64.0 MB | 0.03% | 0.50% |
+| RexKit's picture helper (for covers) | 5.2 MB | under 0.01% | 0.01% |
+| Added to Rex to draw the pane | about 109 MB | about 0.07% | about 1.12% |
+| **Jukebox in all** | **181 MB** | **0.15%** | **2.33%** |
+| **Spotify desktop app** (8 processes) | **1,022 MB** | **0.09%** | **1.51%** |
+
+- What Rex adds is Rex with the pane open less Rex without it (657 MB and 1.25% of one core, against 549 MB and 0.13%). Other things in Rex can move it, so it is the roughest figure. Without it, Jukebox comes to 72 MB and 1.21%.
+- Jukebox starts a short program each time the pane changes, and those are most of its own CPU time: 60 starts in this run, about 31 ms each. Lyrics that follow the song change the pane more often, and this song showed few or none.
+- The Spotify app uses less CPU when its window is hidden or behind another (0.5% of one core in an earlier run).
+- The graphics processor isn't measured, for either.
+- One computer and one run of each: take the figures as a guide.

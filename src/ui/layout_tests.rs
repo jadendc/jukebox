@@ -115,9 +115,15 @@ fn lines_set_the_columns_apart_and_the_cover_tints_the_top() {
     };
     // Where the tint is behind the first row.
     let tinted = |frame: &Frame| -> Vec<u16> {
+        // Under the top bar, where the theme has one.
+        let first = if crate::settings::get().palette().canvas.is_some() {
+            2
+        } else {
+            1
+        };
         let blank = |op: &&DrawOp| {
             let text = testing::text_of(op);
-            op.y == 1
+            op.y == first
                 && op.x > 1
                 && text.len() > 1
                 && text.trim().is_empty()

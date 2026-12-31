@@ -18,6 +18,10 @@ pub(super) enum Edge {
 
 /// A line down column `x`, to the last row of the frame's own.
 pub(super) fn draw(frame: &mut Frame, x: u16) {
+    // Between panels, the canvas parts them.
+    if super::surface::canvas(&settings::get()).is_some() {
+        return;
+    }
     for y in 1..frame.height {
         frame.print_styled(x, y, "│", Style::plain().dim());
     }
@@ -43,14 +47,15 @@ impl Spotify {
 
     fn edge_at(&self, event: &MouseEvent) -> Option<Edge> {
         let areas = self.areas_for(self.size);
-        if !self.logged_in || event.y >= areas.view.1 {
+        if !self.logged_in || event.y >= areas.view.1 + areas.top {
             return None;
         }
         // Folded, the sidebar has one width.
         if areas.side > 0 && event.x == areas.side && !settings::get().fold_side {
             Some(Edge::Side)
         } else {
-            let panel = areas.panel > 0 && event.x == areas.side + areas.view.0 + 1;
+            let panel =
+                areas.panel > super::layout::RAIL && event.x == areas.side + areas.view.0 + 1;
             panel.then_some(Edge::Panel)
         }
     }

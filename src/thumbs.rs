@@ -36,6 +36,10 @@ pub(crate) const ROWS: u16 = 2;
 const SIDE: usize = COLUMNS as usize;
 /// Six hex digits for each pixel.
 const COLORS: usize = SIDE * SIDE * 6;
+/// The pixels along a side of the picture beside a row, and of the one on a card. Each is a file of
+/// its own, as the Lua keeps one size for each.
+const ROW_PIXELS: usize = 64;
+const CARD_PIXELS: usize = 160;
 /// How the marker starts. No text from Spotify has control characters.
 pub(crate) const MARKER: &str = "\u{1}thumb";
 
@@ -62,6 +66,10 @@ fn png_path(key: &str) -> PathBuf {
     store::path("thumbs").join(format!("{key}.png"))
 }
 
+fn card_path(key: &str) -> PathBuf {
+    store::path("thumbs").join(format!("{key}.card.png"))
+}
+
 impl Thumbs {
     pub(crate) fn load() -> Self {
         store::load("thumbs.json").unwrap_or_default()
@@ -83,7 +91,9 @@ impl Thumbs {
 
     /// Whether nothing more is to be got of this one.
     fn complete(&self, key: &str, pictures: bool) -> bool {
-        self.get(key).is_some_and(|thumb| thumb.png || !pictures)
+        // Those kept before cards had pictures of their own are got again.
+        let both = |thumb: &Thumb| thumb.png && card_path(key).exists();
+        self.get(key).is_some_and(|thumb| !pictures || both(thumb))
     }
 
     /// Those of `urls` to ask for, while `list` is on screen.
@@ -110,6 +120,88 @@ impl Thumbs {
             }
             thumbs.asked.extend(urls.iter().map(|url| cover::key(url)));
         })
+    }
+
+    /// The few colors that stand for the cover of `url`, as bytes. Empty if it isn't kept.
+    pub(crate) fn rgb(&self, url: &str) -> Vec<u8> {
+        let thumb = self.get(&cover::key(url)).filter(|_| !url.is_empty());
+        let colors = thumb.map_or("", |thumb| thumb.colors.as_str());
+        let byte = |at: usize| u8::from_str_radix(colors.get(at..at + 2)?, 16).ok();
+        (0..colors.len()).step_by(2).filter_map(byte).collect()
+    }
+
+    /// Draws the cover of `url` as large as a card has it: `columns` cells wide and half as many
+    /// rows. `false` if it isn't kept.
+    pub(crate) fn draw_card(
+        &self,
+        frame: &mut Frame,
+        (x, y): (u16, u16),
+        columns: u16,
+        url: &str,
+        pictures: bool,
+    ) -> bool {
+        let key = cover::key(url);
+        let Some(thumb) = self.get(&key).filter(|_| !url.is_empty()) else {
+            return false;
+        };
+        let rows = columns / 2;
+        let path = card_path(&key);
+        if pictures && thumb.png && path.exists() {
+            let marker = format!("{MARKER} {rows} {columns} {}", path.display());
+            frame.print(x, y, vec![Span::raw(marker)]);
+        }
+        // Until the picture shows, its few colors in blocks.
+        let color = |column: u16, pixel_row: u16| {
+            let across = usize::from(column) * SIDE / usize::from(columns);
+            let down = usize::from(pixel_row) * SIDE / usize::from(rows * 2);
+            let at = (down * SIDE + across) * 6;
+            format!("#{}", &thumb.colors[at..at + 6])
+        };
+        for row in 0..rows {
+            let cells: Vec<_> = (0..columns)
+                .map(|column| (color(column, row * 2), color(column, row * 2 + 1)))
+                .collect();
+            let spans: Vec<Span> = cells
+                .chunk_by(|one, next| one == next)
+                .map(|run| {
+                    let (top, bottom) = run[0].clone();
+                    Span::styled("▀".repeat(run.len()), Style::plain().fg(top).bg(bottom))
+                })
+                .collect();
+            frame.print(x, y + row, spans);
+        }
+        true
+    }
+
+    /// The same for the bar, from a file of its own: the Lua keeps one size for each file, and the
+    /// cover in the bar may show in another size above the list of its album.
+    pub(crate) fn draw_bar(
+        &self,
+        frame: &mut Frame,
+        at: (u16, u16),
+        columns: u16,
+        url: &str,
+        pictures: bool,
+    ) -> bool {
+        let from = frame.ops.len();
+        let drawn = self.draw_card(frame, at, columns, url, pictures);
+        let key = cover::key(url);
+        let (card, bar) = (
+            card_path(&key),
+            store::path("thumbs").join(format!("{key}.bar.png")),
+        );
+        let marked = frame.ops[from..]
+            .iter_mut()
+            .filter_map(|op| op.spans.first_mut())
+            .find(|span| span.text.starts_with(MARKER));
+        if let Some(span) = marked {
+            if bar.exists() || std::fs::copy(&card, &bar).is_ok() {
+                span.text = span
+                    .text
+                    .replace(&*card.to_string_lossy(), &bar.to_string_lossy());
+            }
+        }
+        drawn
     }
 
     /// Draws the small cover of `url`, if it is kept. With `pictures`, marks its place for the Lua.
@@ -195,10 +287,13 @@ fn keep(key: String, picture: &Picture, pictures: bool) {
         let _ = write!(colors, "{byte:02x}");
     }
     // Before the index, which says that it is there.
-    let png = pictures
-        && picture
+    let write = |path: PathBuf, side: usize| {
+        picture
+            .within(side)
             .png()
-            .is_some_and(|png| store::write_bytes(&png_path(&key), &png).is_ok());
+            .is_some_and(|png| store::write_bytes(&path, &png).is_ok())
+    };
+    let png = pictures && write(png_path(&key), ROW_PIXELS) && write(card_path(&key), CARD_PIXELS);
     Thumbs::update(|thumbs| {
         thumbs.kept.retain(|thumb| thumb.key != key);
         // What didn't get its picture stays asked for, or it would be got again and again.
@@ -209,6 +304,7 @@ fn keep(key: String, picture: &Picture, pictures: bool) {
         let over = thumbs.kept.len().saturating_sub(KEPT);
         for old in thumbs.kept.drain(..over) {
             let _ = fs::remove_file(png_path(&old.key));
+            let _ = fs::remove_file(card_path(&old.key));
         }
     });
 }

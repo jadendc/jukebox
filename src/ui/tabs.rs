@@ -1,6 +1,5 @@
 //! The type tabs above search results.
 
-use super::chrome::accent_fill;
 use super::{Mode, Spotify};
 use crate::api::{Source, Tab};
 use rexkit_block::{widgets::width, KeyEvent, Span, Style};
@@ -64,7 +63,7 @@ impl Spotify {
                 spans.push(Span::raw(GAP));
             }
             let style = if at == on {
-                accent_fill()
+                super::chrome::chip_fill()
             } else {
                 Style::plain().dim()
             };

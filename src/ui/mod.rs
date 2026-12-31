@@ -11,6 +11,7 @@ mod big;
 mod browse_tests;
 mod chrome;
 mod columns;
+mod deck;
 mod edges;
 mod edit;
 mod extras;
@@ -20,6 +21,8 @@ mod header;
 mod heads;
 mod help;
 mod home;
+#[cfg(test)]
+mod home_tests;
 mod info;
 mod jump;
 #[cfg(test)]
@@ -54,9 +57,11 @@ mod settings;
 mod shelf;
 mod sidebar;
 mod start;
+mod surface;
 mod table;
 mod tabs;
 mod tint;
+mod topbar;
 mod tour;
 mod travel;
 mod up_next;
@@ -254,6 +259,9 @@ struct Screen {
     /// The volume from before it was muted here.
     #[serde(default)]
     unmuted: Option<u8>,
+    /// How many rows the panel is scrolled down, under its names.
+    #[serde(default)]
+    panel_top: u16,
     /// The recent search that is selected.
     #[serde(default)]
     recent_at: usize,
@@ -828,6 +836,7 @@ impl Spotify {
             (frame.width, frame.height) = size;
             for op in &mut frame.ops {
                 op.x += left;
+                op.y += areas.top;
             }
         }
         if left > 0 {
@@ -837,10 +846,50 @@ impl Spotify {
             let part = (left + width + 1, areas.panel);
             self.draw_part(frame, part, Self::draw_panel);
         }
+        Self::draw_surfaces(frame, &areas);
         if let Some(rect) = areas.overlay {
             self.draw_overlay(frame, rect);
         }
+        if areas.top > 0 {
+            self.draw_topbar(frame);
+        }
         self.draw_now_bar(frame);
+    }
+
+    /// The panels under the library, the view and what plays, down to the bar.
+    fn draw_surfaces(frame: &mut Frame, areas: &layout::Areas) {
+        if areas.hidden {
+            return;
+        }
+        let height = areas.view.1.saturating_sub(1);
+        let top = areas.top + 1;
+        // A column of each side part is left to the canvas, between it and the view.
+        let (left, width) = (areas.side, areas.view.0);
+        // Lyrics at the side stand where the panel does.
+        let words = areas.overlay.filter(|words| words.x > 1);
+        let right = words.map_or(areas.panel, |words| words.width + 1);
+        let card = |x, width| layout::Rect {
+            x,
+            y: top,
+            width,
+            height,
+        };
+        let cards = [
+            card(1, left.saturating_sub(1)),
+            card(left + 1, width),
+            card(left + width + 2, right.saturating_sub(1)),
+        ];
+        surface::paint(frame, &cards);
+        // A tint reaches the columns that part the panels, which stay the canvas.
+        let Some(canvas) = surface::canvas(&crate::settings::get()) else {
+            return;
+        };
+        let gutters = [(left > 0, left), (right > 0, left + width + 1)];
+        for (_, x) in gutters.into_iter().filter(|gutter| gutter.0) {
+            for y in top..top + height {
+                frame.print_styled(x, y, " ", Style::plain().bg(canvas));
+            }
+        }
     }
 
     fn draw_view(&self, frame: &mut Frame) {
@@ -995,18 +1044,22 @@ impl RexBlock for Spotify {
     }
 
     fn on_mouse(&mut self, mut event: MouseEvent) {
-        if self.edge_mouse(&event) {
+        if self.edge_mouse(&event) || self.topbar_mouse(&event) {
             return;
         }
         let areas = self.areas_for(self.size);
         // Above the bar each column has its own clicks, counted from its own left edge. A drag that
         // began in the view stays there.
-        let above = event.y < areas.view.1;
+        let above = event.y < areas.view.1 + areas.top;
         // A held song stays with the list until it is let go.
         let carried =
             self.screen.drag.is_some() && matches!(event.kind, MouseKind::Drag | MouseKind::Up);
         let dragged = self.screen.dragging && !self.screen.dragging_bar || carried;
         let left = areas.side;
+        // Each part counts its rows from under the top bar.
+        if above || dragged {
+            event.y = event.y.saturating_sub(areas.top).max(1);
+        }
         if above && !dragged && event.x <= left {
             return self.tracked(travel::Move::Other, |pane| pane.sidebar_mouse(&event));
         }

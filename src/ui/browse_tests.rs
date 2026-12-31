@@ -132,7 +132,7 @@ fn the_sidebar_opens_lists_and_marks_what_plays() {
     playing("spotify:playlist:Run");
     let mut pane = pane(Layout::Spotify);
     let shown = screen(&pane);
-    for text in ["Your Library", "Liked Songs", "Mix", "Playlist · Me", "♪"] {
+    for text in ["Your Library", "Liked Songs", "Mix", "Playlist • Me", "♪"] {
         assert!(shown.contains(text), "{text}");
     }
     let (_, y) = at(&pane, "Mix", 1);

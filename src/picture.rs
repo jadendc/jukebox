@@ -57,6 +57,16 @@ impl Picture {
         whole.then_some(Self { width, height, rgb })
     }
 
+    /// Itself, or a copy no longer than `side` pixels along either side.
+    pub(crate) fn within(&self, side: usize) -> Self {
+        let (width, height) = (self.width.min(side), self.height.min(side));
+        Self {
+            width,
+            height,
+            rgb: self.resized(width, height),
+        }
+    }
+
     /// The bytes of the picture at another size.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub(crate) fn resized(&self, width: usize, height: usize) -> Vec<u8> {

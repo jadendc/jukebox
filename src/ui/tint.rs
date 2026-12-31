@@ -94,17 +94,38 @@ pub(super) fn wash(frame: &mut Frame, width: u16, rows: u16) {
     let Some(color) = color_of(&Cover::load().rgb()) else {
         return;
     };
+    fade_down(frame, &set, color, (1, rows), width);
+}
+
+/// The same behind rows `first` to `last`, in the color of the picture whose colors `rgb` are, as
+/// behind the head of an album or playlist.
+pub(super) fn head(frame: &mut Frame, rgb: &[u8], (first, last): (u16, u16)) {
+    let set = settings::get();
+    if let Some(color) = color_of(rgb).filter(|_| !plain(&set)) {
+        let width = frame.width;
+        fade_down(frame, &set, color, (first, last), width);
+    }
+}
+
+/// Colors what has no background yet, from `color` at its strongest down to half of it.
+fn fade_down(
+    frame: &mut Frame,
+    set: &Settings,
+    color: [u8; 3],
+    (first, last): (u16, u16),
+    width: u16,
+) {
     let palette = set.palette();
     let under = channels(palette.background.unwrap_or(DARK));
     let text = palette.text.unwrap_or(LIGHT.0);
     let muted = palette.muted.unwrap_or(LIGHT.1);
-    let Some(top) = strength(&set, color) else {
+    let Some(top) = strength(set, color) else {
         return;
     };
-    // From `top` at the first row to half of it at the last.
-    let at = |y: u16| hex(mix(under, color, top - top * (y - 1) / (rows * 2)));
+    let rows = last + 1 - first;
+    let at = |y: u16| hex(mix(under, color, top - top * (y - first) / (rows * 2)));
     for op in &mut frame.ops {
-        if op.y > rows || op.x > width {
+        if op.y < first || op.y > last || op.x > width {
             continue;
         }
         for span in &mut op.spans {
@@ -126,12 +147,76 @@ pub(super) fn wash(frame: &mut Frame, width: u16, rows: u16) {
     }
     // First, because what follows a picture's marker is left out in its favor.
     let blank = " ".repeat(usize::from(width));
-    let behind = (1..=rows).map(|y| DrawOp {
+    let behind = (first..=last).map(|y| DrawOp {
         x: 1,
         y,
         spans: vec![Span::styled(blank.clone(), Style::plain().bg(at(y)))],
     });
     frame.ops.splice(0..0, behind);
+}
+
+/// The colors of the lyrics on a card of the cover's hue.
+pub(super) struct Tones {
+    pub(super) card: String,
+    /// The lines that are over, and those still to come.
+    pub(super) over: String,
+    pub(super) coming: String,
+}
+
+/// The app's own way with lyrics: a deep, full color behind, and lighter ones of the same hue for
+/// the words, so that the white of the sung line stands out from both.
+pub(super) fn tones(rgb: &[u8]) -> Option<Tones> {
+    let [red, green, blue] = color_of(rgb)?.map(|part| f32::from(part) / 255.0);
+    let most = red.max(green).max(blue);
+    let chroma = most - red.min(green).min(blue);
+    // A cover without color of its own keeps the card gray.
+    let colored = chroma >= 0.1;
+    let sixth = if !colored {
+        0.0
+    } else if red >= most {
+        ((green - blue) / chroma).rem_euclid(6.0)
+    } else if green >= most {
+        (blue - red) / chroma + 2.0
+    } else {
+        (red - green) / chroma + 4.0
+    };
+    let tone = |full: f32, light: f32| {
+        let full = if colored { full } else { 0.0 };
+        hex(from_hsl(sixth * 60.0, full, light))
+    };
+    Some(Tones {
+        card: tone(0.85, 0.14),
+        over: tone(0.45, 0.42),
+        coming: tone(0.65, 0.68),
+    })
+}
+
+/// A color from its hue in degrees, and its saturation and lightness from 0 to 1.
+fn from_hsl(hue: f32, saturation: f32, light: f32) -> [u8; 3] {
+    let reach = saturation * light.min(1.0 - light);
+    [0.0_f32, 8.0, 4.0].map(|turn| {
+        let at = (turn + hue / 30.0).rem_euclid(12.0);
+        let part = reach.mul_add(-(at - 3.0).min(9.0 - at).clamp(-1.0, 1.0), light);
+        // Between 0 and 255 by the clamp.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let byte = (part * 255.0).round().clamp(0.0, 255.0) as u8;
+        byte
+    })
+}
+
+/// The color of the card behind the lyrics of the picture whose colors `rgb` are.
+pub(super) fn card(rgb: &[u8]) -> Option<String> {
+    tones(rgb).map(|tones| tones.card)
+}
+
+/// Halfway from one `#rrggbb` to another.
+pub(super) fn halfway(one: &str, other: &str) -> String {
+    blend(one, other, 50)
+}
+
+/// `percent` of `over` on `under`, which is what `over` looks like at that opacity.
+pub(super) fn blend(under: &str, over: &str, percent: u16) -> String {
+    hex(mix(channels(under), channels(over), percent))
 }
 
 /// Whether the user asked for no colors of its own.
@@ -165,9 +250,10 @@ struct Fade {
     at_ms: u64,
 }
 
-/// The line that has the Lua color the pane after the cover, going over from the color before.
+/// The line that has the Lua color columns `left` to `right` of rows `top` to `bottom` after the cover,
+/// going over from the color before.
 /// `None` when not asked for.
-pub(super) fn fade_marker() -> Option<String> {
+pub(super) fn fade_marker((left, right, top, bottom): (u16, u16, u16, u16)) -> Option<String> {
     let set = settings::get();
     if !set.fade_background || plain(&set) {
         return None;
@@ -194,7 +280,7 @@ pub(super) fn fade_marker() -> Option<String> {
         let _ = store::save("fade.json", &fade);
     }
     Some(format!(
-        "\u{1}fade {} {} {base} {} {} {}",
+        "\u{1}fade {} {} {base} {} {} {} {left} {right} {top} {bottom}",
         fade.from,
         fade.to,
         palette.text.unwrap_or(LIGHT.0),
@@ -328,10 +414,10 @@ mod tests {
     fn the_background_goes_from_the_last_color_to_the_next_when_asked() {
         testing::login();
         cover([200, 40, 60]);
-        assert_eq!(fade_marker(), None);
+        assert_eq!(fade_marker((1, 80, 1, 24)), None);
         assert!(settings::update(|settings| settings.fade_background = true).is_ok());
         let words = || -> Vec<String> {
-            let marker = fade_marker().unwrap_or_default();
+            let marker = fade_marker((1, 80, 1, 24)).unwrap_or_default();
             marker.split(' ').map(str::to_owned).collect()
         };
         let red = words();

@@ -91,6 +91,15 @@ pub(super) fn accent_fill() -> Style {
     Style::plain().fg(readable_on(&now)).bg(now)
 }
 
+/// The chip that is on: white with panels, as the app has it.
+pub(super) fn chip_fill() -> Style {
+    if super::surface::canvas(&crate::settings::get()).is_some() {
+        Style::plain().fg("#000000").bg("#ffffff")
+    } else {
+        accent_fill()
+    }
+}
+
 /// A block that doesn't stand out.
 pub(super) fn quiet_fill() -> Style {
     let palette = crate::settings::get().palette();
@@ -146,10 +155,22 @@ pub(super) fn draw_transport(
     for (x, label, command) in buttons {
         if allowed(playback, command) {
             let main = command == "play" || command == "pause";
-            let style = if main { accent_fill() } else { quiet_fill() };
+            let style = match (main, super::surface::canvas(&crate::settings::get())) {
+                (true, None) => accent_fill(),
+                // White, as the app has it.
+                (true, Some(_)) => Style::plain().fg("#000000").bg("#ffffff"),
+                (false, _) => quiet_fill(),
+            };
             frame.print_styled(indent + x, y, label, style);
         }
     }
+}
+
+/// The color of what a bar has behind its knob: white with panels, as the app has it.
+fn filled() -> String {
+    let set = crate::settings::get();
+    let white = super::surface::canvas(&set).and_then(|_| set.palette().text);
+    white.map_or_else(accent, str::to_owned)
 }
 
 /// A bar of `length` cells, at least one, with its knob where `at` is in `of`.
@@ -158,7 +179,7 @@ pub(super) fn bar_spans(at: u64, of: u64, length: u16) -> [Span; 2] {
     let knob = at.min(of) * (length as u64 - 1) / of.max(1);
     let knob = usize::try_from(knob).unwrap_or(0);
     [
-        Span::styled("━".repeat(knob) + "●", Style::plain().fg(accent())),
+        Span::styled("━".repeat(knob) + "●", Style::plain().fg(filled())),
         Span::styled("─".repeat(length - 1 - knob), Style::plain().dim()),
     ]
 }
@@ -233,7 +254,9 @@ fn credit_column(pane: u16) -> Option<u16> {
 
 /// Whether the row of the tabs has room to say where all this comes from.
 pub(super) fn credits_on_tabs(pane: u16) -> bool {
-    credit_column(pane).is_some()
+    // With panels, it has the first row of the view to itself.
+    let paneled = super::surface::canvas(&crate::settings::get()).is_some();
+    paneled && pane > cells(CREDIT) + 1 || credit_column(pane).is_some()
 }
 
 /// The tabs that fit whole, each with its column and key.
@@ -272,6 +295,9 @@ impl Spotify {
     }
 
     pub(super) fn draw_tabs(&self, frame: &mut Frame) {
+        if self.has_topbar() {
+            return self.draw_under_topbar(frame);
+        }
         let current = self.current_tab();
         for (x, label, key) in tabs(frame.width) {
             let style = if key == current {
@@ -289,6 +315,32 @@ impl Spotify {
         }
         if !self.searching() {
             super::searchbox::draw(frame);
+        }
+    }
+
+    /// The first row of a view under the top bar: the two halves of the queue, and where all this
+    /// comes from.
+    fn draw_under_topbar(&self, frame: &mut Frame) {
+        let halves = self.halves();
+        for &(x, label, key) in &halves {
+            let on = key == self.current_tab();
+            let style = if on { accent_fill() } else { quiet_fill() };
+            frame.print_styled(x, TAB_ROW, label, style);
+        }
+        let taken = halves.last().map_or(0, |one| one.0 + cells(one.1));
+        if let Some(x) = frame.width.checked_sub(cells(CREDIT) + 1) {
+            if x > taken + 1 {
+                frame.print_styled(x, TAB_ROW, CREDIT, Style::plain().dim());
+            }
+        }
+    }
+
+    /// The queue and what was played before it, which share a button.
+    fn halves(&self) -> Vec<(u16, &'static str, &'static str)> {
+        if matches!(self.current_tab(), "q" | "h") {
+            vec![(3, " Queue ", "q"), (11, " Recently played ", "h")]
+        } else {
+            Vec::new()
         }
     }
 
@@ -313,7 +365,7 @@ impl Spotify {
 
     /// The buttons at the top right of every screen. `false` if the click was on neither.
     pub(super) fn click_corner(&mut self, event: &MouseEvent) -> bool {
-        if event.kind != MouseKind::Down || !self.on_top_row(event.y) {
+        if self.has_topbar() || event.kind != MouseKind::Down || !self.on_top_row(event.y) {
             return false;
         }
         match clicked(&corner(self.body().0), event.x) {
@@ -337,7 +389,12 @@ impl Spotify {
             return false;
         }
         let pane = self.body().0;
-        match clicked(&tabs(pane).collect::<Vec<_>>(), event.x) {
+        let row = if self.has_topbar() {
+            self.halves()
+        } else {
+            tabs(pane).collect()
+        };
+        match clicked(&row, event.x) {
             Some("") if self.screen.view != View::Player => {
                 self.screen.trail.clear();
                 self.show(View::Player);
@@ -355,6 +412,8 @@ impl Spotify {
         };
         if size.1 < BAR_AT_ALL || self.has_no_bar(size) {
             0
+        } else if self.tall(size) {
+            super::deck::ROWS
         } else if slim(size) {
             2
         } else {
@@ -430,6 +489,15 @@ impl Spotify {
             return None;
         }
         let time = cells(&clock(playback.duration_ms));
+        if self.tall((pane, height)) {
+            // Under the buttons, and longer.
+            let cells = (pane / 3).min(48);
+            return Some(Bar {
+                x: pane.saturating_sub(2 * time + cells + 2) / 2 + time + 1,
+                y: height - rows + 4,
+                cells,
+            });
+        }
         let around = 2 * (BAR_TEXT + BAR_NAMES + 1) + 2 * time + 2;
         let cells = (pane / 4).min(30).min(pane.saturating_sub(around)).max(5);
         Some(Bar {
@@ -493,6 +561,9 @@ impl Spotify {
 
     /// The volume slider of the bar.
     pub(super) fn bar_slider(&self, size: (u16, u16)) -> Option<Slider> {
+        if self.tall(size) && self.bar_rows(size) > 0 {
+            return self.deck_slider(size);
+        }
         self.bar_right(size).1
     }
 
@@ -514,11 +585,14 @@ impl Spotify {
 
     /// The heart and the menu's button in the bar, after the title, or after the artist on the one
     /// line of a narrow pane.
-    fn bar_marks(&self, size: (u16, u16)) -> Vec<(u16, &'static str, &'static str)> {
+    pub(super) fn bar_marks(&self, size: (u16, u16)) -> Vec<(u16, &'static str, &'static str)> {
         let pane = size.0;
         let Some(playback) = &self.report.playback else {
             return Vec::new();
         };
+        if self.tall(size) {
+            return self.deck_marks(size);
+        }
         if !slim(size) {
             let end = self.bar_text_end(size, 0);
             return after(BAR_TEXT, &playback.title, end, self.liked());
@@ -534,6 +608,15 @@ impl Spotify {
         after(3, &text, end, self.liked())
     }
 
+    /// The line across the bottom that names the device that plays.
+    pub(super) fn device_strip(&self, pane: u16) -> Option<String> {
+        let playback = self.report.playback.as_ref()?;
+        let shows = self.has_topbar() && !slim(self.size) && !playback.device.is_empty();
+        let says = format!("♪ Playing on {} ", playback.device);
+        let room = usize::from(pane);
+        shows.then(|| format!("{:>room$}", truncate(&says, room)))
+    }
+
     /// Draws what is playing, above the last line of a list.
     pub(super) fn draw_now_bar(&self, frame: &mut Frame) {
         let size = (frame.width, frame.height);
@@ -541,6 +624,9 @@ impl Spotify {
         let Some(playback) = self.report.playback.as_ref().filter(|_| rows > 0) else {
             return;
         };
+        if self.tall(size) {
+            return self.draw_deck(frame);
+        }
         let dim = Style::plain().dim();
         let bold = Style::plain().bold();
         let y = frame.height - rows + 1;
@@ -599,6 +685,9 @@ impl Spotify {
                 accented,
             );
         }
+        if let Some(says) = self.device_strip(frame.width) {
+            frame.print_styled(1, y + 2, says, accent_fill());
+        }
         let thumb = &playback.thumb;
         let drawn = !thumb.is_empty()
             && self
@@ -628,8 +717,16 @@ impl Spotify {
         }
         self.screen.help = false;
         self.screen.menu = None;
+        if self.tall(self.size) {
+            self.click_deck(event, event.y - top);
+            return true;
+        }
         let pane = self.size.0;
         let narrow = slim(self.size);
+        if event.y == top + 2 && self.device_strip(pane).is_some() {
+            self.player_key("d");
+            return true;
+        }
         // With bigger targets, the empty row under a bar of one line is its line too.
         let below = narrow && crate::settings::get().big_targets;
         let line = (event.y < self.size.1)

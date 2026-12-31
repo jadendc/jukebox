@@ -5,6 +5,7 @@ use super::{
     accent, big, feedback::waiting, info::lines_by, layout::Rect, nav::draw_header_in, Spotify,
 };
 use crate::{
+    cover::Cover,
     lyrics::{self, Lyrics},
     settings::{self, Align, LyricLook},
     store::{self, now_ms},
@@ -104,7 +105,7 @@ impl Page {
 /// The first row of the words: under the header, which has a line of keys where there is room. A
 /// strip, which doesn't start at the top, has none.
 const fn words_row(area: Rect) -> u16 {
-    area.y + if area.y > 1 { 1 } else { 3 }
+    area.y + if area.x == 1 && area.y > 1 { 1 } else { 3 }
 }
 
 /// Prints `text` within `area`, cut off where it ends.
@@ -137,8 +138,7 @@ impl Spotify {
         let Some(song) = &self.report.playback else {
             return;
         };
-        // Without its length yet, LRCLIB answers 400.
-        if !lyrics::enabled() || song.duration_ms < 1000 || self.lyrics().has(&song.uri) {
+        if !lyrics::enabled() || !lyrics::ready(song) || self.lyrics().has(&song.uri) {
             return;
         }
         let stamp = store::path("lyrics-asked.json");
@@ -177,7 +177,14 @@ impl Spotify {
         let panel = look.background();
         let palette = settings::get().palette();
         let pane = palette.background.unwrap_or(PANE);
-        let panel = panel.map(|color| fade(&color, pane, look.opacity()));
+        // With panels, the words are on the cover's color unless one was chosen.
+        let paneled = super::surface::canvas(&settings::get()).is_some();
+        let covered = || super::tint::card(&Cover::load().rgb()).filter(|_| paneled);
+        let tinted = panel.is_none();
+        let panel = panel
+            .map(|color| fade(&color, pane, look.opacity()))
+            .or_else(covered);
+        let tinted = tinted && panel.is_some();
         let from = frame.ops.len();
         if panel.is_some() {
             let blank = " ".repeat(usize::from(area.width));
@@ -185,7 +192,7 @@ impl Spotify {
                 frame.print_styled(area.x, y, blank.clone(), Style::plain());
             }
         }
-        self.draw_words(frame, area, &look, panel.as_deref().unwrap_or(pane));
+        self.draw_words(frame, area, &look, panel.as_deref().unwrap_or(pane), tinted);
         // Whatever has no background of its own is on the panel.
         if let Some(panel) = panel {
             for span in frame.ops[from..].iter_mut().flat_map(|op| &mut op.spans) {
@@ -195,9 +202,17 @@ impl Spotify {
         }
     }
 
-    fn draw_words(&self, frame: &mut Frame, area: Rect, look: &LyricLook, under: &str) {
+    fn draw_words(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        look: &LyricLook,
+        under: &str,
+        tinted: bool,
+    ) {
         let dim = Style::plain().dim();
-        let strip = area.y > 1;
+        // Only the strip is under the view, across the whole pane.
+        let strip = area.x == 1 && area.y > 1;
         let header = |frame: &mut Frame, title: &str| {
             let keys = if strip { "" } else { "esc back" };
             draw_header_in(frame, area, title, keys);
@@ -259,7 +274,10 @@ impl Spotify {
                 style
             }
         };
-        let marked = look.current_color().unwrap_or_else(accent);
+        let white = || "#ffffff".to_owned();
+        let marked = look
+            .current_color()
+            .unwrap_or_else(|| if tinted { white() } else { accent() });
         let palette = settings::get().palette();
         let text = palette.text.unwrap_or(TEXT);
         let marked = styled(Some(marked), text, Style::plain()).bold();
@@ -268,11 +286,31 @@ impl Spotify {
         } else {
             (text, Style::plain())
         };
-        let other = styled(look.other_color(), stands_in, plain);
+        let chosen = look.other_color();
+        let on_cover = tinted && chosen.is_none();
+        let tones = on_cover
+            .then(|| super::tint::tones(&Cover::load().rgb()))
+            .flatten();
+        let light = on_cover.then(|| {
+            let coming = tones.as_ref().map(|tones| tones.coming.clone());
+            coming.unwrap_or_else(|| "#f0f0f0".to_owned())
+        });
+        let other = styled(chosen.or(light), stands_in, plain);
+        // On the cover's color, what was sung fades into it.
+        let faded = on_cover.then(|| {
+            let over = tones.as_ref().map(|tones| tones.over.clone());
+            over.unwrap_or_else(|| super::tint::halfway(under, "#ffffff"))
+        });
+        let earlier = faded.map(|color| styled(Some(color), stands_in, Style::plain()));
         let mut y = words_row(area);
         let shown = page.blocks.iter().enumerate().skip(first);
         for (at, block) in shown.take(page.shown(first)) {
-            let style = if current == Some(at) { &marked } else { &other };
+            let past = current.is_some_and(|current| at < current);
+            let style = match &earlier {
+                _ if current == Some(at) => &marked,
+                Some(earlier) if past => earlier,
+                _ => &other,
+            };
             for row in block {
                 put(frame, area, y, row, look.align, style.clone());
                 y += 1;
@@ -292,6 +330,7 @@ mod tests {
         let playback = Playback {
             title: "Title".to_owned(),
             artist: "Artist".to_owned(),
+            artist_name: "Artist".to_owned(),
             uri: uri.to_owned(),
             duration_ms: 100_000,
             ..Playback::default()

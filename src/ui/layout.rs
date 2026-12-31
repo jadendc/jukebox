@@ -55,6 +55,8 @@ pub(super) struct Areas {
     /// The columns of the sidebar left of the view, and of the panel right of it.
     pub(super) side: u16,
     pub(super) panel: u16,
+    /// The rows of the top bar, above all of these.
+    pub(super) top: u16,
 }
 
 /// The pane widths from which there is room for the sidebar, and for the panel too.
@@ -62,8 +64,12 @@ const SIDE_FROM: u16 = 110;
 const PANEL_FROM: u16 = 150;
 const SIDE: u16 = 28;
 const PANEL: u16 = 40;
+/// The pane width from which there is room for the sidebar's covers alone.
+const RAIL_FROM: u16 = 80;
+/// The panel when it is collapsed: a strip with the button that opens it.
+pub(super) const RAIL: u16 = 3;
 /// Folded, the sidebar shows covers only.
-const FOLDED: u16 = 7;
+pub(super) const FOLDED: u16 = 7;
 /// The columns that the view keeps, however wide the others are asked to be.
 pub(super) const MIDDLE: u16 = 70;
 
@@ -85,11 +91,15 @@ fn beside(width: u16, set: &Settings) -> (u16, u16) {
             or(set.side_width, SIDE, SIDE_LIMITS)
         };
         asked.min(width.saturating_sub(MIDDLE))
+    } else if super::surface::canvas(set).is_some() && shows(RAIL_FROM, set.hide_side) {
+        FOLDED
     } else {
         0
     };
     let panel = if shows(PANEL_FROM, set.hide_panel) && set.layout == Layout::Spotify {
         or(set.panel_width, PANEL, PANEL_LIMITS).min(width.saturating_sub(MIDDLE + left))
+    } else if super::surface::canvas(set).is_some() && shows(PANEL_FROM, false) {
+        RAIL
     } else {
         0
     };
@@ -120,6 +130,7 @@ fn split(width: u16, footer: u16, look: &LyricLook) -> Areas {
         hidden: true,
         side: 0,
         panel: 0,
+        top: 0,
     };
     match look.mode {
         LyricMode::Full => full,
@@ -140,6 +151,7 @@ fn split(width: u16, footer: u16, look: &LyricLook) -> Areas {
                 hidden: false,
                 side: 0,
                 panel: 0,
+                top: 0,
             }
         }
         LyricMode::Strip => {
@@ -159,8 +171,43 @@ fn split(width: u16, footer: u16, look: &LyricLook) -> Areas {
                 hidden: false,
                 side: 0,
                 panel: 0,
+                top: 0,
             }
         }
+    }
+}
+
+/// With panels, lyrics at the side or in a strip leave the top bar and the library where they are,
+/// as the app does. At the side they take the place of what is playing.
+fn dock(width: u16, top: u16, areas: Areas, set: &Settings) -> Areas {
+    let Some(words) = areas.overlay.filter(|_| !areas.hidden) else {
+        return areas;
+    };
+    let (left, panel) = beside(width, set);
+    if words.x == 1 {
+        return Areas {
+            view: (width - left - panel, areas.view.1 - top),
+            side: left,
+            panel,
+            top,
+            ..areas
+        };
+    }
+    // The library gives way, to its covers and then altogether, before the view does.
+    let fits = |left: &u16| width - left >= words.width + BESIDE;
+    let left = [left, left.min(FOLDED)].into_iter().find(fits).unwrap_or(0);
+    Areas {
+        view: (width - left - words.width, areas.view.1 - top),
+        // Its first column parts it from the view.
+        overlay: Some(Rect {
+            x: words.x + 1,
+            y: top + 1,
+            width: words.width - 1,
+            height: words.height - top,
+        }),
+        side: left,
+        top,
+        ..areas
     }
 }
 
@@ -186,15 +233,22 @@ impl Spotify {
             } else {
                 beside(size.0, &settings::get())
             };
+            let top = self.top_rows(size);
             return Areas {
-                view: (size.0 - left - panel, footer),
+                view: (size.0 - left - panel, footer - top),
                 overlay: None,
                 hidden: false,
                 side: left,
                 panel,
+                top,
             };
         }
-        split(size.0, footer, &settings::get().lyric_look)
+        let set = settings::get();
+        let areas = split(size.0, footer, &set.lyric_look);
+        match self.top_rows(size) {
+            0 => areas,
+            top => dock(size.0, top, areas, &set),
+        }
     }
 
     /// The width and height that the view has.
@@ -209,7 +263,8 @@ impl Spotify {
         (x, width): (u16, u16),
         draw: impl FnOnce(&Self, &mut Frame),
     ) {
-        let height = self.footer_of((frame.width, frame.height));
+        let areas = self.areas_for((frame.width, frame.height));
+        let (height, top) = (areas.view.1, areas.top);
         let mut part = Frame::new(width, height);
         draw(self, &mut part);
         let inside = part
@@ -218,6 +273,7 @@ impl Spotify {
             .filter(|op| op.y < height && op.x <= width);
         frame.ops.extend(inside.map(|mut op| {
             op.x += x - 1;
+            op.y += top;
             op
         }));
     }

@@ -115,6 +115,9 @@ pub(crate) struct About {
     /// The album's smallest picture, which its songs don't come with.
     #[serde(default)]
     pub(crate) image: String,
+    /// Who an album is by.
+    #[serde(default)]
+    pub(crate) by: String,
 }
 
 /// A row of a list.
@@ -423,6 +426,13 @@ fn about(source: &Source) -> Option<About> {
         description: text(&body["description"]),
         public: body["public"].as_bool(),
         image: thumb_url(&body["images"]),
+        by: body["artists"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|artist| text(&artist["name"]))
+            .collect::<Vec<_>>()
+            .join(", "),
     })
 }
 
@@ -920,9 +930,10 @@ mod tests {
     }
 
     #[test]
-    fn each_row_has_the_smallest_picture_of_spotifys_own() {
+    fn each_row_has_a_picture_of_spotifys_own_large_enough_for_a_card() {
         let images = json!([
             { "url": "https://i.scdn.co/image/large", "width": 640 },
+            { "url": "https://i.scdn.co/image/medium", "width": 300 },
             { "url": "https://i.scdn.co/image/small", "width": 64 },
             { "url": "https://example.com/64/a", "width": 10 },
         ]);
@@ -936,9 +947,15 @@ mod tests {
             json!({ "uri": "u", "type": "show", "images": unsized_ones }),
         ] {
             let found = row(&item);
+            // Sizes not named, the last is the smallest.
+            let want = if item["type"] == "show" {
+                "small"
+            } else {
+                "medium"
+            };
             assert_eq!(
-                found.map(|found| found.image).as_deref(),
-                Some("https://i.scdn.co/image/small")
+                found.map(|found| found.image),
+                Some(format!("https://i.scdn.co/image/{want}"))
             );
         }
         let none = row(&json!({ "uri": "u", "type": "device" }));

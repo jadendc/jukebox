@@ -108,7 +108,10 @@ impl Spotify {
         }
         let x = 3 + ART + 2;
         let room = usize::from(frame.width.saturating_sub(x + 2));
-        let name = if selected {
+        let paneled = super::surface::canvas(&crate::settings::get()).is_some();
+        let name = if selected && paneled {
+            super::chrome::quiet_fill().bold()
+        } else if selected {
             accent_fill()
         } else if plays {
             Style::plain().fg(accent()).bold()

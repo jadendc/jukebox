@@ -51,18 +51,28 @@ pub(super) fn draw_page_header(frame: &mut Frame, title: &str, keys: &str) {
         width: frame.width,
         height: frame.height,
     };
-    let buttons = corner(frame.width);
-    let end = super::searchbox::place(frame.width).map_or_else(
-        || buttons.first().map_or(frame.width, |button| button.0 - 1),
-        |(x, _)| x - 1,
-    );
+    // With panels, the bar over them has the buttons and the box.
+    let topped = super::surface::canvas(&crate::settings::get()).is_some();
+    let buttons = if topped {
+        Vec::new()
+    } else {
+        corner(frame.width)
+    };
+    let end = super::searchbox::place(frame.width)
+        .filter(|_| !topped)
+        .map_or_else(
+            || buttons.first().map_or(frame.width, |button| button.0 - 1),
+            |(x, _)| x - 1,
+        );
     // The title apart, as it ends before the buttons and the keys below don't.
     draw_header_in(frame, area, "", keys);
     draw_title(frame, (AFTER_BACK, 1), end, title);
     for (x, label, _) in buttons {
         frame.print_styled(x, 1, label, Style::plain().fg(accent()));
     }
-    super::searchbox::draw(frame);
+    if !topped {
+        super::searchbox::draw(frame);
+    }
 }
 
 /// The same at the top of a part of the pane.

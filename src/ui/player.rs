@@ -570,7 +570,7 @@ impl Spotify {
             "Down" | "-" => self.change_volume(-volume::step()),
             "s" => self.toggle_shuffle(),
             "x" => self.change_repeat(),
-            "d" if !self.disallowed("transferring_playback") => self.open_anew(Source::Devices),
+            "d" => self.open_anew(Source::Devices),
             "r" => {
                 self.retry_playing();
                 // It may have been installed since the last look.
@@ -1155,10 +1155,7 @@ mod tests {
             assert!(!screen.contains(hidden), "{hidden}");
         }
         assert!(screen.contains("50%"));
-        press(
-            &mut pane,
-            &["Space", "n", "p", "Left", "Right", "s", "x", "d"],
-        );
+        press(&mut pane, &["Space", "n", "p", "Left", "Right", "s", "x"]);
         for column in [3, 10, 17] {
             click(&mut pane, column, rows(24).buttons);
         }
@@ -1168,6 +1165,9 @@ mod tests {
         assert!(pane.on_method("device", serde_json::Value::Null).is_ok());
         assert_eq!(sent(), Vec::<String>::new());
         assert_eq!(pane.screen.view, View::Player);
+        // The list only shows the devices: without it there is no way to one that can take over.
+        press(&mut pane, &["d"]);
+        assert_eq!(pane.screen.trail, [Source::Devices]);
     }
 
     #[test]

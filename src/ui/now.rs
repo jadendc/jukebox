@@ -7,6 +7,7 @@
 //!                                     up next
 //! ```
 
+use super::layout::RAIL;
 use super::{
     accent, cells,
     chrome::slim,
@@ -55,16 +56,29 @@ pub(super) struct Word {
 }
 
 impl Spotify {
-    /// The columns of the panel, where there is one.
+    /// The columns of the panel, where it is open.
     pub(super) fn panel_width(&self) -> u16 {
-        self.areas_for(self.size).panel
+        let panel = self.areas_for(self.size).panel;
+        if panel == RAIL {
+            0
+        } else {
+            panel
+        }
+    }
+
+    /// Whether something stands right of the view: the panel, or the lyrics in its place.
+    fn has_right_part(&self) -> bool {
+        let areas = self.areas_for(self.size);
+        let words = areas.overlay.filter(|words| words.x > 1);
+        // Collapsed, the panel still counts: the view widens, as it was, and the bar has the player.
+        areas.panel > 0 || areas.top > 0 && words.is_some()
     }
 
     /// `size` is the view's.
     pub(super) fn spread(&self, (width, _): (u16, u16)) -> Spread {
         if !modern() || self.report.playback.is_none() || self.is_mini(self.size) {
             Spread::Stacked
-        } else if self.panel_width() > 0 {
+        } else if self.has_right_part() {
             Spread::Queue
         } else if width >= SPLIT_FROM {
             Spread::Split((width / 2).max(PLAYER).min(width - QUEUE))
@@ -119,6 +133,11 @@ impl Spotify {
         if self.section(size).is_none() {
             let y = self.queue_place(size).2;
             line(frame, 3, y, "Queue", Style::plain().fg(accent()));
+            // Known to be empty, not still on its way: a blank page would look broken.
+            let next = self.up_next();
+            if next.after == self.uri() && next.rows.is_empty() {
+                line(frame, 3, y + 2, "Nothing is queued.", Style::plain().dim());
+            }
         }
         if credit {
             let y = frame.height.saturating_sub(1);
@@ -237,7 +256,10 @@ impl Spotify {
         let Some(now) = &self.report.playback else {
             return (Vec::new(), None);
         };
-        let device = if now.device.is_empty() {
+        let device = if self.has_topbar() {
+            // The strip under the bar names it.
+            "devices".to_owned()
+        } else if now.device.is_empty() {
             String::new()
         } else {
             player::device_text(now)

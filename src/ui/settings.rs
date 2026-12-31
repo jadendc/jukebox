@@ -280,7 +280,7 @@ impl Spotify {
         let custom = if typed.is_empty() { &accent } else { typed };
         vec![
             row(Key::Layout, "Layout", now.layout.name(), &["Classic is one column, as before."]),
-            row(Key::Theme, "Theme", now.theme().name(), &["All but default paint the whole pane."]),
+            row(Key::Theme, "Theme", now.theme().name(), &["All but amber paint the whole pane."]),
             row(Key::Accent, "Accent color", color, &[]),
             row(Key::Custom, "Custom color", custom.as_str(), &["Type six hex digits."]),
             row(Key::FromCover, "Color from cover", switch(now.accent_from_cover), &["The accent color follows what plays."]),

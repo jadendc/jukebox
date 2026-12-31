@@ -25,6 +25,11 @@ use rexkit_block::{
     Frame, KeyEvent, MouseEvent, MouseKind, Span, Style,
 };
 
+/// Whether the layout is the one with panels.
+fn paneled() -> bool {
+    super::surface::canvas(&crate::settings::get()).is_some()
+}
+
 /// Whether hearts tell anything here: every row of Liked Songs has one.
 fn hearted(listing: &Listing) -> bool {
     listing
@@ -203,8 +208,14 @@ impl Spotify {
         (title_style, under_style): (Option<Style>, Option<Style>),
     ) {
         let dim = Style::plain().dim();
-        frame.print_styled(TEXT_X, y, title, title_style.unwrap_or_default());
-        let under_style = under_style.unwrap_or_else(|| dim.clone());
+        Self::draw_title(frame, TEXT_X, y, &title, title_style);
+        let under_style = under_style.unwrap_or_else(|| {
+            if paneled() {
+                Style::plain().fg(super::deck::colors().2)
+            } else {
+                dim.clone()
+            }
+        });
         frame.print_styled(TEXT_X, y + 1, under, under_style);
         // Devices have no picture to wait for.
         if found.kind != "device" && !thumbs.draw(frame, 3, y, &found.image, pictures) {
@@ -212,6 +223,20 @@ impl Spotify {
                 frame.print_styled(3, y, "░░░░", dim.clone());
             }
         }
+    }
+
+    /// The first line of a row. With panels its name stands out from the columns after it, as in
+    /// the app.
+    fn draw_title(frame: &mut Frame, x: u16, y: u16, line: &str, style: Option<Style>) {
+        if !paneled() {
+            frame.print_styled(x, y, line, style.unwrap_or_default());
+            return;
+        }
+        // The name is padded, and at least two spaces set the next column off.
+        let (name, rest) = line.split_at(line.find("  ").unwrap_or(line.len()));
+        let name = Span::styled(name, style.unwrap_or_default().bold());
+        let rest = Span::styled(rest, Style::plain().fg(super::deck::colors().2));
+        frame.print(x, y, vec![name, rest]);
     }
 
     /// Shows an empty search box.
@@ -342,7 +367,11 @@ impl Spotify {
         // A page has its keys where the tabs' screens have their title.
         let title = self.title(&listing, cells);
         let hints_row = if page_header {
-            let title: String = title.into_iter().map(|span| span.text).collect();
+            let mut title: String = title.into_iter().map(|span| span.text).collect();
+            // The tall header says it in large letters.
+            if self.tall_header() {
+                title.clear();
+            }
             draw_page_header(frame, &title, &format!("esc back · {help}"));
             None
         } else {
@@ -398,6 +427,10 @@ impl Spotify {
         if rows_from > ROWS_FROM {
             self.draw_header(frame, &listing, ROWS_FROM);
             self.draw_shelf(frame);
+        }
+        let numbered = self.numbered(&listing);
+        if heads && numbered {
+            frame.print_styled(5, rows_from - 1, "#", dim.clone());
         }
         if listing.source.is_none() {
             self.draw_recent(frame, rows_from);
@@ -464,7 +497,21 @@ impl Spotify {
                 // Only the selection colors the second line.
                 let under = style.clone().filter(|_| selects);
                 let covers = (&**thumbs, *pictures);
-                if let Some(plan) = plan {
+                if let Some(plan) = plan.filter(|_| numbered) {
+                    let room = usize::from(frame.width.saturating_sub(TEXT_X + 1));
+                    let number = format!("{:>3}", found.at + 1);
+                    frame.print_styled(
+                        3,
+                        row,
+                        number,
+                        under.clone().unwrap_or_else(|| dim.clone()),
+                    );
+                    let title = table::text(plan, found);
+                    Self::draw_title(frame, TEXT_X, row, &title, style);
+                    let who = truncate(&table::who(found), plan[0].2.min(room));
+                    let under = under.unwrap_or_else(|| dim.clone());
+                    frame.print_styled(TEXT_X, row + 1, who, under);
+                } else if let Some(plan) = plan {
                     let room = usize::from(frame.width.saturating_sub(TEXT_X + 1));
                     let who = truncate(&table::who(found), plan[0].2.min(room));
                     let lines = (table::text(plan, found), who);
@@ -481,14 +528,19 @@ impl Spotify {
                 frame.print_styled(3, row, truncate(&text, cells), style);
             }
             if table::on() && (selects || plays) {
-                let fill = if selects {
+                // With panels, the app's gray marks the selection, and the text keeps its colors.
+                let loud = selects && super::surface::canvas(&crate::settings::get()).is_none();
+                let fill = if loud {
                     accent_fill()
                 } else {
                     quiet_fill().fg(accent())
                 };
+                // Devices have no cover for the bar to go around.
+                // Nor do numbered rows.
+                let art = cover.is_some() && found.kind != "device" && !numbered;
                 // Without the empty line that may be the row's own.
                 for y in row..row + tall.min(own - above) {
-                    table::bar(frame, y, &fill, selects, cover.is_some(), end);
+                    table::bar(frame, y, &fill, loud, art, end);
                 }
             }
         }
@@ -512,8 +564,28 @@ impl Spotify {
     /// The columns of the rows of `listing`, in a view this wide.
     pub(super) fn plan(&self, listing: &Listing, pane: u16) -> table::Plan {
         let two = self.row_height() > 1;
-        let room = pane.saturating_sub(if two { TEXT_X } else { 3 } + 1);
-        table::plan(usize::from(room), two, listing.rows.iter())
+        let room = usize::from(pane.saturating_sub(if two { TEXT_X } else { 3 } + 1));
+        if !self.numbered(listing) {
+            return table::plan(room, two, listing.rows.iter());
+        }
+        // Its songs are all of one album and year, which its header says.
+        let bare: Vec<Found> = listing
+            .rows
+            .iter()
+            .map(|row| Found {
+                album: String::new(),
+                year: None,
+                ..row.clone()
+            })
+            .collect();
+        table::plan(room, two, bare.iter())
+    }
+
+    /// Whether the rows have their numbers in place of covers, as the app lists an album.
+    fn numbered(&self, listing: &Listing) -> bool {
+        matches!(listing.source, Some(Source::Album { .. }))
+            && self.row_height() > 1
+            && super::surface::canvas(&crate::settings::get()).is_some()
     }
 
     /// The keys that work here.

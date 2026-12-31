@@ -80,9 +80,21 @@ fn lines(record: &Value) -> Vec<(Option<u64>, String)> {
         .unwrap_or_default()
 }
 
+/// Episodes and chapters have no lyrics to look for.
+fn spoken(song: &Playback) -> bool {
+    song.uri.contains(":episode:") || song.uri.contains(":chapter:")
+}
+
+/// Whether enough of the song is known to ask about it. A song can show before its names and length
+/// are here, and LRCLIB answers 400 without them.
+pub(crate) fn ready(song: &Playback) -> bool {
+    let named = !song.title.is_empty() && !song.artist_name.is_empty();
+    spoken(song) || (named && song.duration_ms >= 1000)
+}
+
 fn look_up(song: &Playback) -> Result<Vec<(Option<u64>, String)>, String> {
     // LRCLIB takes no longer ones.
-    if song.duration_ms / 1000 > 3600 {
+    if spoken(song) || song.duration_ms / 1000 > 3600 {
         return Ok(Vec::new());
     }
     let url = format!(
@@ -110,7 +122,8 @@ fn look_up(song: &Playback) -> Result<Vec<(Option<u64>, String)>, String> {
 
 /// Looks up the lyrics of a song, and saves them.
 pub(crate) fn fetch(song: &Playback) {
-    if !enabled() {
+    // What plays may have changed since this was asked for.
+    if !enabled() || !ready(song) {
         return;
     }
     let (lines, problem) = match look_up(song) {
@@ -140,6 +153,35 @@ mod tests {
             duration_ms: 61_500,
             ..Playback::default()
         }
+    }
+
+    #[test]
+    fn asks_nothing_until_the_song_is_known() {
+        assert!(set_enabled(true).is_ok());
+        let unnamed = Playback {
+            artist_name: String::new(),
+            ..song()
+        };
+        let untitled = Playback {
+            title: String::new(),
+            ..song()
+        };
+        let no_length = Playback {
+            duration_ms: 0,
+            ..song()
+        };
+        for early in [unnamed, untitled, no_length] {
+            assert!(!ready(&early));
+            fetch(&early);
+        }
+        assert_eq!(testing::requests().len(), 0);
+        let episode = Playback {
+            uri: "spotify:episode:1".to_owned(),
+            artist_name: String::new(),
+            ..song()
+        };
+        assert!(ready(&episode));
+        assert_eq!(look_up(&episode), Ok(Vec::new()));
     }
 
     #[test]

@@ -12,6 +12,7 @@
 //! - `state` is what the two share.
 
 mod api;
+mod art;
 mod auth;
 mod background;
 mod cover;
