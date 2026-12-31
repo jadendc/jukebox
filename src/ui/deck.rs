@@ -17,13 +17,13 @@ use rexkit_block::{Frame, MouseEvent, Style};
 /// The smallest pane that has them: the buttons on the right need the width.
 const LEAST: (u16, u16) = (116, 24);
 /// The rows of the bar: the buttons, the progress and the device.
-pub(super) const ROWS: u16 = 5;
+pub(super) const ROWS: u16 = 4;
 /// The columns and rows of a button.
-pub(super) const BUTTON: (u16, u16) = (6, 3);
+pub(super) const BUTTON: (u16, u16) = (4, 2);
 /// Where the title and the artist start, after the cover.
-pub(super) const TEXT: u16 = 12;
+pub(super) const TEXT: u16 = 10;
 /// The columns of the cover, which takes half as many rows.
-const COVER: u16 = 8;
+const COVER: u16 = 6;
 /// The cells of the volume.
 const VOLUME: u16 = 8;
 
@@ -51,7 +51,7 @@ pub(super) fn colors() -> (String, String, String) {
     (canvas.to_owned(), text.to_owned(), muted.to_owned())
 }
 
-/// Draws an icon button from row `y`. `says` stands for it until the picture shows.
+/// Draws an icon button from row `y`, two rows high. `says` stands for it until the picture shows.
 pub(super) fn draw_button(frame: &mut Frame, (x, y): (u16, u16), what: &Button, says: &str) {
     let style = Style::plain()
         .fg(what.disc.as_ref().map_or(&what.ink, |_| &what.ink).as_str())
@@ -65,7 +65,7 @@ pub(super) fn draw_button(frame: &mut Frame, (x, y): (u16, u16), what: &Button, 
     match art::button(what) {
         Some(path) => art::show(frame, &place, &path, None, (says, style)),
         None => {
-            frame.print_styled(x + 2, y + 1, says, style);
+            frame.print_styled(x + 1, y, says, style);
         }
     }
 }
@@ -119,7 +119,7 @@ impl Spotify {
         Some(slider)
     }
 
-    /// The buttons of the bar, on its first three rows.
+    /// The buttons of the bar, on its first two rows.
     fn spots(&self, size: (u16, u16), playback: &Playback) -> Vec<Spot> {
         let middle = size.0 / 2 - BUTTON.0 / 2;
         let command = |name: &'static str| {
@@ -151,15 +151,15 @@ impl Spotify {
         };
         let spot = |x, icon, does| Spot { x, icon, does };
         let mut spots = vec![
-            spot(middle.saturating_sub(14), Icon::Shuffle, shuffle),
+            spot(middle.saturating_sub(10), Icon::Shuffle, shuffle),
             spot(
-                middle.saturating_sub(7),
+                middle.saturating_sub(5),
                 Icon::Previous,
                 command("previous"),
             ),
             spot(middle, icon, command(toggle)),
-            spot(middle + 7, Icon::Next, command("next")),
-            spot(middle + 14, repeat_icon, repeat),
+            spot(middle + 5, Icon::Next, command("next")),
+            spot(middle + 10, repeat_icon, repeat),
         ];
         // From the volume leftwards.
         let mut x = self
@@ -222,13 +222,13 @@ impl Spotify {
         let marks = self.bar_marks(size);
         let accented = Style::plain().fg(super::accent());
         for &(x, label, _) in &marks {
-            frame.print_styled(x, y + 1, label, accented.clone());
+            frame.print_styled(x, y, label, accented.clone());
         }
         let title_end = marks.first().map_or(end, |mark| mark.0 - 1);
         let bold = Style::plain().bold();
-        print_to(frame, (TEXT, y + 1), title_end, &playback.title, bold);
+        print_to(frame, (TEXT, y), title_end, &playback.title, bold);
         let dim = Style::plain().dim();
-        print_to(frame, (TEXT, y + 2), end, &playback.artist, dim);
+        print_to(frame, (TEXT, y + 1), end, &playback.artist, dim);
         if let Some(bar) = self.now_bar_progress(size) {
             let time = super::cells(&super::player::clock(playback.duration_ms));
             let from = bar.x.saturating_sub(time + 1);
@@ -250,19 +250,19 @@ impl Spotify {
         let drawn = !url.is_empty()
             && self
                 .thumbs()
-                .draw_card(frame, (2, y), COVER, url, self.marks_pictures());
+                .draw_bar(frame, (2, y), COVER, url, self.marks_pictures());
         // Until then, the big cover made small.
         if !drawn && !playback.image.is_empty() {
             let cover = Cover::load();
             if cover.url == playback.image {
-                cover.draw_tiny(frame, 3, y + 1);
+                cover.draw_tiny(frame, 3, y);
             }
         }
     }
 
     /// Where the title and the artist of the tall bar must end: before the first button.
     pub(super) const fn deck_text_end(size: (u16, u16)) -> u16 {
-        (size.0 / 2).saturating_sub(BUTTON.0 / 2 + 15)
+        (size.0 / 2).saturating_sub(BUTTON.0 / 2 + 11)
     }
 
     /// Takes a press on the tall bar, `line` rows down it.
@@ -285,7 +285,7 @@ impl Spotify {
             // All are as wide as a button.
             let row: Vec<_> = spots
                 .iter()
-                .map(|spot| (spot.x, "      ", spot.does))
+                .map(|spot| (spot.x, "    ", spot.does))
                 .collect();
             match clicked(&row, event.x) {
                 Some(Does::Key(key)) => return self.player_key(key),
@@ -294,13 +294,13 @@ impl Spotify {
                 None => {}
             }
         }
-        if line == 1 {
+        if line == 0 {
             let marks = self.bar_marks(self.size);
             if let Some(key) = clicked(&marks, event.x) {
                 return self.player_key(key);
             }
         }
-        if (line == 1 || line == 2) && event.x < Self::deck_text_end(self.size) {
+        if line < BUTTON.1 && event.x < Self::deck_text_end(self.size) {
             self.click_bar_names(event.x, event.y);
         }
     }
@@ -356,13 +356,31 @@ mod tests {
             .ops
             .iter()
             .filter(|op| testing::text_of(op).starts_with(art::MARKER));
-        // Six on top and nine below.
-        assert_eq!(marks.count(), 15);
+        // Six on top, the search box where there is a font for it, and nine below.
+        assert!(marks.count() >= 15);
         let shown = testing::screen_of(&pane, 160, 40);
         assert!(shown.contains("Song") && shown.contains("Band"), "{shown}");
         assert!(shown.contains("Playing on PC"), "{shown}");
         // A smaller one keeps the short bars.
         assert!(!pane.tall((100, 40)) && !pane.tall((160, 20)));
+    }
+
+    #[test]
+    fn its_cover_has_a_file_of_its_own() {
+        let pane = pane(&[]);
+        let url = "https://i.scdn.co/image/abc";
+        let key = crate::cover::key(url);
+        let thumb = serde_json::json!({ "key": key, "colors": "0".repeat(96), "png": true });
+        let kept = serde_json::json!({ "kept": [thumb], "asked": [], "list": "" });
+        assert!(crate::store::save("thumbs.json", &kept).is_ok());
+        let folder = crate::store::path("thumbs");
+        assert!(std::fs::create_dir_all(&folder).is_ok());
+        assert!(std::fs::write(folder.join(format!("{key}.card.png")), "png").is_ok());
+        let mut frame = Frame::new(40, 5);
+        assert!(pane.thumbs().draw_bar(&mut frame, (2, 1), COVER, url, true));
+        let marker = testing::text_of(&frame.ops[0]);
+        assert!(marker.ends_with(&format!("{key}.bar.png")), "{marker}");
+        assert!(folder.join(format!("{key}.bar.png")).exists());
     }
 
     #[test]
@@ -380,10 +398,10 @@ mod tests {
         let press = |pane: &mut Spotify, x, line| {
             pane.on_mouse(testing::mouse(MouseKind::Down, x, top + line));
         };
-        press(&mut pane, at(Icon::Previous).x + 2, 1);
-        press(&mut pane, at(Icon::Queue).x + 2, 1);
+        press(&mut pane, at(Icon::Previous).x + 1, 1);
+        press(&mut pane, at(Icon::Queue).x + 1, 0);
         assert_eq!(pane.screen.trail.last(), Some(&crate::api::Source::Queue));
-        press(&mut pane, at(Icon::Devices).x + 2, 2);
+        press(&mut pane, at(Icon::Devices).x + 1, 1);
         assert_eq!(pane.screen.trail.last(), Some(&crate::api::Source::Devices));
         press(&mut pane, 3, 1);
         assert!(pane.screen.menu.is_some());

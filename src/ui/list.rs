@@ -403,6 +403,10 @@ impl Spotify {
             self.draw_header(frame, &listing, ROWS_FROM);
             self.draw_shelf(frame);
         }
+        let numbered = self.numbered(&listing);
+        if heads && numbered {
+            frame.print_styled(5, rows_from - 1, "#", dim.clone());
+        }
         if listing.source.is_none() {
             self.draw_recent(frame, rows_from);
         }
@@ -468,7 +472,21 @@ impl Spotify {
                 // Only the selection colors the second line.
                 let under = style.clone().filter(|_| selects);
                 let covers = (&**thumbs, *pictures);
-                if let Some(plan) = plan {
+                if let Some(plan) = plan.filter(|_| numbered) {
+                    let room = usize::from(frame.width.saturating_sub(TEXT_X + 1));
+                    let number = format!("{:>3}", found.at + 1);
+                    frame.print_styled(
+                        3,
+                        row,
+                        number,
+                        under.clone().unwrap_or_else(|| dim.clone()),
+                    );
+                    let title = table::text(plan, found);
+                    frame.print_styled(TEXT_X, row, title, style.unwrap_or_default());
+                    let who = truncate(&table::who(found), plan[0].2.min(room));
+                    let under = under.unwrap_or_else(|| dim.clone());
+                    frame.print_styled(TEXT_X, row + 1, who, under);
+                } else if let Some(plan) = plan {
                     let room = usize::from(frame.width.saturating_sub(TEXT_X + 1));
                     let who = truncate(&table::who(found), plan[0].2.min(room));
                     let lines = (table::text(plan, found), who);
@@ -493,7 +511,8 @@ impl Spotify {
                     quiet_fill().fg(accent())
                 };
                 // Devices have no cover for the bar to go around.
-                let art = cover.is_some() && found.kind != "device";
+                // Nor do numbered rows.
+                let art = cover.is_some() && found.kind != "device" && !numbered;
                 // Without the empty line that may be the row's own.
                 for y in row..row + tall.min(own - above) {
                     table::bar(frame, y, &fill, loud, art, end);
@@ -520,8 +539,28 @@ impl Spotify {
     /// The columns of the rows of `listing`, in a view this wide.
     pub(super) fn plan(&self, listing: &Listing, pane: u16) -> table::Plan {
         let two = self.row_height() > 1;
-        let room = pane.saturating_sub(if two { TEXT_X } else { 3 } + 1);
-        table::plan(usize::from(room), two, listing.rows.iter())
+        let room = usize::from(pane.saturating_sub(if two { TEXT_X } else { 3 } + 1));
+        if !self.numbered(listing) {
+            return table::plan(room, two, listing.rows.iter());
+        }
+        // Its songs are all of one album and year, which its header says.
+        let bare: Vec<Found> = listing
+            .rows
+            .iter()
+            .map(|row| Found {
+                album: String::new(),
+                year: None,
+                ..row.clone()
+            })
+            .collect();
+        table::plan(room, two, bare.iter())
+    }
+
+    /// Whether the rows have their numbers in place of covers, as the app lists an album.
+    fn numbered(&self, listing: &Listing) -> bool {
+        matches!(listing.source, Some(Source::Album { .. }))
+            && self.row_height() > 1
+            && super::surface::canvas(&crate::settings::get()).is_some()
     }
 
     /// The keys that work here.

@@ -8,7 +8,7 @@ use super::{
     travel::Move,
     Spotify, View,
 };
-use crate::art::{Button, Icon};
+use crate::art::{self, Button, Icon, Place};
 use rexkit_block::{Frame, KeyEvent, MouseEvent, MouseKind, Style};
 
 /// A shorter pane keeps the row for its view.
@@ -37,12 +37,12 @@ const TALL: u16 = BUTTON.1;
 /// The label of a button: of a tall one, as wide as its picture.
 fn label(short: &'static str, tall: bool) -> &'static str {
     match short {
-        " ‹ " if tall => "  ‹   ",
-        " › " if tall => "  ›   ",
-        " ⌂ " if tall => "  ⌂   ",
-        " ♪ " if tall => "  ♪   ",
-        " ? " if tall => "  ?   ",
-        " ⚙ " if tall => "  ⚙   ",
+        " ‹ " if tall => " ‹  ",
+        " › " if tall => " ›  ",
+        " ⌂ " if tall => " ⌂  ",
+        " ♪ " if tall => " ♪  ",
+        " ? " if tall => " ?  ",
+        " ⚙ " if tall => " ⚙  ",
         _ => short,
     }
 }
@@ -90,6 +90,30 @@ fn places(width: u16, library: bool, tall: bool) -> Vec<(u16, String, Act)> {
     let pad = usize::from(search);
     all.push((at, format!("{says:<pad$}"), Act::Search));
     all
+}
+
+/// The search box of the tall bar: a picture with round ends, its words halfway down it.
+fn search_box(frame: &mut Frame, x: u16, label: &str) {
+    let palette = crate::settings::get().palette();
+    let (canvas, _, muted) = deck::colors();
+    let columns = cells(label);
+    let says = label.trim_start_matches([' ', '⌕']).trim_end();
+    let style = quiet_fill();
+    let colors = [muted.as_str(), palette.button, &canvas];
+    if let Some(path) = art::pill(says, colors, (columns, TALL)) {
+        let place = Place {
+            x,
+            y: 1,
+            columns,
+            rows: TALL,
+        };
+        art::show(frame, &place, &path, None, (says, style));
+    } else {
+        // Without a font, a filled box.
+        frame.print_styled(x, 1, label, style.clone());
+        let blank = " ".repeat(usize::from(columns));
+        frame.print_styled(x, 2, blank, style);
+    }
 }
 
 impl Spotify {
@@ -157,13 +181,11 @@ impl Spotify {
                 _ => Style::plain(),
             };
             if tall {
-                // The box fills the bar, with its words in the middle.
                 if act == Act::Search {
-                    let blank = " ".repeat(usize::from(cells(&label)));
-                    frame.print_styled(x, 1, blank.clone(), style.clone());
-                    frame.print_styled(x, 3, blank, style.clone());
+                    search_box(frame, x, &label);
+                } else {
+                    frame.print_styled(x, 1, label, style);
                 }
-                frame.print_styled(x, 2, label, style);
             } else {
                 frame.print_styled(x, 1, label, style);
             }

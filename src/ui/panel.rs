@@ -152,9 +152,17 @@ impl Spotify {
             .min(tall.max(SMALLEST * 2))
             & !1;
         let cover = Cover::load();
-        if columns >= SMALLEST && columns / 2 < sheet.frame.height && cover.url == now.image {
+        // The album heads the panel, as it does in the app.
+        if paneled() && !now.album.is_empty() {
+            let album = (!now.album_uri.is_empty()).then_some(Hit::Album);
+            sheet.row(&now.album, bold.clone(), album);
+            sheet.y += 1;
+        }
+        let top = sheet.y;
+        if columns >= SMALLEST && top + columns / 2 <= sheet.frame.height && cover.url == now.image
+        {
             let x = LEFT + (width.saturating_sub(LEFT + 1) - columns) / 2;
-            cover.draw_sized(sheet.frame, x, 1, columns, pictures && !menu);
+            cover.draw_sized(sheet.frame, x, top, columns, pictures && !menu);
             sheet.y += columns / 2 + 1;
         }
         sheet.row(&now.title, bold, Some(Hit::Song));

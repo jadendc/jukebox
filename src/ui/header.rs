@@ -3,10 +3,18 @@
 
 use super::{
     chrome::{accent_fill, print_to, quiet_fill},
-    Spotify, View,
+    deck, Spotify, View,
 };
-use crate::{api::Source, state::Listing, thumbs};
-use rexkit_block::{widgets::width, Frame, MouseEvent, MouseKind, Style};
+use crate::{
+    api::Source,
+    art::{self, Button, Icon, Place},
+    state::Listing,
+    thumbs,
+};
+use rexkit_block::{
+    widgets::{truncate, width},
+    Frame, MouseEvent, MouseKind, Style,
+};
 
 /// Its lines: the name, the count, the buttons and an empty one.
 const ROWS: u16 = 4;
@@ -14,6 +22,11 @@ const ROWS: u16 = 4;
 const TALL_ROWS: u16 = TALL_COVER / 2 + 3;
 /// The columns of the large cover.
 const TALL_COVER: u16 = 16;
+/// The rows of the name in large letters.
+const NAME_ROWS: u16 = 3;
+/// The round buttons under the cover, each four columns wide.
+const PLAY_AT: u16 = 3;
+const SHUFFLE_AT: u16 = 8;
 /// The smallest view that has the large one.
 const TALL_FROM: (u16, u16) = (70, 28);
 /// A shorter view keeps its lines for the songs.
@@ -79,8 +92,19 @@ impl Spotify {
 
     /// The rows that the header takes above the list. None without one.
     pub(super) fn header_rows(&self) -> u16 {
-        let rows = if self.tall_header() { TALL_ROWS } else { ROWS };
+        let rows = if self.tall_header() {
+            // Round buttons take a row more than worded ones.
+            TALL_ROWS + u16::from(self.round_buttons())
+        } else {
+            ROWS
+        };
         self.headed().map_or(0, |_| rows)
+    }
+
+    /// Whether the tall header's buttons and name are pictures.
+    fn round_buttons(&self) -> bool {
+        let set = crate::settings::get();
+        !set.labels && !set.plain && self.marks_pictures()
     }
 
     /// Draws it from row `top`, when `header_rows` isn't 0.
@@ -129,23 +153,98 @@ impl Spotify {
         }
         let x = 3 + TALL_COVER + 2;
         let end = frame.width;
-        let plain = Style::plain();
-        let bold = Style::plain().bold();
+        let year = listing.about.as_ref().and_then(|about| about.year);
+        let by = listing.about.as_ref().map_or("", |about| about.by.as_str());
+        let album = kind == "Album";
+        let counted = [
+            by.to_owned(),
+            year.filter(|_| album)
+                .map_or_else(String::new, |year| year.to_string()),
+            amount(listing),
+        ];
+        let counted: Vec<_> = counted.into_iter().filter(|one| !one.is_empty()).collect();
         // The words stand on the foot of the cover, as in the app.
         let foot = top + TALL_COVER / 2 - 1;
-        let year = listing.about.as_ref().and_then(|about| about.year);
-        let counted = match (year.filter(|_| kind == "Album"), amount(listing)) {
-            (Some(year), songs) if !songs.is_empty() => format!("{year} · {songs}"),
-            (_, songs) => songs,
-        };
-        print_to(frame, (x, foot), end, &counted, Style::plain().dim());
-        print_to(frame, (x, foot - 2), end, kind, plain);
-        print_to(frame, (x, foot - 1), end, name, bold);
+        let dim = Style::plain().dim();
+        print_to(frame, (x, foot), end, &counted.join(" • "), dim);
+        print_to(frame, (x, top + 2), end, kind, Style::plain());
+        self.draw_name(frame, (x, top + 3), name);
         let buttons = top + TALL_COVER / 2 + 1;
-        frame.print_styled(PLAY_X, buttons, PLAY, accent_fill());
-        frame.print_styled(SHUFFLE_X, buttons, SHUFFLE, quiet_fill());
+        let last = if self.round_buttons() {
+            Self::draw_round(frame, buttons);
+            buttons + 1
+        } else {
+            frame.print_styled(PLAY_X, buttons, PLAY, accent_fill());
+            frame.print_styled(SHUFFLE_X, buttons, SHUFFLE, quiet_fill());
+            buttons
+        };
         let colors = thumbs.rgb(url);
-        super::tint::head(frame, &colors, (top, buttons));
+        super::tint::head(frame, &colors, (top, last));
+    }
+
+    /// The name in large letters where it can be, from row `y`, and else in bold.
+    fn draw_name(&self, frame: &mut Frame, (x, y): (u16, u16), name: &str) {
+        let bold = Style::plain().bold();
+        let palette = crate::settings::get().palette();
+        let white = palette.text.unwrap_or("#ffffff");
+        let room = frame.width.saturating_sub(x + 1);
+        let large = self
+            .marks_pictures()
+            .then(|| art::name(name, white, (room, NAME_ROWS)))
+            .flatten();
+        let Some((path, columns)) = large else {
+            return print_to(frame, (x, y + 1), frame.width, name, bold);
+        };
+        let place = Place {
+            x,
+            y,
+            columns,
+            rows: NAME_ROWS,
+        };
+        // Until the picture shows, the name in the middle row, from the left.
+        let says = format!(
+            "{:<1$}",
+            truncate(name, usize::from(columns)),
+            usize::from(columns)
+        );
+        art::show(frame, &place, &path, palette.background, (&says, bold));
+    }
+
+    /// The round buttons to play and shuffle, from row `y`.
+    fn draw_round(frame: &mut Frame, y: u16) {
+        let (_, _, muted) = deck::colors();
+        let palette = crate::settings::get().palette();
+        let behind = palette.background;
+        let buttons = [
+            (
+                PLAY_AT,
+                Icon::Play,
+                "#000000".to_owned(),
+                Some(super::accent()),
+            ),
+            (SHUFFLE_AT, Icon::Shuffle, muted, None),
+        ];
+        for (x, icon, ink, disc) in buttons {
+            let what = Button {
+                icon,
+                ink,
+                // The header's color shows around it.
+                ground: String::new(),
+                disc,
+                dot: false,
+            };
+            let place = Place {
+                x,
+                y,
+                columns: deck::BUTTON.0,
+                rows: deck::BUTTON.1,
+            };
+            let says = format!("{:^1$}", deck::says(icon), usize::from(place.columns));
+            if let Some(path) = art::button(&what) {
+                let style = Style::plain().fg(&what.ink);
+                art::show(frame, &place, &path, behind, (&says, style));
+            }
+        }
     }
 
     /// `true` if the event was for one of its buttons.
@@ -160,16 +259,23 @@ impl Spotify {
         let Some(Head { uri, .. }) = self.headed() else {
             return false;
         };
-        if event.kind != MouseKind::Down || event.y != buttons {
+        let round = self.tall_header() && self.round_buttons();
+        let row = event.y == buttons || (round && event.y == buttons + 1);
+        if event.kind != MouseKind::Down || !row {
             return false;
         }
-        let over = |x: u16, label: &str| {
-            (usize::from(x)..usize::from(x) + width(label)).contains(&usize::from(event.x))
+        let over = |x: u16, wide: usize| {
+            (usize::from(x)..usize::from(x) + wide).contains(&usize::from(event.x))
+        };
+        let (play, shuffle) = if round {
+            (over(PLAY_AT, 4), over(SHUFFLE_AT, 4))
+        } else {
+            (over(PLAY_X, width(PLAY)), over(SHUFFLE_X, width(SHUFFLE)))
         };
         let uri = uri.to_owned();
-        if over(PLAY_X, PLAY) {
+        if play {
             self.start_playing(&["start", &uri, "", "0"]);
-        } else if over(SHUFFLE_X, SHUFFLE) {
+        } else if shuffle {
             self.start_playing(&["shuffled", &uri]);
         } else {
             return false;
@@ -294,6 +400,42 @@ mod tests {
         let shown = testing::screen_of(&pane, 120, 40);
         assert!(shown.contains("Album") && shown.contains("play"), "{shown}");
         assert!(shown.contains("Tides"), "{shown}");
+    }
+
+    #[test]
+    fn an_album_has_round_buttons_and_numbered_songs() {
+        let mut pane = tall(Source::Album {
+            uri: "spotify:album:1".to_owned(),
+            name: "Tides".to_owned(),
+        });
+        Listing::update(|listing| {
+            listing.source = Some(Source::Album {
+                uri: "spotify:album:1".to_owned(),
+                name: "Tides".to_owned(),
+            });
+            listing.about = Some(About {
+                by: "The Band".to_owned(),
+                year: Some(2021),
+                ..About::default()
+            });
+            for (at, row) in (0..).zip(&mut listing.rows) {
+                row.at = at;
+                row.album = "Tides".to_owned();
+            }
+        });
+        pane.shows_pictures = true;
+        assert_eq!(pane.header_rows(), TALL_ROWS + 1);
+        let shown = testing::screen_of(&pane, 120, 40);
+        assert!(shown.contains("The Band • 2021 • 3 songs"), "{shown}");
+        assert!(shown.contains('#') && shown.contains("  3"), "{shown}");
+        assert!(!shown.contains("  Album "), "{shown}");
+        let y = pane.rows_from() - pane.header_rows() + TALL_COVER / 2 + 2;
+        // The view starts beside the library and under the top bar.
+        let areas = pane.areas_for(pane.size);
+        let at = (SHUFFLE_AT + 1 + areas.side, y + areas.top);
+        pane.on_mouse(testing::mouse(MouseKind::Down, at.0, at.1));
+        let last = testing::started().pop().unwrap_or_default();
+        assert_eq!(last.first().map(String::as_str), Some("shuffled"));
     }
 
     #[test]

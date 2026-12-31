@@ -416,12 +416,11 @@ impl Spotify {
                 }
             }
         } else {
-            // The tall bar has its names a row lower, after a larger cover.
-            let tall = self.tall(self.size);
-            let (start, line) = if tall {
-                (super::deck::TEXT, line.and_then(|line| line.checked_sub(1)))
+            // The tall bar has its names after a larger cover.
+            let start = if self.tall(self.size) {
+                super::deck::TEXT
             } else {
-                (super::chrome::BAR_TEXT, line)
+                super::chrome::BAR_TEXT
             };
             if let Some(column) = x.checked_sub(start) {
                 self.click_names(column + 3, line);

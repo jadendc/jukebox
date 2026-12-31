@@ -115,6 +115,9 @@ pub(crate) struct About {
     /// The album's smallest picture, which its songs don't come with.
     #[serde(default)]
     pub(crate) image: String,
+    /// Who an album is by.
+    #[serde(default)]
+    pub(crate) by: String,
 }
 
 /// A row of a list.
@@ -423,6 +426,13 @@ fn about(source: &Source) -> Option<About> {
         description: text(&body["description"]),
         public: body["public"].as_bool(),
         image: thumb_url(&body["images"]),
+        by: body["artists"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|artist| text(&artist["name"]))
+            .collect::<Vec<_>>()
+            .join(", "),
     })
 }
 

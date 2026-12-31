@@ -267,7 +267,7 @@ fn save(path: &PathBuf, (width, height): (usize, usize), pixels: &[u8]) -> Optio
 pub(crate) struct Button {
     pub(crate) icon: Icon,
     pub(crate) ink: String,
-    /// The color around it.
+    /// The color around it, or empty where what is behind shows through.
     pub(crate) ground: String,
     /// The color of a circle behind it.
     pub(crate) disc: Option<String>,
@@ -277,7 +277,7 @@ pub(crate) struct Button {
 
 /// The file of `button`, square.
 pub(crate) fn button(button: &Button) -> Option<PathBuf> {
-    let side = CELL.1 * 3;
+    let side = CELL.1 * 2;
     let Button {
         icon,
         ink,
@@ -285,7 +285,7 @@ pub(crate) fn button(button: &Button) -> Option<PathBuf> {
         disc,
         dot,
     } = button;
-    let (path, there) = kept(&format!("4 {icon:?} {ink} {ground} {disc:?} {dot}"));
+    let (path, there) = kept(&format!("6 {icon:?} {ink} {ground} {disc:?} {dot}"));
     if there {
         return Some(path);
     }
@@ -293,12 +293,13 @@ pub(crate) fn button(button: &Button) -> Option<PathBuf> {
     if *dot {
         drawn.push(Shape::Disc((0.5, 0.92), 0.05));
     }
-    // Well inside the picture, which fills the bar: any larger and they crowd it.
-    let circle = Shape::Disc((0.5, 0.5), 0.31);
+    // Inside the picture, which fills the bar, so that they don't touch its edges.
+    let circle = Shape::Disc((0.5, 0.5), 0.41);
+    let clear = ground.is_empty();
     let (ink, ground) = (rgb(ink), rgb(ground));
     let disc = disc.as_deref().map(rgb);
     // Without a circle around it, an icon may be larger.
-    let scale = if disc.is_some() { 0.57 } else { 0.68 };
+    let scale = if disc.is_some() { 0.72 } else { 0.86 };
     let mut pixels = Vec::with_capacity(side * side * 4);
     let points = SAMPLES * side;
     #[allow(clippy::cast_precision_loss)] // A picture is a few hundred pixels wide.
@@ -308,6 +309,7 @@ pub(crate) fn button(button: &Button) -> Option<PathBuf> {
     for y in 0..side {
         for x in 0..side {
             let mut sum = [0_usize; 3];
+            let mut covered = 0;
             for down in 0..SAMPLES {
                 for across in 0..SAMPLES {
                     let at = (place(x, across), place(y, down));
@@ -315,18 +317,24 @@ pub(crate) fn button(button: &Button) -> Option<PathBuf> {
                     let color = if drawn.iter().any(|shape| shape.has(near))
                         && !cut.iter().any(|shape| shape.has(near))
                     {
-                        ink
+                        Some(ink)
                     } else {
-                        disc.filter(|_| circle.has(at)).unwrap_or(ground)
+                        disc.filter(|_| circle.has(at))
+                            .or_else(|| (!clear).then_some(ground))
                     };
+                    let Some(color) = color else {
+                        continue;
+                    };
+                    covered += 1;
                     for (total, part) in sum.iter_mut().zip(color) {
                         *total += usize::from(part);
                     }
                 }
             }
-            let mean = sum.map(|total| u8::try_from(total / (SAMPLES * SAMPLES)).unwrap_or(255));
+            let byte = |total: usize| u8::try_from(total).unwrap_or(255);
+            let mean = sum.map(|total| byte(total / covered.max(1)));
             pixels.extend_from_slice(&mean);
-            pixels.push(255);
+            pixels.push(byte(covered * 255 / (SAMPLES * SAMPLES)));
         }
     }
     save(&path, (side, side), &pixels)?;
@@ -342,25 +350,63 @@ const FONTS: [&str; 5] = [
     "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
 ];
 
-/// `text` in large letters, `rows` rows high and no wider than `room` columns: its file and the
-/// columns it takes. `None` without a font that has all its letters, or where it doesn't fit.
-pub(crate) fn name(text: &str, color: &str, (room, rows): (u16, u16)) -> Option<(PathBuf, u16)> {
+/// The bold font of the system, if it has all the letters of `text`.
+fn font(text: &str) -> Option<fontdue::Font> {
     let found = FONTS.iter().find(|path| fs::metadata(path).is_ok())?;
     let font = fontdue::Font::from_bytes(fs::read(found).ok()?, fontdue::FontSettings::default());
     let font = font.ok()?;
     let has_all = text
         .chars()
         .all(|letter| letter == ' ' || font.lookup_glyph_index(letter) != 0);
-    if !has_all || text.trim().is_empty() {
-        return None;
+    (has_all && !text.trim().is_empty()).then_some(font)
+}
+
+/// How wide `text` is at `size`, in pixels.
+fn advance(font: &fontdue::Font, text: &str, size: f32) -> f32 {
+    let letters = text.chars();
+    letters
+        .map(|letter| font.metrics(letter, size).advance_width)
+        .sum()
+}
+
+/// How much of each pixel of a picture the letters cover, from column `left`, on `baseline`.
+fn letters(
+    font: &fontdue::Font,
+    (text, size): (&str, f32),
+    (wide, height): (usize, usize),
+    (left, baseline): (f32, i64),
+) -> Option<Vec<u8>> {
+    let mut all = vec![0; wide * height];
+    let mut pen = left;
+    for letter in text.chars() {
+        let (metrics, coverage) = font.rasterize(letter, size);
+        #[allow(clippy::cast_possible_truncation)]
+        let from = pen.round() as i64 + i64::from(metrics.xmin);
+        let top = baseline - i64::from(metrics.ymin) - i64::try_from(metrics.height).ok()?;
+        for (at, &alpha) in coverage.iter().enumerate() {
+            let x = from + i64::try_from(at % metrics.width).ok()?;
+            let y = top + i64::try_from(at / metrics.width).ok()?;
+            let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
+                continue;
+            };
+            if x < wide && y < height {
+                let pixel = &mut all[y * wide + x];
+                *pixel = (*pixel).max(alpha);
+            }
+        }
+        pen += metrics.advance_width;
     }
+    Some(all)
+}
+
+/// `text` in large letters, `rows` rows high and no wider than `room` columns: its file and the
+/// columns it takes. `None` without a font that has all its letters, or where it doesn't fit.
+pub(crate) fn name(text: &str, color: &str, (room, rows): (u16, u16)) -> Option<(PathBuf, u16)> {
+    let font = font(text)?;
     let height = CELL.1 * usize::from(rows);
     #[allow(clippy::cast_precision_loss)]
     let size = height as f32 * 0.78;
-    let width: f32 = text
-        .chars()
-        .map(|letter| font.metrics(letter, size).advance_width)
-        .sum();
+    let width = advance(&font, text, size);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let columns = u16::try_from((width.ceil() as usize + 4).div_ceil(CELL.0)).ok()?;
     if columns > room {
@@ -371,32 +417,75 @@ pub(crate) fn name(text: &str, color: &str, (room, rows): (u16, u16)) -> Option<
         return Some((path, columns));
     }
     let wide = usize::from(columns) * CELL.0;
-    let [red, green, blue] = rgb(color);
-    // Clear around the letters, so that the color behind the page shows.
-    let mut pixels = [red, green, blue, 0].repeat(wide * height);
     #[allow(clippy::cast_possible_truncation)]
     let baseline = (size * 0.98) as i64;
-    let mut pen = 0.0_f32;
-    for letter in text.chars() {
-        let (metrics, coverage) = font.rasterize(letter, size);
-        #[allow(clippy::cast_possible_truncation)]
-        let left = pen.round() as i64 + i64::from(metrics.xmin);
-        let top = baseline - i64::from(metrics.ymin) - i64::try_from(metrics.height).ok()?;
-        for (at, &alpha) in coverage.iter().enumerate() {
-            let x = left + i64::try_from(at % metrics.width).ok()?;
-            let y = top + i64::try_from(at / metrics.width).ok()?;
-            let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
-                continue;
-            };
-            if x < wide && y < height {
-                let pixel = &mut pixels[(y * wide + x) * 4 + 3];
-                *pixel = (*pixel).max(alpha);
-            }
-        }
-        pen += metrics.advance_width;
-    }
+    let covered = letters(&font, (text, size), (wide, height), (0.0, baseline))?;
+    let [red, green, blue] = rgb(color);
+    // Clear around the letters, so that the color behind the page shows.
+    let pixels: Vec<u8> = covered
+        .iter()
+        .flat_map(|&alpha| [red, green, blue, alpha])
+        .collect();
     save(&path, (wide, height), &pixels)?;
     Some((path, columns))
+}
+
+/// A box with round ends that says `says` halfway down it, after a magnifying glass: the search
+/// box, in colors of ink, fill and what is around it.
+pub(crate) fn pill(says: &str, colors: [&str; 3], (columns, rows): (u16, u16)) -> Option<PathBuf> {
+    let font = font(says)?;
+    let [ink, fill, ground] = colors;
+    let (path, there) = kept(&format!(
+        "pill 1 {says} {ink} {fill} {ground} {columns} {rows}"
+    ));
+    if there {
+        return Some(path);
+    }
+    let (wide, height) = (CELL.0 * usize::from(columns), CELL.1 * usize::from(rows));
+    #[allow(clippy::cast_precision_loss)]
+    let (across, tall) = (wide as f32, height as f32);
+    let size = tall * 0.38;
+    #[allow(clippy::cast_possible_truncation)]
+    let baseline = size.mul_add(0.34, tall * 0.5) as i64;
+    let covered = letters(&font, (says, size), (wide, height), (tall * 1.05, baseline))?;
+    // In units of the height.
+    let glass = [
+        Shape::Arc((0.6, 0.47), 0.13, 0.055, (0.0, 360.0)),
+        Shape::Line((0.69, 0.56), (0.79, 0.67), 0.06),
+    ];
+    let [ink, fill, ground] = [ink, fill, ground].map(rgb);
+    let radius = tall * 0.46;
+    let mut pixels = Vec::with_capacity(wide * height * 4);
+    for y in 0..height {
+        for x in 0..wide {
+            #[allow(clippy::cast_precision_loss)]
+            let at = (x as f32 + 0.5, y as f32 + 0.5);
+            // How far the pixel is from the line down the middle of the box.
+            let along = at.0.clamp(radius, (across - radius).max(radius));
+            let far = (at.0 - along).hypot(at.1 - tall / 2.0);
+            let inside = (radius - far + 0.5).clamp(0.0, 1.0);
+            let lens = glass
+                .iter()
+                .any(|shape| shape.has((at.0 / tall, at.1 / tall)));
+            let letter = if lens {
+                1.0
+            } else {
+                f32::from(covered[y * wide + x]) / 255.0
+            };
+            for channel in 0..3 {
+                let mix = |from: u8, to: u8, part: f32| {
+                    (f32::from(to) - f32::from(from)).mul_add(part, f32::from(from))
+                };
+                let under = mix(ground[channel], fill[channel], inside);
+                let over = (f32::from(ink[channel]) - under).mul_add(letter, under);
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                pixels.push(over.round() as u8);
+            }
+            pixels.push(255);
+        }
+    }
+    save(&path, (wide, height), &pixels)?;
+    Some(path)
 }
 
 /// Where a picture goes and how many cells it takes.
@@ -482,11 +571,16 @@ mod tests {
             let path = button(&what).unwrap();
             // Outside the circle, and inside it beside the icon.
             assert_eq!(pixel(&path, 0, 0), [0, 0, 0, 255], "{icon:?}");
-            assert_eq!(pixel(&path, 24, 60), [51, 51, 51, 255], "{icon:?}");
+            assert_eq!(pixel(&path, 10, 40), [51, 51, 51, 255], "{icon:?}");
             let (drawn, _) = shapes(icon);
             assert!(!drawn.is_empty());
             // The kept one is used again.
             assert_eq!(button(&what), Some(path));
+            let through = Button {
+                ground: String::new(),
+                ..what
+            };
+            assert_eq!(pixel(&button(&through).unwrap(), 0, 0)[3], 0);
         }
     }
 
@@ -505,6 +599,21 @@ mod tests {
         assert!(name(" ", "#ffffff", (80, 4)).is_none());
         // A letter that the font lacks.
         assert!(name("\u{10ffff}", "#ffffff", (80, 4)).is_none());
+    }
+
+    #[test]
+    fn the_search_box_has_round_ends() {
+        testing::login();
+        let colors = ["#ffffff", "#333333", "#000000"];
+        match pill("Search", colors, (20, 2)) {
+            Some(path) => {
+                // Around its corner, and inside it.
+                assert_eq!(pixel(&path, 0, 0), [0, 0, 0, 255]);
+                assert_eq!(pixel(&path, 200, 5), [51, 51, 51, 255]);
+                assert_eq!(pill("Search", colors, (20, 2)), Some(path));
+            }
+            None => assert!(font("Search").is_none()),
+        }
     }
 
     #[test]

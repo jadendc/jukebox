@@ -173,6 +173,37 @@ impl Thumbs {
         true
     }
 
+    /// The same for the bar, from a file of its own: the Lua keeps one size for each file, and the
+    /// cover in the bar may show in another size above the list of its album.
+    pub(crate) fn draw_bar(
+        &self,
+        frame: &mut Frame,
+        at: (u16, u16),
+        columns: u16,
+        url: &str,
+        pictures: bool,
+    ) -> bool {
+        let from = frame.ops.len();
+        let drawn = self.draw_card(frame, at, columns, url, pictures);
+        let key = cover::key(url);
+        let (card, bar) = (
+            card_path(&key),
+            store::path("thumbs").join(format!("{key}.bar.png")),
+        );
+        let marked = frame.ops[from..]
+            .iter_mut()
+            .filter_map(|op| op.spans.first_mut())
+            .find(|span| span.text.starts_with(MARKER));
+        if let Some(span) = marked {
+            if bar.exists() || std::fs::copy(&card, &bar).is_ok() {
+                span.text = span
+                    .text
+                    .replace(&*card.to_string_lossy(), &bar.to_string_lossy());
+            }
+        }
+        drawn
+    }
+
     /// Draws the small cover of `url`, if it is kept. With `pictures`, marks its place for the Lua.
     pub(crate) fn draw(
         &self,
