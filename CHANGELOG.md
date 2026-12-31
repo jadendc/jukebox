@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-31
+
 - The sung line of the lyrics moves without starting the program again for each line.
 - A click on the volume bar no longer drops the volume to 0 after a song was dragged and let go outside the list.
 - Redrawing takes less CPU: the search box and large names no longer read a system font once their picture is saved.
