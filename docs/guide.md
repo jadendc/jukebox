@@ -296,7 +296,7 @@ Measured on 31 December 2026 on Windows 10, with a Ryzen 7 9800X3D (8 cores, 16 
 | While playing | Memory | CPU, Task Manager | CPU, of one core |
 | --- | --- | --- | --- |
 | Jukebox | 3.1 MB | 0.02% | 0.25% |
-| Soloist, playing on this computer | 64.6 MB | 0.03% | 0.52% |
+| Soloist, the audio player | 64.6 MB | 0.03% | 0.52% |
 | RexKit's picture helper (for covers) | 2.4 MB | under 0.01% | 0.01% |
 | Added to Rex to draw the pane | about 72 MB | about 0.06% | about 0.92% |
 | **Jukebox in all** | **142 MB** | **0.11%** | **1.70%** |

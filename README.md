@@ -43,7 +43,7 @@ The pictures are drawn from Jukebox's own screen output, with made-up music and 
 
 ## Why use it
 
-- **A fraction of the memory.** Playing on this computer, Jukebox took 142 MB, counting Soloist and what Rex needs to draw it; the Spotify desktop app took 1,022 MB.
+- **A fraction of the memory.** To play a song, Jukebox used 142 MB, including its audio player (Soloist) and what Rex needs to draw it. The Spotify desktop app used 1,022 MB.
 - **Beside your work.** It is a pane in your terminal, down to a two-row mini player, so there is no window to switch to.
 - **Keys for everything**, and the mouse where you want it.
 - **A familiar look:** your library, the view and a now-playing panel with lyrics, credits and the artist.
