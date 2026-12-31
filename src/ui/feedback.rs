@@ -108,7 +108,11 @@ impl Spotify {
                 self.update_listing(|listing| listing.problem = None);
                 self.load_rows(source, next);
             }
-            _ => self.load_top(),
+            _ => {
+                // Another try has to reach Spotify.
+                crate::kept_lists::expire();
+                self.load_top();
+            }
         }
     }
 

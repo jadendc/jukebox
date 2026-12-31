@@ -1,6 +1,7 @@
-//! The rows of lists seen before, kept on this computer. A list opened again shows them at once,
-//! as stale ones, until Spotify's answer takes their place (see `background`). A file for each, so
-//! that opening one reads no other, and only so many and so much: the longest unwritten go first.
+//! The rows of lists seen before, kept on this computer. A list opened again shows them at once.
+//! Young ones are taken as they are, to spare Spotify's limits, and the others as stale ones, until
+//! Spotify's answer takes their place (see `background`). A file for each, so that opening one
+//! reads no other, and only so many and so much: the longest unwritten go first.
 
 // Clippy wants `pub`, which `unreachable_pub` rejects.
 #![allow(clippy::redundant_pub_crate)]
@@ -8,8 +9,8 @@
 use crate::{
     api::{About, Found, Source},
     auth, settings,
-    state::{Listing, ALL},
-    store,
+    state::Listing,
+    store::{self, now_ms, Lock},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -18,6 +19,10 @@ use std::{fs, path::PathBuf};
 /// The most lists kept, and the most bytes that they take together.
 const MOST: usize = 30;
 const BYTES: u64 = 3 << 20;
+/// How long rows are taken to be as Spotify has them.
+const FRESH_MS: u64 = 5 * 60_000;
+/// Counts the changes made here, each of which may make any list out of date.
+const EDITED: &str = "edited.json";
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Entry {
@@ -30,6 +35,9 @@ struct Entry {
     hidden: u32,
     /// The rows of the first page.
     first: usize,
+    /// See `stamp`. Missing in older files, which makes them old.
+    #[serde(default)]
+    read: (u64, u64),
 }
 
 /// What plays next, the devices and a choice of playlists are only right as they are now.
@@ -50,12 +58,38 @@ fn file(source: &Source) -> Option<PathBuf> {
     Some(dir().join(format!("{}.json", &name[..32])))
 }
 
-/// The list of `source` as it was, to show until the fresh rows are here. Only as many rows as
-/// will be asked for, the first page or up to `until`, so that they cost no more requests.
+fn edited() -> u64 {
+    store::load(EDITED).unwrap_or_default()
+}
+
+/// To note before rows are asked for: the time, and the changes made until then.
+pub(crate) fn stamp() -> (u64, u64) {
+    (now_ms(), edited())
+}
+
+/// Has every kept list asked for again, after a change.
+pub(crate) fn expire() {
+    let _lock = Lock::brief("edited.lock");
+    let _ = store::save(EDITED, &(edited() + 1));
+}
+
+/// Whether rows with this stamp need not be asked for. What was played changes by itself.
+fn young(source: &Source, (at_ms, edits): (u64, u64)) -> bool {
+    let age = now_ms().checked_sub(at_ms);
+    *source != Source::Recent && edits == edited() && age.is_some_and(|age| age < FRESH_MS)
+}
+
+/// The list of `source` as it was. A young one is whole. Else it is to show until the fresh rows
+/// are here, with only as many rows as will be asked for, the first page or up to `until`, so that
+/// they cost no more requests.
 pub(crate) fn show(source: &Source, until: usize) -> Option<Listing> {
     let mut entry: Entry = store::read(&file(source).filter(|_| keeps(source))?)?;
     let current = entry.source == *source && entry.hide_explicit == settings::get().hide_explicit;
-    entry.rows.truncate(entry.first.max(until));
+    let young = young(source, entry.read);
+    // A young one goes on from `next`, so it needs every row before that.
+    if !young {
+        entry.rows.truncate(entry.first.max(until));
+    }
     (current && !entry.rows.is_empty()).then(|| Listing {
         source: Some(entry.source),
         first: entry.first,
@@ -63,8 +97,9 @@ pub(crate) fn show(source: &Source, until: usize) -> Option<Listing> {
         about: entry.about,
         next: entry.next,
         hidden: entry.hidden,
-        loading: true,
-        stale: true,
+        loading: !young,
+        stale: !young,
+        read: entry.read,
         until,
         ..Listing::default()
     })
@@ -80,7 +115,9 @@ pub(crate) fn keep(listing: &Listing) {
         return;
     };
     let mut rows = listing.rows.clone();
-    rows.truncate(listing.most().min(ALL));
+    // Rows that are cut off leave a gap before `next`, so then it is never young.
+    let cut = rows.len() > listing.most();
+    rows.truncate(listing.most());
     let entry = Entry {
         hide_explicit: settings::get().hide_explicit,
         source,
@@ -89,6 +126,7 @@ pub(crate) fn keep(listing: &Listing) {
         next: listing.next,
         hidden: listing.hidden,
         first: listing.first,
+        read: if cut { (0, 0) } else { listing.read },
     };
     if store::write(&file, &entry).is_ok() {
         trim();
@@ -125,7 +163,7 @@ pub(crate) fn forget() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing;
+    use crate::{state::ALL, testing};
 
     fn playlist(name: &str) -> Source {
         Source::Playlist {

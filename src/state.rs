@@ -251,6 +251,9 @@ pub(crate) struct Listing {
     /// The rows of the first page.
     #[serde(default)]
     pub(crate) first: usize,
+    /// When the first rows were asked for, and the changes made until then (see `kept_lists`).
+    #[serde(default)]
+    pub(crate) read: (u64, u64),
     pub(crate) rows: Vec<Found>,
     /// What a key just did, such as saving.
     #[serde(default)]

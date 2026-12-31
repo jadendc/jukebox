@@ -543,6 +543,7 @@ pub(crate) fn decorate(song: &Playback) -> Option<(String, bool)> {
 
 fn save(uri: &str) {
     let done = api::toggle_saved(uri);
+    kept_lists::expire();
     if let Ok(saved) = done {
         Hearts::set(uri, saved);
     }
@@ -601,6 +602,8 @@ const fn in_library(source: &Source) -> bool {
 
 /// Says how a change to a playlist went, and `reload_it` if it changed the list.
 fn edited(done: Result<(), Error>, says: &str, reload_it: bool) {
+    // Even after a failure, which may have changed a part.
+    kept_lists::expire();
     let note = done.map_or_else(|err| err.to_string(), |()| says.to_owned());
     let listing = Listing::update(|listing| listing.note = Some(note));
     if reload_it {
@@ -616,6 +619,7 @@ fn reload(before: &Listing) {
     };
     // Spotify takes a moment to show what it was told.
     sys::sleep(SETTLE);
+    let asked = kept_lists::stamp();
     let mut answer = page_of(source, 0, None);
     while let Ok(page) = &mut answer {
         let loaded = |next| before.next.is_none_or(|end| next < end);
@@ -637,6 +641,7 @@ fn reload(before: &Listing) {
                 listing.rows.clear();
                 listing.hidden = 0;
                 listing.stale = false;
+                listing.read = asked;
             }
             listing.add(answer.map_err(|err| err.to_string()));
         }
@@ -676,11 +681,16 @@ fn list(source: &Source, offset: u32, generation: u64) {
     } else {
         Some(offset)
     };
+    let asked = kept_lists::stamp();
     while let Some(offset) = from.take() {
         let last = Listing::load().rows.pop();
         let (answer, none) = next_page(source, offset, last.as_ref());
         Listing::update(|listing| {
             if asked_for(listing, source, generation) {
+                // Later pages are no younger than the first.
+                if offset == 0 {
+                    listing.read = asked;
+                }
                 listing.add(answer);
                 let wanted = none || listing.wants(listing.rows.len());
                 if wanted && listing.problem.is_none() {
@@ -709,6 +719,7 @@ fn list(source: &Source, offset: u32, generation: u64) {
 fn replace(source: &Source, generation: u64) -> Option<u32> {
     let mut fresh = Listing {
         source: Some(source.clone()),
+        read: kept_lists::stamp(),
         ..Listing::default()
     };
     let mut from = Some(0);
@@ -734,6 +745,7 @@ fn replace(source: &Source, generation: u64) -> Option<u32> {
             return;
         }
         listing.rows = fresh.rows;
+        listing.read = fresh.read;
         listing.first = fresh.first;
         listing.next = fresh.next;
         listing.hidden = fresh.hidden;

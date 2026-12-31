@@ -6,6 +6,7 @@ use crate::{
     api::Source,
     background, kept_lists,
     state::Listing,
+    store::now_ms,
     testing::{self, key},
 };
 use rexkit_block::RexBlock;
@@ -38,6 +39,8 @@ fn opened_again(songs: &[usize]) -> Spotify {
     pane.on_resize(80, 24);
     pane.open(Source::Liked);
     answer(&liked(songs));
+    // As after a while, or a change.
+    kept_lists::expire();
     pane.open(Source::Liked);
     for _ in 0..5 {
         pane.on_key(key("Down"));
@@ -129,4 +132,154 @@ fn nothing_is_removed_or_moved_by_kept_rows() {
     assert!(Listing::load()
         .note
         .is_some_and(|note| note.contains("still updating")));
+}
+
+/// A page of Liked Songs with more after it.
+fn first_of_more(ids: &[usize]) -> String {
+    liked(ids).replacen('{', r#"{"next":"more","#, 1)
+}
+
+/// How many lists the pane has asked for.
+fn asked() -> usize {
+    let started = testing::started();
+    started.iter().filter(|words| words[0] == "list").count()
+}
+
+/// Opens `source` and answers, then opens it again.
+fn twice(source: &Source, body: &str) -> Spotify {
+    let mut pane = testing::pane();
+    pane.on_resize(80, 24);
+    pane.open(source.clone());
+    answer(body);
+    pane.open(source.clone());
+    pane
+}
+
+#[test]
+fn a_young_list_is_not_asked_for_again() {
+    let pane = twice(&Source::Liked, &liked(&[1, 2, 3]));
+    assert_eq!(asked(), 1);
+    let listing = pane.listing();
+    assert!(!listing.stale && !listing.loading);
+    assert_eq!(listing.rows.len(), 3);
+}
+
+#[test]
+fn an_old_list_or_one_without_a_time_is_asked_for() {
+    for read in [(now_ms() - 301_000, 0), (0, 0)] {
+        let mut pane = testing::pane();
+        kept_lists::keep(&Listing {
+            source: Some(Source::Liked),
+            rows: vec![crate::api::Found::default()],
+            first: 1,
+            read,
+            ..Listing::default()
+        });
+        let before = asked();
+        pane.open(Source::Liked);
+        assert_eq!(asked(), before + 1);
+        assert!(pane.listing().stale);
+    }
+}
+
+#[test]
+fn what_was_played_is_always_asked_for() {
+    twice(
+        &Source::Recent,
+        r#"{"items":[{"track":{"type":"track","uri":"a"}}]}"#,
+    );
+    assert_eq!(asked(), 2);
+}
+
+#[test]
+fn a_change_has_the_list_asked_for_again() {
+    for words in [
+        &["save", "spotify:track:9"][..],
+        &["add", "spotify:playlist:p", "spotify:track:9"],
+        &["create", "N"],
+    ] {
+        let mut pane = twice(&Source::Liked, &liked(&[1]));
+        let before = asked();
+        assert!(background::run(words));
+        pane.open(Source::Liked);
+        assert_eq!(asked(), before + 1, "{words:?}");
+        answer(&liked(&[1]));
+    }
+}
+
+#[test]
+fn a_change_on_its_way_has_the_list_asked_for_already() {
+    let mut pane = twice(&Source::Liked, &liked(&[1]));
+    pane.start(&["add", "spotify:playlist:p", "spotify:track:9"]);
+    pane.open(Source::Liked);
+    assert_eq!(asked(), 2);
+}
+
+#[test]
+fn a_change_while_rows_are_on_their_way_leaves_them_old() {
+    let mut pane = testing::pane();
+    pane.open(Source::Liked);
+    testing::while_sending(kept_lists::expire);
+    answer(&liked(&[1]));
+    pane.open(Source::Liked);
+    assert_eq!(asked(), 2);
+}
+
+#[test]
+fn a_young_list_still_loads_further_pages() {
+    let mut pane = twice(&Source::Liked, &first_of_more(&[1, 2, 3]));
+    assert_eq!(asked(), 1);
+    for _ in 0..2 {
+        pane.on_key(key("Down"));
+    }
+    assert_eq!(asked(), 2);
+    answer(&liked(&[4]));
+    assert_eq!(pane.listing().rows.len(), 4);
+    // And all of it is young.
+    pane.open(Source::Liked);
+    assert_eq!((asked(), pane.listing().rows.len()), (2, 4));
+}
+
+#[test]
+fn a_young_list_gets_the_rows_that_it_lacks() {
+    let mut pane = twice(&Source::Liked, &first_of_more(&[1]));
+    for every in [false, true] {
+        if every {
+            pane.load_rest();
+        } else {
+            pane.load_until(2);
+        }
+        let started = testing::started().pop().unwrap_or_default();
+        assert_ne!(started[2], "0");
+        assert!(pane.listing().loading && !pane.listing().stale);
+        Listing::update(|listing| listing.loading = false);
+    }
+    assert_eq!(asked(), 3);
+}
+
+#[test]
+fn rows_cut_off_leave_a_list_old() {
+    let mut pane = testing::pane();
+    let source = Source::Playlist {
+        uri: "spotify:playlist:p".to_owned(),
+        name: "P".to_owned(),
+    };
+    kept_lists::keep(&Listing {
+        source: Some(source.clone()),
+        rows: vec![crate::api::Found::default(); 501],
+        first: 50,
+        next: Some(501),
+        read: kept_lists::stamp(),
+        ..Listing::default()
+    });
+    pane.open(source);
+    assert!(pane.listing().stale);
+}
+
+#[test]
+fn another_try_reaches_spotify_even_for_a_young_list() {
+    let mut pane = twice(&Source::Liked, &liked(&[1]));
+    pane.update_listing(|listing| listing.problem = Some("no".to_owned()));
+    pane.on_key(key("r"));
+    assert_eq!(asked(), 2);
 }
