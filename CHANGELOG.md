@@ -17,6 +17,7 @@
 - The Spotify theme is now the default. A theme you chose is kept, and the earlier default is called `amber`.
 - "Show all" on Home lists every loaded top artist and song.
 - The queue says when nothing is queued.
+- The README compares memory and CPU use with the Spotify desktop app, the guide says how they were measured, and both have new pictures.
 
 ## 0.1.0 - 2026-12-31
 

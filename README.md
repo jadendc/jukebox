@@ -25,15 +25,17 @@ The pictures are drawn from Jukebox's own screen output, with made-up music and 
 
 ## Why use it
 
-- **About a tenth of the memory.** Playing on this computer, Jukebox and Soloist took 96 MB; the Spotify desktop app took 970 MB.
+- **A fraction of the memory.** Playing on this computer, Jukebox and Soloist took 72 MB; the Spotify desktop app took 1,022 MB.
 - **Beside your work.** It is a pane in your terminal, down to a two-row mini player, so there is no window to switch to.
 - **Keys for everything**, and the mouse where you want it.
 - **A familiar look:** your library, the view and a now-playing panel with lyrics, credits and the artist.
 - **Open source**, and remote services such as Wikipedia and lyrics stay off until you turn them on.
 
-![Memory: Jukebox with Soloist 96 MB, the Spotify app 970 MB. CPU: 1.65% and 0.52% of one core](docs/media/resources.png)
+![Memory: Jukebox with Soloist 72 MB, the Spotify app 1,022 MB. CPU: 1.21% and 1.51% of one core. Drawing the pane adds up to about 109 MB and 1.12% to Rex](docs/media/resources.png)
 
-The Spotify app is the better choice for CPU time, where Jukebox used about three times as much (still about 0.1% of this 16-thread processor), and for [what third-party apps can't do](docs/guide.md#not-possible). [How this was measured](docs/guide.md#resource-use).
+Jukebox with Soloist also used a little less CPU: 1.21% of one core against 1.51%. Drawing the pane costs Rex something too, up to about 109 MB and 1.12% here; counting that, Jukebox still takes about a sixth of the memory but more CPU. [How this was measured](docs/guide.md#resource-use).
+
+The Spotify app remains the choice for [what third-party apps can't do](docs/guide.md#not-possible).
 
 ## Rex and RexKit
 
