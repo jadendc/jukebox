@@ -90,8 +90,17 @@ pub(crate) fn run(
     if !reloaded {
         println!("Rex didn't reload. Run: rex config reload");
     }
-    // One that is set up already is left as it is, and so is the choice of where music plays.
-    if soloist::installed() != Some(true) {
+    // Where Soloist is known but doesn't play, an earlier try may have stopped half way. It may
+    // also have been chosen so, which is why the answer is no unless typed.
+    let wanted = match soloist::installed() {
+        Some(true) if soloist::Player::saved() == soloist::Player::App => {
+            let answer = ask(input, "Set up Soloist to play on this computer? [y/N]")?;
+            answer.to_lowercase().starts_with('y')
+        }
+        Some(true) => false,
+        _ => true,
+    };
+    if wanted {
         println!("{}", soloist(input, None)?);
     }
     Ok("Done. Open it with: rex block new dev.rexkit.jukebox.player".to_owned())
@@ -131,6 +140,21 @@ mod tests {
         assert!(config.join("rexkit_jukebox").join("block.lua").is_file());
         assert_eq!(testing::ran().len(), 1);
         assert_eq!(soloist::Player::saved(), soloist::Player::App);
+    }
+
+    #[test]
+    fn offers_soloist_again_where_it_does_not_play_yet() {
+        testing::login();
+        assert!(soloist::set_program(&program()).is_ok());
+        let config = testing::dir().join("config");
+        // Left as it is, unless asked for.
+        testing::program_says(false, "");
+        assert!(run(&mut typed("\n"), None, &config).is_ok());
+        assert_eq!(soloist::Player::saved(), soloist::Player::App);
+        testing::program_says(false, "");
+        testing::program_says(true, "");
+        assert!(run(&mut typed("y\ny\n"), None, &config).is_ok());
+        assert_eq!(soloist::Player::saved(), soloist::Player::Soloist);
     }
 
     #[test]

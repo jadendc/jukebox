@@ -9,7 +9,7 @@ use std::path::Path;
 
 fn login() -> String {
     if !auth::logged_in() {
-        return "not logged in. Run: rexkit-jukebox login CLIENT_ID".to_owned();
+        return "not logged in. Run: rexkit-jukebox setup".to_owned();
     }
     match api::playback() {
         Ok(_) => "logged in, and Spotify answers".to_owned(),
@@ -23,11 +23,11 @@ fn soloist_lines() -> (String, &'static str) {
                            Save one with its setup-api-key command.";
     match soloist::installed() {
         None => (
-            "not set up (optional). Run: rexkit-jukebox soloist PATH".to_owned(),
+            "not set up (optional). Run: rexkit-jukebox setup soloist".to_owned(),
             "needed only for Soloist",
         ),
         Some(false) => (
-            "the saved program is gone. Run: rexkit-jukebox soloist PATH".to_owned(),
+            "the saved program is gone. Run: rexkit-jukebox setup soloist".to_owned(),
             UNKNOWN,
         ),
         Some(true) if soloist::up() => (

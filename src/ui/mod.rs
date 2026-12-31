@@ -794,11 +794,7 @@ impl Spotify {
             for (y, text, style) in [
                 (2, "Not logged in to Spotify.", Style::plain().bold()),
                 (4, "In a terminal, run:", Style::plain().dim()),
-                (
-                    5,
-                    "rexkit-jukebox login CLIENT_ID",
-                    Style::plain().fg(accent()),
-                ),
+                (5, "rexkit-jukebox setup", Style::plain().fg(accent())),
             ] {
                 line(frame, 3, y, text, style);
             }

@@ -142,7 +142,7 @@ impl Spotify {
         let (columns, height) = (frame.width, frame.height);
         let dim = Style::plain().dim();
         if !self.logged_in {
-            line(frame, 1, 1, "Run: rexkit-jukebox login", Style::plain());
+            line(frame, 1, 1, "Run: rexkit-jukebox setup", Style::plain());
             return;
         }
         let said = self.said();
@@ -475,6 +475,6 @@ mod tests {
         pane.on_resize(40, 2);
         assert!(testing::screen_of(&pane, 40, 2).contains("Nothing is playing."));
         pane.logged_in = false;
-        assert!(testing::screen_of(&pane, 40, 2).contains("login"));
+        assert!(testing::screen_of(&pane, 40, 2).contains("setup"));
     }
 }
