@@ -291,18 +291,19 @@ Login tokens are in `tokens.json`, in `%APPDATA%\rexkit-jukebox` on Windows and 
 
 ## Resource use
 
-Measured on 31 December 2026 on Windows 10, with a Ryzen 7 9800X3D (8 cores, 16 threads). Each figure is the average over 5 minutes while the same 13-minute song played. For Jukebox, its pane showed in Rex. For the Spotify app, the pane was closed and the app's window was in front. Memory is private memory, summed over the processes. CPU is the share of one core, from the cycles that each process used; divide by 16 for the share of this whole processor, as Task Manager shows it.
+Measured on 31 December 2026 on Windows 10, with a Ryzen 7 9800X3D (8 cores, 16 threads). Each figure is the average over 5 minutes while the same 13-minute song played. For Jukebox, its pane showed in Rex. For the Spotify app, the Jukebox pane was closed and the app's window was in front. Memory is private memory, summed over the processes. CPU is worked out from the cycles that each process used. "Of one core" is that share of a single core; "Task Manager" divides it by the 16 threads, which is the scale Task Manager uses (worked out, not read from it).
 
-| While playing | Memory | CPU |
-| --- | --- | --- |
-| Jukebox | 3.1 MB | 0.70% |
-| Soloist, playing on this computer | 64.0 MB | 0.50% |
-| RexKit's picture helper (for covers) | 5.2 MB | 0.01% |
-| **Jukebox in all** | **72 MB** | **1.21%** |
-| **Spotify desktop app** (8 processes) | **1,022 MB** | **1.51%** |
-| Added to Rex by the pane | about 109 MB | about 1.12% |
+| While playing | Memory | CPU, Task Manager | CPU, of one core |
+| --- | --- | --- | --- |
+| Jukebox | 3.1 MB | 0.04% | 0.70% |
+| Soloist, playing on this computer | 64.0 MB | 0.03% | 0.50% |
+| RexKit's picture helper (for covers) | 5.2 MB | under 0.01% | 0.01% |
+| Added to Rex to draw the pane | about 109 MB | about 0.07% | about 1.12% |
+| **Jukebox in all** | **181 MB** | **0.15%** | **2.33%** |
+| **Spotify desktop app** (8 processes) | **1,022 MB** | **0.09%** | **1.51%** |
 
-- Rex's figure is Rex with the pane open less Rex without it (657 MB and 1.25%, against 549 MB and 0.13%). Other things in Rex can move it, so take it as the roughest one. With it, Jukebox comes to about 181 MB and 2.33%.
-- Jukebox starts a short program each time the pane changes, and those are most of its CPU time: 60 starts in this run, about 31 ms each. Lyrics that follow the song change the pane more often, and this song showed few or none.
-- The Spotify app uses less CPU when its window is hidden or behind another (0.5% in an earlier run).
+- What Rex adds is Rex with the pane open less Rex without it (657 MB and 1.25% of one core, against 549 MB and 0.13%). Other things in Rex can move it, so it is the roughest figure. Without it, Jukebox comes to 72 MB and 1.21%.
+- Jukebox starts a short program each time the pane changes, and those are most of its own CPU time: 60 starts in this run, about 31 ms each. Lyrics that follow the song change the pane more often, and this song showed few or none.
+- The Spotify app uses less CPU when its window is hidden or behind another (0.5% of one core in an earlier run).
+- The graphics processor isn't measured, for either.
 - One computer and one run of each: take the figures as a guide.
