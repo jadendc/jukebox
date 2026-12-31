@@ -56,7 +56,7 @@ The pictures are drawn from Jukebox's own screen output, with made-up music and 
 | Jukebox, with Soloist and Rex's drawing | 142 MB | 0.11% | 1.70% |
 | Spotify desktop app | 1,022 MB | 0.09% | 1.51% |
 
-Jukebox takes about a seventh of the memory and a little more CPU, both small on this 16-thread processor. [How this was measured](docs/guide.md#resource-use).
+Jukebox takes about a seventh of the memory and about the same CPU, both small on this 16-thread processor. [How this was measured](docs/guide.md#resource-use).
 
 The Spotify app remains the choice for [what third-party apps can't do](docs/guide.md#not-possible).
 
