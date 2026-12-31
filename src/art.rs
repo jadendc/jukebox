@@ -37,6 +37,9 @@ pub(crate) enum Icon {
     Queue,
     Devices,
     Volume,
+    /// Filled for what is liked, and else its outline.
+    Heart,
+    HeartOff,
 }
 
 /// A part of an icon, in a square that is 1 wide.
@@ -104,6 +107,21 @@ fn path(width: f32, points: &[(f32, f32)]) -> Vec<Shape> {
 }
 
 /// What an icon is made of, and what is cut out of that.
+/// A heart about the middle, `size` of its usual one.
+fn heart(size: f32) -> Vec<Shape> {
+    let at = |x: f32, y: f32| (size.mul_add(x, 0.5), size.mul_add(y, 0.51));
+    vec![
+        Shape::Disc(at(-0.11, -0.07), 0.125 * size),
+        Shape::Disc(at(0.11, -0.07), 0.125 * size),
+        Shape::Poly(vec![
+            at(-0.224, -0.02),
+            at(0.0, -0.1),
+            at(0.224, -0.02),
+            at(0.0, 0.23),
+        ]),
+    ]
+}
+
 fn shapes(icon: Icon) -> (Vec<Shape>, Vec<Shape>) {
     const W: f32 = 0.085;
     let mut cut = Vec::new();
@@ -119,6 +137,11 @@ fn shapes(icon: Icon) -> (Vec<Shape>, Vec<Shape>) {
                 (0.22, 0.76),
                 (0.22, 0.44),
             ])]
+        }
+        Icon::Heart => heart(1.0),
+        Icon::HeartOff => {
+            cut = heart(0.68);
+            heart(1.0)
         }
         Icon::Note => vec![
             Shape::Disc((0.39, 0.69), 0.11),
@@ -555,6 +578,8 @@ mod tests {
             Icon::Forward,
             Icon::Home,
             Icon::Note,
+            Icon::Heart,
+            Icon::HeartOff,
             Icon::Help,
             Icon::Gear,
             Icon::Shuffle,

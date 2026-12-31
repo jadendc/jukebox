@@ -2,6 +2,7 @@
 //! with icons and the progress under them. Elsewhere the bar is drawn in text, by `chrome.rs`.
 
 use super::{
+    cells,
     chrome::{clicked, print_to, progress_spans},
     player::{allowed, disallows, repeats},
     volume::Slider,
@@ -92,6 +93,8 @@ pub(super) const fn says(icon: Icon) -> &'static str {
         Icon::Queue => "que",
         Icon::Devices => "dev",
         Icon::Volume => "vol",
+        Icon::Heart => "♥",
+        Icon::HeartOff => "♡",
     }
 }
 
@@ -209,6 +212,28 @@ impl Spotify {
         }
     }
 
+    /// The heart and the menu after the names, each with its column, its label and its key. The
+    /// heart is a picture as wide as a button, on both rows of the names.
+    pub(super) fn deck_marks(&self, size: (u16, u16)) -> Vec<(u16, &'static str, &'static str)> {
+        let Some(playback) = &self.report.playback else {
+            return Vec::new();
+        };
+        let heart = self.liked();
+        let taken = heart.map_or(0, |_| BUTTON.0 + 1) + 2;
+        let Some(room) = Self::deck_text_end(size).checked_sub(TEXT + taken) else {
+            return Vec::new();
+        };
+        let longest = cells(&playback.title).max(cells(&playback.artist));
+        let mut x = TEXT + longest.min(room) + 1;
+        let mut marks = Vec::new();
+        if let Some(liked) = heart {
+            marks.push((x, if liked { " ♥  " } else { " ♡  " }, "f"));
+            x += BUTTON.0 + 1;
+        }
+        marks.push((x, "⋯", "."));
+        marks
+    }
+
     /// Draws the tall bar at the bottom of the pane.
     pub(super) fn draw_deck(&self, frame: &mut Frame) {
         let size = (frame.width, frame.height);
@@ -222,16 +247,33 @@ impl Spotify {
             draw_button(frame, (spot.x, y), &what, says(spot.icon));
         }
         let end = Self::deck_text_end(size);
-        let marks = self.bar_marks(size);
-        let accented = Style::plain().fg(super::accent());
-        for &(x, label, _) in &marks {
-            frame.print_styled(x, y, label, accented.clone());
+        let marks = self.deck_marks(size);
+        let (canvas, _, muted) = colors();
+        for &(x, label, key) in &marks {
+            if key != "f" {
+                frame.print_styled(x, y, label, Style::plain().fg(&muted));
+                continue;
+            }
+            let liked = label.contains('♥');
+            let icon = if liked { Icon::Heart } else { Icon::HeartOff };
+            let what = Button {
+                icon,
+                ink: if liked {
+                    super::accent()
+                } else {
+                    muted.clone()
+                },
+                ground: canvas.clone(),
+                disc: None,
+                dot: false,
+            };
+            draw_button(frame, (x, y), &what, says(icon));
         }
-        let title_end = marks.first().map_or(end, |mark| mark.0 - 1);
+        let names_end = marks.first().map_or(end, |mark| mark.0 - 1);
         let bold = Style::plain().bold();
-        print_to(frame, (TEXT, y), title_end, &playback.title, bold);
+        print_to(frame, (TEXT, y), names_end, &playback.title, bold);
         let dim = Style::plain().dim();
-        print_to(frame, (TEXT, y + 1), end, &playback.artist, dim);
+        print_to(frame, (TEXT, y + 1), names_end, &playback.artist, dim);
         if let Some(bar) = self.now_bar_progress(size) {
             let time = super::cells(&super::player::clock(playback.duration_ms));
             let from = bar.x.saturating_sub(time + 1);
@@ -302,8 +344,8 @@ impl Spotify {
                 None => {}
             }
         }
-        if line == 0 {
-            let marks = self.bar_marks(self.size);
+        if line < BUTTON.1 {
+            let marks = self.deck_marks(self.size);
             if let Some(key) = clicked(&marks, event.x) {
                 return self.player_key(key);
             }

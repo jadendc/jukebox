@@ -591,8 +591,7 @@ impl Spotify {
             return Vec::new();
         };
         if self.tall(size) {
-            let end = Self::deck_text_end(size);
-            return after(super::deck::TEXT, &playback.title, end, self.liked());
+            return self.deck_marks(size);
         }
         if !slim(size) {
             let end = self.bar_text_end(size, 0);
