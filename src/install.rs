@@ -29,7 +29,7 @@ const INIT: [(&str, &str); 1] = [(
 )];
 
 /// The same for `block.lua`.
-const BLOCK: [(&str, &str); 13] = [
+const BLOCK: [(&str, &str); 12] = [
     // What the background processes write shows at the next tick, up to a second later. So after
     // an event that started one, look a few times sooner: as ticks, which also ask for what the
     // answer brings, such as covers. A poll is only sent when it is due, so no request is added.
@@ -68,11 +68,6 @@ const BLOCK: [(&str, &str); 13] = [
     (
         "  block.cache.ops = replies[#replies - 1].ops or {}\n",
         "  block.cache.ops = replies[#replies - 1].ops or {}\n  note_wake(block, request, stamp)\n",
-    ),
-    // Rex calls the mouse moving with a button held `move`, which rexkit-block drops.
-    (
-        "  local kind = MOUSE_KINDS[ev.kind]\n",
-        "  local kind = MOUSE_KINDS[ev.kind]\n  if ev.kind == \"move\" and ev.button then kind = \"drag\" end\n",
     ),
     (
         "  for _, call in ipairs(replies[#replies].calls or {}) do\n",
