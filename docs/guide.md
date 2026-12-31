@@ -291,19 +291,33 @@ Login tokens are in `tokens.json`, in `%APPDATA%\rexkit-jukebox` on Windows and 
 
 ## Resource use
 
-Measured on 31 December 2026 on Windows 10, with a Ryzen 7 9800X3D (8 cores, 16 threads). Each figure is the average over 5 minutes of one song playing. Jukebox was measured again later than the Spotify app, on another song. For Jukebox, its pane showed in Rex. For the Spotify app, the Jukebox pane was closed and the app's window was in front. Memory is private memory, summed over the processes. CPU is worked out from the cycles that each process used. "Of one core" is that share of a single core; "Task Manager" divides it by the 16 threads, which is the scale Task Manager uses (worked out, not read from it).
+Measured on 31 December 2026 on Windows 10, with a Ryzen 7 9800X3D (8 cores, 16 threads). Each figure is the median of three runs of 100 seconds, each started with the song rewound, with the app's window in front, on its Home page with the panel of what is playing open, and no keyboard or mouse input. Without lyrics the song was "20200229 2" by Mac DeMarco; with lyrics, "PPP" by Beach House.
 
-| While playing | Memory | CPU, Task Manager | CPU, of one core |
+Memory is the private working set, which Task Manager shows as "Memory", summed over the processes. CPU is worked out from the cycles that each process used. "Of one core" is that share of a single core; "Task Manager" divides it by the 16 threads, which is the scale Task Manager uses (worked out, not read from it).
+
+| Without lyrics | Memory | CPU, Task Manager | CPU, of one core |
 | --- | --- | --- | --- |
-| Jukebox | 3.1 MB | 0.02% | 0.25% |
-| Soloist, the audio player | 64.6 MB | 0.03% | 0.52% |
-| RexKit's picture helper (for covers) | 2.4 MB | under 0.01% | 0.01% |
-| Added to Rex to draw the pane | about 72 MB | about 0.06% | about 0.92% |
-| **Jukebox in all** | **142 MB** | **0.11%** | **1.70%** |
-| **Spotify desktop app** (8 processes) | **1,022 MB** | **0.09%** | **1.51%** |
+| Jukebox | 1.9 MB | 0.02% | 0.26% |
+| Soloist, the audio player | 51.1 MB | 0.03% | 0.48% |
+| RexKit's picture helper (for covers) | 2.8 MB | under 0.01% | 0.01% |
+| Added to Rex to draw the pane | about 38 MB | about 0.06% | about 0.98% |
+| **Jukebox in all, Rex already open** | **94 MB** | **0.11%** | **1.73%** |
+| Jukebox, counting all of Rex | 221 MB | 0.13% | 2.01% |
+| **Spotify desktop app** | **650 MB** | **0.11%** | **1.76%** |
 
-- What Rex adds is Rex with the pane open less Rex without it (591 MB and 1.22% of one core, against 519 MB and 0.30%). Other things in Rex can move it, so it is the roughest figure: an earlier run gave 109 MB and 1.12%. Without it, Jukebox comes to 70 MB and 0.78%.
-- Jukebox starts a short program each time the pane changes, and those are most of its own CPU time: 60 starts in this run. Lyrics that follow the song change the pane more often, and this song showed few or none.
-- The Spotify app uses less CPU when its window is hidden or behind another (0.5% of one core in an earlier run).
+| With lyrics | Memory | CPU, Task Manager | CPU, of one core |
+| --- | --- | --- | --- |
+| Jukebox | 2.2 MB | 0.02% | 0.32% |
+| Soloist, the audio player | 56.7 MB | 0.03% | 0.50% |
+| RexKit's picture helper (for covers) | 3.5 MB | under 0.01% | 0.03% |
+| Added to Rex to draw the pane | about 45 MB | about 0.06% | about 1.01% |
+| **Jukebox in all, Rex already open** | **107 MB** | **0.12%** | **1.85%** |
+| Jukebox, counting all of Rex | 236 MB | 0.13% | 2.12% |
+| **Spotify desktop app** | **651 MB** | **0.16%** | **2.52%** |
+
+- With the pane closed, Soloist alone used 54 MB without lyrics and 58 MB with them, and about 0.5% of one core.
+- What Rex adds is Rex with the pane open less Rex with it closed (166 MB against 128 MB without lyrics, 174 MB against 128 MB with them). It is a difference of two measurements, so it is the roughest figure.
+- Counting committed memory instead, which includes memory that is not in RAM, Jukebox used 121 MB and 138 MB, and the Spotify app about 760 MB.
+- Jukebox starts a short program each time the pane changes, and those are much of its own CPU time.
 - The graphics processor isn't measured, for either.
-- One computer and one run of each: take the figures as a guide.
+- One computer in one sitting: take the figures as a guide.
