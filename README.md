@@ -4,28 +4,38 @@
 ![Line coverage: at least 90%](https://img.shields.io/badge/line%20coverage-%E2%89%A590%25-brightgreen)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Jukebox is a Spotify client for [Rex](https://www.superlogical.com/rex): a block that plays, searches and manages your music from a terminal pane.
+Jukebox is a Spotify client in a terminal pane: play, search and manage your music without leaving your terminal.
 
-**Jukebox is not meant to replace Spotify.** It is a terminal-focused alternative. It is not made or endorsed by Spotify. All music, podcasts, audiobooks, covers and information about them come from Spotify.
+![Jukebox in a Rex pane, in use](docs/media/demo.gif)
 
-It plays no sound itself. A device does, such as the Spotify app, a tab with [the web player](https://open.spotify.com), a phone, a speaker, or Spotify Soloist on this computer.
+**Jukebox is not meant to replace Spotify.** It is a terminal-focused alternative, and it is not made or endorsed by Spotify. All music, podcasts, audiobooks, covers and information about them come from Spotify. Jukebox plays no sound itself: the Spotify app, a phone, a speaker or another device does.
 
-## Requirements
+<p>
+  <img src="docs/media/now-playing.png" width="32%" alt="The player, with the song that plays and its cover">
+  <img src="docs/media/library.png" width="32%" alt="The library, with playlists, albums and artists">
+  <img src="docs/media/search.png" width="32%" alt="Search results">
+</p>
+
+The pictures are drawn from Jukebox's own screen output, with made-up music and playlists.
+
+## Rex and RexKit
+
+[Superlogical Rex](https://www.superlogical.com/rex) is a new terminal, with sessions that keep running and can be reached from other devices. A block is a pane in Rex that isn't a terminal, and Jukebox is one.
+
+[RexKit](https://github.com/ZBGC/rexkit) is a framework for Rex blocks, made by the community, not by Superlogical. Jukebox is written in Rust with its `rexkit-block` crate, and uses its Lua kit to show covers as real pictures (experimental).
+
+## You need
 
 - Spotify Premium.
-- Your own Spotify developer app (below).
+- Your own Spotify developer app.
 - Rex 1.1.0-preview.4 or later, on macOS, Linux or Windows.
-- Rust 1.88 or later, to build. On Linux also the OpenSSL development files and `pkg-config`.
+- Rust 1.88 or later. On Linux also the OpenSSL development files and `pkg-config`.
 
-## Set up
-
-Create the Spotify app:
+## Quick start
 
 1. In [Spotify's dashboard](https://developer.spotify.com/dashboard), create an app for the **Web API**.
 2. Add the redirect URI `http://127.0.0.1:8888/callback`, exactly so.
-3. Copy its **Client ID**. Jukebox doesn't use the client secret.
-
-Then, in a terminal. The commands are the same on macOS, Linux and Windows:
+3. Copy its **Client ID** (not the client secret), then run:
 
 ```bash
 cargo install --git https://github.com/jadendc/jukebox
@@ -33,237 +43,10 @@ rexkit-jukebox setup
 rex block new dev.rexkit.jukebox.player
 ```
 
-`setup` asks for the Client ID, logs you in, installs the block, reloads Rex and offers to set up Soloist (enter skips it). `rexkit-jukebox login CLIENT_ID` and `rexkit-jukebox install` do those steps alone.
+`setup` asks for the Client ID, logs you in and installs the block.
 
-Logging in opens your browser and waits up to 5 minutes for the answer, on port 8888.
+## More
 
-`rexkit-jukebox doctor` says what is set up (login, Soloist and its key, Rex) and what to do about the rest. It also lists the latest requests that Spotify limited; until such a wait ends, Jukebox doesn't ask the same thing again, though it still sends what you press. It prints no secrets. A new pane starts with a short tour; `esc` skips it.
-
-While nothing plays, the player offers to resume the last song, pick a device or open Liked Songs: choose with up, down and `enter`, or click.
-
-### Update
-
-Get the new code, then:
-
-```bash
-cargo install --git https://github.com/jadendc/jukebox
-rexkit-jukebox install
-rex config reload
-```
-
-Run `rexkit-jukebox install` after every update, because it writes the block's files for Rex. If you logged in before Jukebox could upload playlist covers, also run `rexkit-jukebox login CLIENT_ID` again.
-
-## Keys
-
-`?` shows the keys in the block.
-
-Tabs on top lead to what is playing (Now), search, your library and the queue. Click one, or press its key; `tab` and `shift+tab` go along them, also from the search box.
-
-On any screen, `<` goes back to the screen seen before and `>` forward again, as in a browser (the last 8 each way; while you type, they are text). This is apart from `esc`, which goes up from where you are. A pane opened again starts on the last screen (not the settings); "Reopen last screen" in the settings turns that off.
-
-### Player
-
-| Key | What it does |
-| --- | --- |
-| `space` | Play or pause |
-| `n`, `p` | Next, previous |
-| left, right | Seek 10 seconds, or 15 in episodes and chapters |
-| up, down, `+`, `-` | Volume, on devices that allow it |
-| `s`, `x` | Shuffle, repeat |
-| `/` | Search |
-| `b` | Your library |
-| `q` | The queue: what plays next |
-| `d` | Devices: choose where it plays |
-| `a`, `t` | Album, first artist of the song |
-| `f` | Save the song, or remove it from your library |
-| `i` | Add the song to a playlist |
-| `o` | Open in the Spotify app, or on the web |
-| `y` | Copy the link |
-| `Y` | Copy "Artist - Song" and the link |
-| `z` | Sleep timer: off, 15, 30, 45, 60 minutes, end of the song, end of the album |
-| `0` to `9` | Seek to 0% to 90% of the song. Also in lists and on pages, but not while typing or in the settings |
-| `U` | Back to what played before, at the spot where you left it (also in the actions menu) |
-| `l` | Lyrics, over any screen |
-| `h` | History |
-| `u` | Back to the playlist, album or Liked Songs that plays, scrolled as you left it, or else at the song (also `‹ Back to …` above the queue) |
-| `,` | Settings |
-| `g`, `w` | About the song, about the artist |
-| `r` | Refresh |
-
-You can also click the buttons (lyrics among them), shuffle and repeat, the progress bar and the device's name. On the progress bar, here and in the bar, you can also drag: the song moves once, where you let go.
-
-On the volume slider, `♪ ━━━━━●───── − 60% +`, click or drag to set the volume and turn the wheel over it to step by 5%, as the keys do. A narrow pane shows only the number, and a device without a volume shows neither.
-
-### Lists
-
-| Key | What it does |
-| --- | --- |
-| `enter` | Play a song, or open a playlist, album, artist and so on |
-| `esc` | Go back |
-| up, down, `j`, `k`, PgUp, PgDn, Home, End | Move |
-| `p` | Play the row |
-| `e` | Add the song or episode to the queue |
-| `f` | Save or remove. For an artist or playlist, follow or unfollow (press twice). Unfollowing your own playlist deletes it |
-| `i` | Add the song or episode to a playlist |
-| `a`, `t` | Album, first artist of the row |
-| `o`, `y` | Open in Spotify, copy the link |
-| `s`, `S` | Sort by title, artist, time, year or date added; reverse |
-| `space`, click at the left of a row | Pick songs: then `e` queues them (up to 20), `i` adds them to a playlist (up to 100), `esc` lets them go |
-| `v` | Filter: `enter` keeps it, `esc` clears it |
-| `/` | New search |
-| left, right | Type of search result |
-| left, right | In your library: all, playlists, albums, artists |
-| up | From the top of your library: recently played |
-| `'` and a letter | Jump to the next row that starts with it |
-| `c`, `m` | In your library: new playlist, edit playlist. `m` also edits the open playlist |
-| `x` | In a playlist: remove the song (press twice). Every copy of it goes |
-| `[`, `]` | In a playlist: move the song up or down, when it isn't sorted or filtered |
-| `z` | Sleep timer |
-| `r` | Try again, when a list failed to load (or click the message) |
-| `P` | In your library: pin the playlist to the top, or unpin it |
-| down, `x` | On the empty Search screen: go to the recent searches, forget the selected one |
-
-`n` and the other playback keys work in the player, not in lists, where `space` picks songs. Go back with `esc` to use them.
-
-Pressing the same again while it is under way, or within two seconds, does nothing: a burst of clicks starts a song once. A different song picked meanwhile wins.
-
-While something plays or is paused, a bar at the bottom of every view shows it: on the left the cover, title (with `♥` when saved), artist and, for Soloist, the quality; in the middle shuffle, previous, play or pause, next and repeat over the progress bar; on the right lyrics, queue, devices and the volume slider. All of it can be clicked. A narrower pane drops the words on the right first, then shuffle and repeat. The row that plays, and the playlist or album that plays, is marked `▸`. In a pane narrower than 60 columns or shorter than 14 rows the bar is one row, and one shorter than 8 rows has none. `?` (help) and `⚙` (settings) are at the top right of every screen, or `help` and `settings` in words with plain symbols.
-
-Beside the volume number, `−` and `+` move it by the volume step set in the settings (down to 1%; a drag on the bar can't go below 5%), and a click on `♪` mutes, then brings the level back. A click on the time after the progress bar shows the time left, and another the length.
-
-Unfollowing a playlist of your own is how Spotify deletes it.
-
-## Features
-
-- Liked songs have a `♥` in lists. From 60 columns, lists have column names: a click sorts, the next reverses, the third goes back. From 100 columns, lists that know it show the date added.
-- Albums show their year, song count and total time. A song's page lists more by its artist.
-- Your top artists over 4 weeks, 6 months or a year (`tab`, left, right or a click).
-- New releases of the artists you follow. Spotify has no list of them, so opening it asks each artist: at most 25 artists (about 60 requests) and once a day; the others come first the next time.
-- Search for songs, albums, artists, playlists, podcasts, episodes and audiobooks.
-- Results show as you type, from three letters, with the closest match on top. Paste a Spotify link or URI into the search to open it (a song opens its page; nothing starts to play).
-- A History tab (`h`): the songs played last, as Spotify keeps them, which leaves out those skipped early and shows each once.
-- Your library: liked songs, saved albums, followed artists, recently played, top songs and artists, saved episodes, podcasts, audiobooks and playlists. More rows load as you reach the bottom. Sort and filter cover up to the first 500, and in Liked Songs up to the first 2,000.
-- The chips above your library ([Playlists] [Albums] [Artists]) show one type. `s` in the library sorts by name, owner or recently played, and it stays sorted so. The playlists, albums and artists played last are on a line above it: click one, or press up from the top row.
-- Playlists: make one (private), add, remove and move songs, and change the name, description, public or private, and cover.
-- An open playlist starts with its cover, name, song count and total time (once every row is loaded), and buttons to play or shuffle it.
-- Pinned playlists (`P`, or "Pin to the top" in the actions menu) stay above the others in your library, marked `*`. One further down than the rows loaded so far moves up once it loads.
-- The empty Search screen lists your last ten searches: click one or choose it with down and `enter`. They are kept on this computer only; the settings clear them or turn them off.
-- The queue, and a choice of device. A tall player also lists the songs around the one that plays (`▸`): those of the playlist, album or Liked Songs, in its own order and numbered. Scroll with the wheel or `j` and `k`; it returns when the song changes, or at once with `jump to now` beside the heading or the `Home` key. Click a song to play it, or the heading to open the queue. A line marks where the list ends, when its last song shows. With shuffle on, the songs before stay in the list's order under "Earlier in …", and what follows is the queue, under "Up next · shuffled"; without a playlist or album, only the queue shows. A song picked from the queue, there or in its list, plays at once: within the playlist or album if that has it, and else followed by the songs listed after it.
-- A song from a playlist or album plays within it, and a liked one within Liked Songs. Recently played, top songs, and episodes go on with the next 50 of their list; under the player the whole list shows around the song, and a click there sends the 50 from it.
-- Episodes go on from where you left them.
-- A sleep timer that pauses the music after some minutes, or at the end of the song or the album (the run of songs from it). With "Fade out on sleep" on, the volume goes down first and comes back once paused.
-- What a key did is said in a few words, dots move while something loads, and when Spotify can't be reached the pane says how old what it shows is; `r` or a click tries again.
-
-In the edit form, `tab`, up and down move between fields, `space` changes public or private, `enter` saves and `esc` cancels. A cover is the full path of a JPEG file (`~` and quotes are fine), up to 192 KB. A description can't be emptied here. Opened from your library, the form doesn't know the description or who sees the playlist, and keeps them unless you set them.
-
-## Actions
-
-`♥`/`♡` after the title of the song likes it or takes that back. `⋯` (there, on the selected row, the key `.` or the right button) opens a menu of what can be done: play, like or follow, add to the queue or a playlist, go to the album or artist, open in Spotify, copy the link or the cover, or take it out of the playlist. A click on the album's name opens it, and one on the cover shows it large, to copy or open.
-
-## Long lists
-
-The screens of the tabs (Now, Search, Library, Queue, History) have the tabs on top. Every other screen, such as an album, a playlist, Devices, the settings or the help, has `‹ back` at the top left, its title beside it and its keys below; `esc` does the same.
-
-Lists load 50 rows at a time as you scroll, and so does the playlist under the player (up to 500 rows past what plays). Spotify only tells the next few of the queue, so with shuffle off the queue list goes on with the playlist or album that plays, under a line that says those are not queued. How far back the history goes is up to Spotify.
-
-## Explicit songs
-
-"Hide explicit songs" in the settings (off at first) leaves explicit songs and episodes out of every list, and skips one that Spotify starts by itself, pausing after several in a row. It only works while Jukebox is open, and a second or two may be heard, up to ten if the song was started elsewhere. Spotify's own explicit filter, in its app, is the reliable block.
-
-## About a song or an artist
-
-Click the title or an artist's name, in the player or in the bar, or press `g` and `w`. `‹ back` or `esc` goes back to exactly where you were, `tab` picks a link, `enter` follows it, `y` copies its address, `o` opens the page in the Spotify app and `a` the article. Web addresses open in the browser, through `rex open` where it works.
-
-A song has its credits, album, release date, track number, length and whether it is explicit. An artist has a photo, type, origin, years, members, genres, a biography and a link to the full one on Spotify. What can't be told says so.
-
-Spotify has no credits or biography. With MusicBrainz and Wikipedia turned on in the settings, opening a page asks them, and only then:
-
-- [MusicBrainz](https://musicbrainz.org): for a song, its ISRC, and if that finds nothing its title and first artist; for an artist, the address of their Spotify page. One request at a time and at most one a second; while it is busy the page says so and, as long as it is open, asks up to three times more, each after longer; `r` or `try again` asks at once.
-- [Wikidata](https://www.wikidata.org) and [Wikipedia](https://en.wikipedia.org) (text under CC BY-SA): the entry and English article that MusicBrainz links to, never one found by name.
-
-They get the name and version of this app, and nothing about you or your account. The last 30 pages are kept in `info.json`.
-
-## Settings
-
-Press `,`, or click `⚙` at the top right. The sections have a tab each: click one, or press `tab` and `shift+tab`. Up and down choose, `enter` or left and right change (a right click goes the other way), `esc` goes back. A change applies at once.
-
-- **Looks**: theme (the usual colors, Spotify, Nord, Dracula, Gruvbox or a light paper one; all but the first paint the whole pane), accent color (presets, or six hex digits), color from cover (the accent follows the cover of what plays, kept readable on the background), terminal colors (none of Jukebox's own, but for the covers), high contrast (white on black, no dim text), plain ASCII symbols, words on the transport buttons, compact rows without covers, bigger click targets (room between rows, and a click beside or below a button counts), pictures.
-- **Playing**: volume step, hide explicit songs, Spotify app or Soloist, Soloist loudness, sleep timer.
-- **Lyrics**: how they look (see [Lyrics](#lyrics)).
-- **Online**: MusicBrainz, Wikipedia and lyrics, each off until you turn it on, and each saying what it sends. While one is off, nothing is sent to it.
-- **More**: recent searches, low power mode (asks Spotify less often and shows no small covers), a notification of the computer's when the song changes (off at first; Linux needs `notify-send`), the song as the pane's title, and restoring the defaults, which takes two presses. It doesn't log out.
-
-They are kept in `settings.json`, which `pictures`, `lyrics`, `player` and `normalize` also write. Where Soloist is stays apart. Font size and screen readers are up to your terminal. Soloist has no setting for audio quality: choose it in a Spotify app, under the device's quality settings ([how](https://support.spotify.com/us/article/lossless-audio-quality/)). The player shows the quality that Soloist reports.
-
-## Covers
-
-In a pane 80 columns or wider, the cover is beside the player. In a pane 60 columns or wider, the bar under a list has a small one, and where there is room for several, each row of a list and of "Up next" is two lines beside its cover: the title, then the artist, album and year. Shorter and narrower panes keep rows of one line, without covers.
-
-In a small pane the player has no bar under it, and where the songs around the current one don't fit, a line names the next: `Next: …`. Below 9 rows or 28 columns it is a mini player without tabs: the title, the buttons and the progress bar. In a pane of one or two rows that is all that shows, whatever the view, and keys that would open another view do nothing there.
-
-Small covers are Spotify's smallest pictures, downloaded only for the rows on screen. The newest 200 are kept in `thumbs` in the folder below. Until one arrives, a dim square holds its place. Rows without a picture of Spotify's own, such as playlists with a mosaic of covers, keep the square.
-
-- It can be Spotify's own picture. This is **experimental**: Rex's Lua has no public way to show pictures, so `install` adds [RexKit](https://github.com/ZBGC/rexkit)'s Lua kit for it.
-- **macOS and Linux** need Perl for that. **Windows** needs a `rexkit` program that has picture support; released versions up to 0.2.11 don't yet.
-- Where it isn't possible, the cover is drawn with colored characters. `rexkit-jukebox pictures off` draws it that way; `pictures on` goes back.
-
-## Play on this computer with Soloist
-
-[Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist) is Spotify's own player without a window, for Linux, Apple Silicon Macs and x86_64 Windows. Download it, then:
-
-```bash
-rexkit-jukebox setup soloist PATH_TO_SOLOIST
-```
-
-It has Soloist ask for your Soloist API key, which Jukebox never sees, and chooses Soloist to play. `rexkit-jukebox soloist PATH` and `player soloist` do the last two alone.
-
-Or choose it for one pane: `rex block new dev.rexkit.jukebox.player '{"player":"soloist"}'`. `rexkit-jukebox player app` goes back.
-
-With Soloist set up, the devices (`d`) also have a row to play with it, and one to go back to the Spotify app.
-
-With Soloist chosen, playing starts it if it isn't running, and plays on this computer, as a device named Rex. The first time, you may have to pick Rex once in a Spotify app. A Soloist that Jukebox started is stopped after 10 minutes without music.
-
-`rexkit-jukebox normalize off|quiet|normal|loud|auto` sets its volume normalization, from the next time Jukebox starts it.
-
-## Lyrics
-
-`l`, or `lyrics` in the player and the bar, opens and closes the lyrics on every screen. They take room of their own, and the bar stays. `esc` or their `‹ back` closes them; the wheel over them scrolls words that have no times.
-
-"Shown as" in the settings chooses between:
-
-- **side panel** (at first): at the right, while you go on browsing. A pane narrower than the panel and 44 columns more shows them full.
-- **full**: everything above the bar. Up, down, PgUp and PgDn scroll, `space` plays or pauses.
-- **bottom strip**: a few lines above the bar.
-
-The settings also have large half-block letters (only for plain Latin letters, digits and punctuation; other lines stay normal), bold, italic where your terminal shows it, alignment, line spacing, the lines of the strip, the width of the panel, the colors of the current line, the other lines and the background, and opacity. The font is Rex's own, and nothing shows through: opacity only fades the colors toward the background, or toward black where none is chosen. With "Plain symbols" on, letters are not enlarged.
-
-Lyrics are off. They come from [LRCLIB](https://lrclib.net), not from Spotify, and LRCLIB gets the title, artist, album and length of each song whose lyrics you look at. **Spotify's [Developer Policy](https://developer.spotify.com/personal/documentation/policy) (III.5) doesn't allow lyrics from another service, so Spotify may end your app's access.** To turn them on anyway: the settings, or `rexkit-jukebox lyrics on`.
-
-## Sharing what plays
-
-Off until you turn it on, under settings, Sharing. You choose whether the album, cover, time left and a link go along, and whether a paused song still counts.
-
-- **Discord status.** It reads "Listening to" and the song's title, then the artist and "via Jukebox in Rex". Discord still wants an application for it, so make one of your own at <https://discord.com/developers/applications>, copy its application ID and run `rexkit-jukebox discord <ID>`. Discord has to be running on the same computer, and not as administrator.
-- **Now-playing files.** `nowplaying.txt` (`artist - title`) and `nowplaying.json` in Jukebox's folder, for stream overlays, status bars and scripts.
-
-One background process does both. It ends when sharing is turned off, or after ten minutes with nothing playing.
-
-## Not possible
-
-Spotify doesn't offer these to third-party apps, so Jukebox doesn't have them:
-
-- DJ, and AI or prompted playlists.
-- The home feed, made-for-you mixes, daylist, radio and Jam.
-- Friend activity and playlist folders.
-- The autoplay switch, smart shuffle, crossfade, equalizer and playback speed.
-- Video and canvas.
-- Offline listening.
-- Spotify's own lyrics.
-
-## How often it asks Spotify
-
-While a pane is open, it asks what is playing every 10 seconds or at the end of the song, every 30 seconds when paused, and every minute when there is nothing. While Soloist plays on this computer, a background process listens to Soloist instead. For that, Jukebox starts Soloist with a local socket that has no password and is reachable from this computer only.
-
-## What it saves
-
-Login tokens are in `tokens.json`, in `%APPDATA%\rexkit-jukebox` on Windows and `~/.config/rexkit-jukebox` elsewhere. Settings and the last thing shown are kept there too. Anyone who can read the tokens can control your playback. `rexkit-jukebox logout` deletes the login and what was saved about your account; settings stay. Spotify ends a login after 6 months; then log in again.
+- [Guide](docs/guide.md): keys, features, settings, covers, Soloist, lyrics, updating and what is saved.
+- [Contributing](CONTRIBUTING.md)
+- [MIT license](LICENSE)
