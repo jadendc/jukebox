@@ -129,7 +129,11 @@ Pressing the same again while it is under way, or within two seconds, does nothi
 
 ## Screens and the bar
 
-The default look is the Spotify layout with the Spotify theme. It puts the library, the view and what is playing on separate dark panels, with a bar over them: `‹` `›`, Home, what is playing, the search box, `?` and `⚙`. Home shows rows of covers, with chips to show one kind; albums and playlists are headed by a large cover beside their name; queue and recently played sit at the top of the Now page. As the pane narrows, the panel at the right goes first, then the library shrinks to its covers. What follows about tabs on top is of the Classic and Compact layouts, and of themes that paint no panels.
+The default look is the Spotify layout with the Spotify theme. It puts the library, the view and what is playing on separate dark panels, with a bar over them: `‹` `›`, Home, what is playing, the search box, `?` and `⚙`. Home shows rows of covers, with chips to show one kind; albums and playlists are headed by a large cover beside their name; queue and recently played sit at the top of the Now page.
+
+In a pane of at least 116 columns and 24 rows that shows pictures, both bars are taller: the buttons are round, with drawn icons (on the bottom bar also for lyrics, queue and devices), the cover is larger, and a button Spotify doesn't allow just then is greyed. Smaller panes, and "Words for buttons" or plain symbols, keep the bars in characters. An artist's or song's page has its name in large letters, drawn with a bold font of your system.
+
+As the pane narrows, the panel at the right goes first, then the library shrinks to its covers. What follows about tabs on top is of the Classic and Compact layouts, and of themes that paint no panels.
 
 Tabs on top lead to what is playing (Now), search, your library and the queue. Click one, or press its key; `tab` and `shift+tab` go along them, also from the search box.
 

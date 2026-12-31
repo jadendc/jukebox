@@ -412,6 +412,8 @@ impl Spotify {
         };
         if size.1 < BAR_AT_ALL || self.has_no_bar(size) {
             0
+        } else if self.tall(size) {
+            super::deck::ROWS
         } else if slim(size) {
             2
         } else {
@@ -487,6 +489,15 @@ impl Spotify {
             return None;
         }
         let time = cells(&clock(playback.duration_ms));
+        if self.tall((pane, height)) {
+            // Under the buttons, and longer.
+            let cells = (pane / 3).min(48);
+            return Some(Bar {
+                x: pane.saturating_sub(2 * time + cells + 2) / 2 + time + 1,
+                y: height - rows + 4,
+                cells,
+            });
+        }
         let around = 2 * (BAR_TEXT + BAR_NAMES + 1) + 2 * time + 2;
         let cells = (pane / 4).min(30).min(pane.saturating_sub(around)).max(5);
         Some(Bar {
@@ -550,6 +561,9 @@ impl Spotify {
 
     /// The volume slider of the bar.
     pub(super) fn bar_slider(&self, size: (u16, u16)) -> Option<Slider> {
+        if self.tall(size) && self.bar_rows(size) > 0 {
+            return self.deck_slider(size);
+        }
         self.bar_right(size).1
     }
 
@@ -571,11 +585,15 @@ impl Spotify {
 
     /// The heart and the menu's button in the bar, after the title, or after the artist on the one
     /// line of a narrow pane.
-    fn bar_marks(&self, size: (u16, u16)) -> Vec<(u16, &'static str, &'static str)> {
+    pub(super) fn bar_marks(&self, size: (u16, u16)) -> Vec<(u16, &'static str, &'static str)> {
         let pane = size.0;
         let Some(playback) = &self.report.playback else {
             return Vec::new();
         };
+        if self.tall(size) {
+            let end = Self::deck_text_end(size);
+            return after(super::deck::TEXT, &playback.title, end, self.liked());
+        }
         if !slim(size) {
             let end = self.bar_text_end(size, 0);
             return after(BAR_TEXT, &playback.title, end, self.liked());
@@ -607,6 +625,9 @@ impl Spotify {
         let Some(playback) = self.report.playback.as_ref().filter(|_| rows > 0) else {
             return;
         };
+        if self.tall(size) {
+            return self.draw_deck(frame);
+        }
         let dim = Style::plain().dim();
         let bold = Style::plain().bold();
         let y = frame.height - rows + 1;
@@ -697,6 +718,10 @@ impl Spotify {
         }
         self.screen.help = false;
         self.screen.menu = None;
+        if self.tall(self.size) {
+            self.click_deck(event, event.y - top);
+            return true;
+        }
         let pane = self.size.0;
         let narrow = slim(self.size);
         if event.y == top + 2 && self.device_strip(pane).is_some() {

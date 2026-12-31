@@ -144,6 +144,20 @@ local function draw_ops(frame, ops, block)
           hold(op, skip)
         end
       end
+      -- A button or a large name. Where it has clear parts, the color named shows through them,
+      -- or the fade where there is one.
+      local high, broad, under, art = first:match("^\1art (%d+) (%d+) (%S+) (.+)$")
+      if art then
+        local fade = behind(op.x)
+        local place = { x = op.x, y = op.y, width = tonumber(broad), height = tonumber(high) }
+        if under ~= "-" then
+          place.back = function(y) return fade and fade(y) or under end
+        end
+        if show_thumb(block, frame, art, place) then
+          skip = tonumber(high)
+          hold(op, skip)
+        end
+      end
       local rows, width, height, key, path = first:match("^\1cover (%d+) (%d+) (%d+) (%S+) (.+)$")
       local at = path and { x = op.x, y = op.y, width = tonumber(width), height = tonumber(height) }
       if at then at.back = behind(op.x) end

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The Spotify layout looks and reflows more like Spotify's desktop app: dark panels, a top bar, Home with cover cards, headers for albums, playlists and artists, cards in the panel of what is playing, and lyrics on the cover's color.
+- Roomy panes that show pictures have taller bars with round, drawn buttons and a larger cover, and artist and song pages have their name in large letters.
 - The Spotify theme is now the default. A theme you chose is kept, and the earlier default is called `amber`.
 - "Show all" on Home lists every loaded top artist and song.
 - The queue says when nothing is queued.

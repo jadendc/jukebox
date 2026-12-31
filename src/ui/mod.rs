@@ -11,6 +11,7 @@ mod big;
 mod browse_tests;
 mod chrome;
 mod columns;
+mod deck;
 mod edges;
 mod edit;
 mod extras;

@@ -4,9 +4,11 @@
 use super::{
     cells,
     chrome::{accent_fill, clicked, quiet_fill},
+    deck::{self, BUTTON},
     travel::Move,
     Spotify, View,
 };
+use crate::art::{Button, Icon};
 use rexkit_block::{Frame, KeyEvent, MouseEvent, MouseKind, Style};
 
 /// A shorter pane keeps the row for its view.
@@ -29,10 +31,29 @@ enum Act {
     Settings,
 }
 
+/// The rows of the tall bar.
+const TALL: u16 = BUTTON.1;
+
+/// The label of a button: of a tall one, as wide as its picture.
+fn label(short: &'static str, tall: bool) -> &'static str {
+    match short {
+        " ‹ " if tall => "  ‹   ",
+        " › " if tall => "  ›   ",
+        " ⌂ " if tall => "  ⌂   ",
+        " ♪ " if tall => "  ♪   ",
+        " ? " if tall => "  ?   ",
+        " ⚙ " if tall => "  ⚙   ",
+        _ => short,
+    }
+}
+
 /// What is on the bar of a pane this wide, each with its column and label. `library` where the
 /// sidebar doesn't show.
-fn places(width: u16, library: bool) -> Vec<(u16, String, Act)> {
-    let mut left = vec![(" ‹ ", Act::Back), (" › ", Act::Forward)];
+fn places(width: u16, library: bool, tall: bool) -> Vec<(u16, String, Act)> {
+    let mut left = vec![
+        (label(" ‹ ", tall), Act::Back),
+        (label(" › ", tall), Act::Forward),
+    ];
     if library {
         left.push((" Library ", Act::Library));
     }
@@ -42,13 +63,17 @@ fn places(width: u16, library: bool) -> Vec<(u16, String, Act)> {
         all.push((x, label.to_owned(), act));
         x += cells(label);
     }
-    let right = width.saturating_sub(8);
-    all.push((right + 1, " ? ".to_owned(), Act::Help));
-    all.push((right + 4, " ⚙ ".to_owned(), Act::Settings));
+    let (help, settings) = (label(" ? ", tall), label(" ⚙ ", tall));
+    let right = width.saturating_sub(cells(help) + cells(settings) + 2);
+    all.push((right + 1, help.to_owned(), Act::Help));
+    all.push((right + 1 + cells(help), settings.to_owned(), Act::Settings));
 
     // Home and the box, in the middle of the pane where there is room.
     let says = if width < NARROW { SHORT } else { SAYS };
-    let buttons = [(" ⌂ ", Act::Home), (" ♪ ", Act::Now)];
+    let buttons = [
+        (label(" ⌂ ", tall), Act::Home),
+        (label(" ♪ ", tall), Act::Now),
+    ];
     let before: u16 = buttons.iter().map(|one| cells(one.0) + 1).sum();
     let room = right.saturating_sub(x + 2 + before);
     let search = (width / 3).clamp(cells(says) + 1, WIDEST).min(room);
@@ -75,7 +100,11 @@ impl Spotify {
             && self.screen.tour.is_none()
             && !self.is_mini(size)
             && size.1 >= LEAST_HEIGHT;
-        u16::from(shows)
+        match (shows, self.tall(size)) {
+            (false, _) => 0,
+            (true, false) => 1,
+            (true, true) => TALL,
+        }
     }
 
     /// Whether the bar shows, in place of the tabs of each screen.
@@ -87,23 +116,67 @@ impl Spotify {
         let library = self.side_width() == 0;
         let home = self.screen.view == View::Home;
         let now = self.screen.view == View::Player;
-        for (x, label, act) in places(frame.width, library) {
+        let tall = self.tall(self.size);
+        let (canvas, text, muted) = deck::colors();
+        let button = crate::settings::get().palette().button;
+        for (x, label, act) in places(frame.width, library, tall) {
+            let on = matches!(act, Act::Home if home) || matches!(act, Act::Now if now);
+            let icon = match act {
+                Act::Back => Some(Icon::Back),
+                Act::Forward => Some(Icon::Forward),
+                Act::Home => Some(Icon::Home),
+                Act::Now => Some(Icon::Note),
+                Act::Help => Some(Icon::Help),
+                Act::Settings => Some(Icon::Gear),
+                Act::Library | Act::Search => None,
+            };
+            if let Some(icon) = icon.filter(|_| tall) {
+                let what = Button {
+                    icon,
+                    ink: if on {
+                        "#000000".to_owned()
+                    } else if matches!(act, Act::Home | Act::Now) {
+                        text.clone()
+                    } else {
+                        muted.clone()
+                    },
+                    ground: canvas.clone(),
+                    disc: Some(if on {
+                        super::accent()
+                    } else {
+                        button.to_owned()
+                    }),
+                    dot: false,
+                };
+                deck::draw_button(frame, (x, 1), &what, deck::says(icon));
+                continue;
+            }
             let style = match act {
-                Act::Home if home => accent_fill(),
-                Act::Now if now => accent_fill(),
+                _ if on => accent_fill(),
                 Act::Search | Act::Home | Act::Now => quiet_fill(),
                 _ => Style::plain(),
             };
-            frame.print_styled(x, 1, label, style);
+            if tall {
+                // The box fills the bar, with its words in the middle.
+                if act == Act::Search {
+                    let blank = " ".repeat(usize::from(cells(&label)));
+                    frame.print_styled(x, 1, blank.clone(), style.clone());
+                    frame.print_styled(x, 3, blank, style.clone());
+                }
+                frame.print_styled(x, 2, label, style);
+            } else {
+                frame.print_styled(x, 1, label, style);
+            }
         }
     }
 
     /// Takes a press on the bar. `false` if the event was below it.
     pub(super) fn topbar_mouse(&mut self, event: &MouseEvent) -> bool {
-        if !self.has_topbar() || event.y > 1 || event.kind != MouseKind::Down {
+        let rows = self.areas_for(self.size).top;
+        if rows == 0 || event.y > rows || event.kind != MouseKind::Down {
             return false;
         }
-        let row = places(self.size.0, self.side_width() == 0);
+        let row = places(self.size.0, self.side_width() == 0, self.tall(self.size));
         let row: Vec<_> = row
             .iter()
             .map(|(x, label, act)| (*x, &**label, *act))
@@ -169,7 +242,7 @@ mod tests {
     }
 
     fn press(pane: &mut Spotify, act: Act) {
-        let row = places(pane.size.0, pane.side_width() == 0);
+        let row = places(pane.size.0, pane.side_width() == 0, pane.tall(pane.size));
         let found = row.into_iter().find(|one| one.2 == act);
         let x = found.map(|one| one.0 + 1).unwrap_or_default();
         pane.on_mouse(testing::mouse(MouseKind::Down, x, 1));
@@ -211,6 +284,8 @@ mod tests {
         let mut pane = pane(76);
         press(&mut pane, Act::Library);
         assert_eq!(pane.screen.view, View::List);
-        assert!(places(120, false).iter().all(|one| one.2 != Act::Library));
+        assert!(places(120, false, false)
+            .iter()
+            .all(|one| one.2 != Act::Library));
     }
 }

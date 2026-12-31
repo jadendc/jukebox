@@ -53,11 +53,20 @@ struct Layout {
     photo: Option<Cover>,
     /// The lines of the photo and the name under it, which its color goes behind. 0 without them.
     head: usize,
+    name: Option<Name>,
+}
+
+/// The name in large letters: the picture of it, and the lines that it takes.
+struct Name {
+    path: std::path::PathBuf,
+    line: usize,
+    columns: u16,
+    rows: u16,
 }
 
 /// Writes what the page is of and its name under the photo, as the app heads a page, where the
 /// layout has panels.
-fn head_name(layout: &mut Layout, artist: bool, columns: u16) {
+fn head_name(layout: &mut Layout, artist: bool, (columns, height): (u16, u16)) {
     let paneled = super::surface::canvas(&crate::settings::get()).is_some();
     if !paneled || layout.title.is_empty() {
         return;
@@ -65,16 +74,41 @@ fn head_name(layout: &mut Layout, artist: bool, columns: u16) {
     let kind = if artist { "Artist" } else { "Song" };
     let room = usize::from(columns.saturating_sub(4));
     let name = truncate(&layout.title, room);
-    for (text, style) in [
-        (kind.to_owned(), Style::plain()),
-        (name, Style::plain().bold()),
-    ] {
-        layout.lines.push(vec![Piece {
+    let tall = if height >= 30 { 4 } else { 3 };
+    let large = crate::cover::pictures()
+        .then(|| {
+            let white = crate::settings::get().palette().text.unwrap_or("#ffffff");
+            let room = columns.saturating_sub(4);
+            crate::art::name(&layout.title, white, (room, tall))
+        })
+        .flatten();
+    let piece = |text: String, style| {
+        vec![Piece {
             x: 3,
             text,
             style,
             link: None,
-        }]);
+        }]
+    };
+    layout.lines.push(piece(kind.to_owned(), Style::plain()));
+    let rows = large.as_ref().map_or(1, |_| tall);
+    if let Some((path, wide)) = large {
+        layout.name = Some(Name {
+            path,
+            line: layout.lines.len(),
+            columns: wide,
+            rows,
+        });
+    }
+    // One piece for each row, as the Lua leaves out that many once the picture is up. The name in
+    // the last one shows until then.
+    for row in 1..=rows {
+        let text = if row == rows {
+            name.clone()
+        } else {
+            " ".to_owned()
+        };
+        layout.lines.push(piece(text, Style::plain().bold()));
     }
     layout.head = layout.lines.len();
     layout.lines.push(Vec::new());
@@ -195,6 +229,7 @@ fn layout(uri: &str, kept: Option<Page>, (columns, height): (u16, u16)) -> Layou
         links: Vec::new(),
         photo: None,
         head: 0,
+        name: None,
     };
     let wide_enough = columns >= cover::COLUMNS + 6 && height >= 22;
     if wide_enough && !page.image.is_empty() {
@@ -204,7 +239,7 @@ fn layout(uri: &str, kept: Option<Page>, (columns, height): (u16, u16)) -> Layou
             layout.lines.resize_with(PHOTO, Vec::new);
         }
     }
-    head_name(&mut layout, artist, columns);
+    head_name(&mut layout, artist, (columns, height));
     let beside = artist && columns >= TWO_COLUMNS;
     let all = usize::from(columns.saturating_sub(4));
     let top = layout.lines.len();
@@ -380,8 +415,17 @@ impl Spotify {
                     self.artist_page();
                 }
             }
-        } else if let Some(column) = x.checked_sub(super::chrome::BAR_TEXT) {
-            self.click_names(column + 3, line);
+        } else {
+            // The tall bar has its names a row lower, after a larger cover.
+            let tall = self.tall(self.size);
+            let (start, line) = if tall {
+                (super::deck::TEXT, line.and_then(|line| line.checked_sub(1)))
+            } else {
+                (super::chrome::BAR_TEXT, line)
+            };
+            if let Some(column) = x.checked_sub(start) {
+                self.click_names(column + 3, line);
+            }
         }
     }
 
@@ -533,7 +577,20 @@ impl Spotify {
             photo.draw(frame, 3, TOP, self.shows_pictures);
         }
         let end = frame.height.saturating_sub(1);
-        for (y, pieces) in (TOP..end).zip(page.lines.iter().skip(top)) {
+        for (line, (y, pieces)) in (top..).zip((TOP..end).zip(page.lines.iter().skip(top))) {
+            let large = page.name.as_ref().filter(|name| name.line == line);
+            // Whole or not at all: a picture isn't cut off.
+            if let Some(name) = large.filter(|name| self.marks_pictures() && y + name.rows <= end) {
+                let marker = format!(
+                    "{} {} {} {} {}",
+                    crate::art::MARKER,
+                    name.rows,
+                    name.columns,
+                    crate::settings::get().palette().background.unwrap_or("-"),
+                    name.path.display()
+                );
+                frame.print(3, y, vec![rexkit_block::Span::raw(marker)]);
+            }
             for piece in pieces {
                 let picked = piece.link.is_some_and(|link| link == self.screen.picked);
                 let style = if picked {
