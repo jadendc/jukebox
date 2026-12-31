@@ -1,5 +1,6 @@
-//! The dark panels of the Spotify layout: the library, the view and the now-playing panel, each with
-//! round corners, on a darker canvas that shows between them.
+//! The dark panels of the Spotify layout: the library, the view and the now-playing panel, on a
+//! darker canvas that shows between them. Their corners are square: a cell can't draw a curve, and
+//! the blocks that stand in for one look notched.
 //!
 //! They are painted over the finished parts, so no part has to know of them.
 
@@ -13,28 +14,12 @@ pub(super) fn canvas(set: &Settings) -> Option<&'static str> {
     set.palette().canvas.filter(|_| shown)
 }
 
-/// The background that the last fill of a row gave the cell.
-fn behind(frame: &Frame, x: u16, y: u16) -> Option<String> {
-    let fills = |op: &&DrawOp| {
-        let [span] = op.spans.as_slice() else {
-            return false;
-        };
-        let cells = span.text.len();
-        let blank = span.text.bytes().all(|byte| byte == b' ');
-        op.y == y
-            && blank
-            && (usize::from(op.x)..usize::from(op.x) + cells).contains(&usize::from(x))
-    };
-    let fill = frame.ops.iter().rev().find(fills)?;
-    fill.spans[0].style.as_ref()?.bg.clone()
-}
-
-/// Puts each card under what is drawn in it, and rounds its corners.
+/// Puts each card under what is drawn in it.
 pub(super) fn paint(frame: &mut Frame, cards: &[Rect]) {
     let set = settings::get();
-    let Some(canvas) = canvas(&set) else {
+    if canvas(&set).is_none() {
         return;
-    };
+    }
     let palette = set.palette();
     let (Some(surface), Some(text), Some(muted)) =
         (palette.background, palette.text, palette.muted)
@@ -78,19 +63,6 @@ pub(super) fn paint(frame: &mut Frame, cards: &[Rect]) {
         })
     });
     frame.ops.splice(0..0, fills);
-    for card in cards() {
-        let (right, bottom) = (card.x + card.width - 1, card.y + card.height - 1);
-        let corners = [
-            (card.x, card.y, "▗"),
-            (right, card.y, "▖"),
-            (card.x, bottom, "▝"),
-            (right, bottom, "▘"),
-        ];
-        for (x, y, glyph) in corners {
-            let color = behind(frame, x, y).unwrap_or_else(|| surface.to_owned());
-            frame.print_styled(x, y, glyph, Style::plain().fg(color).bg(canvas));
-        }
-    }
 }
 
 #[cfg(test)]
@@ -126,7 +98,7 @@ mod tests {
     }
 
     #[test]
-    fn what_is_in_a_card_gets_its_colors_and_corners() {
+    fn what_is_in_a_card_gets_its_colors() {
         let frame = painted(|set| {
             set.layout = Layout::Spotify;
             set.set_theme(Theme::Spotify);
@@ -134,9 +106,9 @@ mod tests {
         assert_eq!(style_of(&frame, "in").bg.as_deref(), Some("#121212"));
         assert_eq!(style_of(&frame, "faint").fg.as_deref(), Some("#b3b3b3"));
         assert_eq!(style_of(&frame, "out"), Style::plain());
-        let corner = style_of(&frame, "▘");
-        assert_eq!(corner.fg.as_deref(), Some("#121212"));
-        assert_eq!(corner.bg.as_deref(), Some("#000000"));
+        // Nothing is drawn over the corners, which stay the card's.
+        let drawn = testing::text_of(&frame.ops[0]);
+        assert_eq!((drawn.len(), frame.ops.len()), (10, 6));
     }
 
     #[test]

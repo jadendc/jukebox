@@ -107,11 +107,6 @@ local function background(block, frame, ops)
     if x < left or x > right or y < upper or y > bottom then return style end
     local out = {}
     for key, value in pairs(style or {}) do out[key] = value end
-    -- A panel's round corner is drawn in its color.
-    if out.fg and out.fg:lower() == base and out.bg then
-      out.fg = row(y)
-      return out
-    end
     -- The theme paints its own background everywhere: that one gives way.
     if out.bg and out.bg:lower() ~= base then return out end
     out.bg = row(y)
