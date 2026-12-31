@@ -68,6 +68,8 @@ pub(crate) fn report(config_dir: Option<&Path>) -> String {
         ("Soloist", &program),
         ("Soloist key", key),
         ("Rex", &rex(config_dir)),
+        // Last, as it may take several lines, and after the login, which asks Spotify.
+        ("Rate limits", &api::limits()),
     ]
     .map(|(what, says)| format!("{what:<12} {says}"))
     .join("\n")

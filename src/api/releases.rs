@@ -200,6 +200,8 @@ mod tests {
         testing::reply_with(429, &["Retry-After: 4"], "");
         assert_eq!(page(), Err(Error::Wait(4)));
         assert_eq!((load().rows.len(), load().at_ms), (1, 0));
+        // The wait is over.
+        assert!(std::fs::remove_file(store::path("limits.json")).is_ok());
         testing::reply(200, &artists(1));
         testing::reply_nothing();
         assert!(matches!(page(), Err(Error::Other(_))));

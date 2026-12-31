@@ -181,6 +181,7 @@ mod tests {
             "lyrics-asked.json",
             "queue.json",
             "upnext.json",
+            "limits.json",
             "report.123.new",
         ];
         for name in kept.iter().chain(&removed[1..]) {
