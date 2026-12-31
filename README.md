@@ -45,6 +45,22 @@ rex block new dev.rexkit.jukebox.player
 
 `setup` asks for the Client ID, logs you in and installs the block.
 
+## Run it
+
+In a Rex terminal, start a song on any Spotify device, then open Jukebox beside your shell:
+
+```bash
+rex block new dev.rexkit.jukebox.player
+```
+
+Or choose where it goes, and how much room it gets:
+
+```bash
+rex block new dev.rexkit.jukebox.player --split below --ratio 30
+```
+
+In the pane, `space` plays or pauses, `/` searches, `q` shows what plays next and `?` lists every key. A pane under 9 rows or 28 columns is a mini player.
+
 ## More
 
 - [Guide](docs/guide.md): keys, features, settings, covers, Soloist, lyrics, updating and what is saved.
