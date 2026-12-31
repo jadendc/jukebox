@@ -177,10 +177,18 @@ fn shapes(icon: Icon) -> (Vec<Shape>, Vec<Shape>) {
         ],
         Icon::Play => vec![triangle((0.38, 0.27), (0.38, 0.73), (0.76, 0.5))],
         Icon::Pause => vec![rect(0.34, 0.29, 0.45, 0.71), rect(0.55, 0.29, 0.66, 0.71)],
-        Icon::Lyrics => vec![
-            Shape::Line((0.59, 0.37), (0.65, 0.31), 0.25),
-            Shape::Line((0.5, 0.46), (0.29, 0.73), 0.11),
-        ],
+        // A microphone held at a slant, in outline as the app draws it: the round head with a
+        // band across it, and a handle that narrows.
+        Icon::Lyrics => {
+            const LINE: f32 = 0.065;
+            let mut all = vec![Shape::Arc((0.63, 0.37), 0.17, LINE, (0.0, 360.0))];
+            all.extend(path(
+                LINE,
+                &[(0.51, 0.25), (0.22, 0.69), (0.31, 0.78), (0.75, 0.49)],
+            ));
+            all.push(Shape::Line((0.51, 0.25), (0.75, 0.49), LINE));
+            all
+        }
         Icon::Queue => vec![
             rect(0.24, 0.24, 0.76, 0.4),
             Shape::Line((0.27, 0.56), (0.73, 0.56), 0.07),
@@ -277,7 +285,7 @@ pub(crate) fn button(button: &Button) -> Option<PathBuf> {
         disc,
         dot,
     } = button;
-    let (path, there) = kept(&format!("2 {icon:?} {ink} {ground} {disc:?} {dot}"));
+    let (path, there) = kept(&format!("3 {icon:?} {ink} {ground} {disc:?} {dot}"));
     if there {
         return Some(path);
     }
@@ -286,11 +294,11 @@ pub(crate) fn button(button: &Button) -> Option<PathBuf> {
         drawn.push(Shape::Disc((0.5, 0.92), 0.05));
     }
     // Well inside the picture, which fills the bar: any larger and they crowd it.
-    let circle = Shape::Disc((0.5, 0.5), 0.33);
+    let circle = Shape::Disc((0.5, 0.5), 0.31);
     let (ink, ground) = (rgb(ink), rgb(ground));
     let disc = disc.as_deref().map(rgb);
     // Without a circle around it, an icon may be larger.
-    let scale = if disc.is_some() { 0.62 } else { 0.75 };
+    let scale = if disc.is_some() { 0.57 } else { 0.68 };
     let mut pixels = Vec::with_capacity(side * side * 4);
     let points = SAMPLES * side;
     #[allow(clippy::cast_precision_loss)] // A picture is a few hundred pixels wide.
