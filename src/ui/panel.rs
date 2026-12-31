@@ -66,13 +66,15 @@ struct Sheet<'a> {
     y: u16,
     /// The first row that scrolls: those above it stay.
     head: u16,
+    /// Columns that rows stand in from each side of their card.
+    inset: u16,
     hits: Hits,
 }
 
 impl Sheet<'_> {
     fn room(&self) -> usize {
         // One column is left free at the right of a card, inside and out.
-        usize::from(self.frame.width.saturating_sub(LEFT + 2))
+        usize::from(self.frame.width.saturating_sub(LEFT + 2 + 2 * self.inset))
     }
 
     /// Text at column `x` of this row, which stays the row.
@@ -81,7 +83,7 @@ impl Sheet<'_> {
         if self.y >= self.frame.height {
             return;
         }
-        let room = usize::from(self.frame.width.saturating_sub(x + 2));
+        let room = usize::from(self.frame.width.saturating_sub(x + 2 + self.inset));
         let text = truncate(text, room);
         if let Some(hit) = hit {
             self.hits.push((self.y, x..x + cells(&text), hit));
@@ -90,7 +92,7 @@ impl Sheet<'_> {
     }
 
     fn row(&mut self, text: &str, style: Style, hit: Option<Hit>) {
-        self.at(LEFT, text, style, hit);
+        self.at(LEFT + self.inset, text, style, hit);
         self.y += 1;
     }
 
@@ -256,6 +258,7 @@ impl Spotify {
             // The first row is left empty, as the app has room above its cover.
             y: if paneled() { 2 } else { 1 },
             head: 1,
+            inset: 0,
             hits: Vec::new(),
         };
         // A large cover in the view has its file, which is drawn at one size only.
@@ -308,6 +311,7 @@ impl Spotify {
         let bold_name = Style::plain().bold();
         let raised = raised();
         if lyrics::enabled() {
+            sheet.inset = if paneled() { 2 } else { 0 };
             sheet.heading("Lyrics");
             let top = sheet.y - 1;
             let mut words = self.snippet(WORDS);
@@ -362,6 +366,7 @@ impl Spotify {
                 let words = color.is_some().then_some("#f0f0f0");
                 sheet.card(top, color.as_deref().unwrap_or(raised), words);
             }
+            sheet.inset = 0;
         }
 
         if !now.artist_uri.is_empty() {
@@ -661,6 +666,19 @@ mod tests {
         let album = lines(&pane("spotify:album:r"));
         assert!(album.contains(&(2, "Record".to_owned())), "{album:?}");
         assert!(!album.contains(&(3, "Record".to_owned())), "{album:?}");
+    }
+
+    #[test]
+    fn the_lyrics_stand_in_from_the_edges_of_their_card() {
+        let pane = pane("spotify:user:me:collection");
+        assert!(crate::lyrics::set_enabled(true).is_ok());
+        let frame = pane.laid(40, 60).frame;
+        let column = |text: &str| {
+            let found = frame.ops.iter().find(|op| testing::text_of(op) == text);
+            found.map(|op| op.x)
+        };
+        assert_eq!(column("Lyrics"), Some(LEFT + 2));
+        assert_eq!(column("No lyrics found."), Some(LEFT + 2));
     }
 
     #[test]

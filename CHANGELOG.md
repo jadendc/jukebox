@@ -7,7 +7,9 @@
 - An album's page is laid out like the desktop app's: large name, artist, year and length, round play and shuffle buttons, and numbered songs. The panel of what is playing is headed by what the music plays from, with the album's name under it.
 - Song, playlist and credit names are bold white with the columns beside them gray, and the panel's lyrics wrap inside their card.
 - The speaker on the tall bar mutes and unmutes.
+- The device list opens even while Spotify says playback can't be moved, instead of the button and `d` doing nothing.
 - The heart and the menu on the tall bar are larger, beside both the title and the artist.
+- The lyrics in the panel stand in from the edges of their card.
 - Lyrics sit on a deep color of the cover, with the sung line white and the others in lighter and fainter shades of it.
 - The side panel has a button that collapses it to a strip, and more room above its cover.
 - The side panel scrolls under its names, with a larger cover and artist photo and more of the lyrics, biography and queue.
