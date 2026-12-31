@@ -9,9 +9,11 @@ use crate::testing::dir as base;
 #[cfg(not(test))]
 use rexkit_block::process::home_dir;
 use serde::{de::DeserializeOwned, Serialize};
+use sha2::{Digest, Sha256};
 #[cfg(not(test))]
 use std::env;
 use std::{
+    fmt::Write as _,
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -50,6 +52,15 @@ fn tell(file: &Path) {
         path(CHANGED),
         format!("{} {}", at.as_nanos(), process::id()),
     );
+}
+
+/// The SHA-256 of `bytes` in hexadecimal, to name a file after what it holds.
+pub(crate) fn digest(bytes: impl AsRef<[u8]>) -> String {
+    let digest = Sha256::digest(bytes);
+    digest.iter().fold(String::new(), |mut all, byte| {
+        let _ = write!(all, "{byte:02x}");
+        all
+    })
 }
 
 /// Milliseconds since 1970.
@@ -193,6 +204,15 @@ impl Drop for Lock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Files kept under these names by an earlier version must still be found.
+    #[test]
+    fn a_digest_is_lowercase_hex() {
+        assert_eq!(
+            digest("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
 
     #[test]
     fn the_folder_of_the_old_name_is_taken_over() {
