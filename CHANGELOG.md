@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The install command uses `--locked`, so that it builds with the versions that were tested.
+
 ## 0.2.0 - 2026-12-31
 
 - The sung line of the lyrics moves without starting the program again for each line.

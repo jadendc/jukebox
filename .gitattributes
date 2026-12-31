@@ -1,2 +1,2 @@
-# Built into the program as it is.
-lua/* text eol=lf
+# Every text file is checked out with LF: rustfmt asks for it, and lua/ is built into the program as it is.
+* text=auto eol=lf

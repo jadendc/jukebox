@@ -32,7 +32,7 @@ Create the Spotify app:
 Then, in a terminal. The commands are the same on macOS, Linux and Windows:
 
 ```bash
-cargo install --git https://github.com/jadendc/jukebox
+cargo install --locked --git https://github.com/jadendc/jukebox
 rexkit-jukebox setup
 rex block new dev.rexkit.jukebox.player
 ```
@@ -50,7 +50,7 @@ While nothing plays, the player offers to resume the last song, pick a device or
 Get the new code, then:
 
 ```bash
-cargo install --git https://github.com/jadendc/jukebox
+cargo install --locked --git https://github.com/jadendc/jukebox
 rexkit-jukebox install
 rex config reload
 ```

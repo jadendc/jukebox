@@ -80,7 +80,7 @@ The Spotify app remains the choice for [what third-party apps can't do](docs/gui
 3. Copy its **Client ID** (not the client secret), then run:
 
 ```bash
-cargo install --git https://github.com/jadendc/jukebox
+cargo install --locked --git https://github.com/jadendc/jukebox
 rexkit-jukebox setup
 rex block new dev.rexkit.jukebox.player
 ```
