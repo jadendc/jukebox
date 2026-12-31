@@ -6,10 +6,12 @@
 
 #[cfg(test)]
 pub(crate) use crate::testing::sys::{
-    open_url, output, pipe, run_in_background, sleep, spawn, Process,
+    interactive, open_url, output, pipe, run_in_background, sleep, spawn, Process,
 };
 #[cfg(not(test))]
-pub(crate) use real::{open_url, output, pipe, run_in_background, sleep, spawn, Process};
+pub(crate) use real::{
+    interactive, open_url, output, pipe, run_in_background, sleep, spawn, Process,
+};
 
 #[cfg(not(test))]
 mod real {
@@ -74,6 +76,11 @@ mod real {
         let status = child.wait()?;
         written.transpose()?;
         Ok(status.success())
+    }
+
+    /// Runs a program that talks with the user in this terminal. Returns whether it succeeded.
+    pub(crate) fn interactive(program: &Path, args: &[&str]) -> io::Result<bool> {
+        Ok(Command::new(program).args(args).status()?.success())
     }
 
     /// A program that is still running.

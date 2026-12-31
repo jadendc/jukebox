@@ -85,7 +85,7 @@ pub(crate) fn set_program(path: &str) -> Result<(), String> {
     store::save("soloist.json", &path).map_err(|err| err.to_string())
 }
 
-fn program() -> Result<PathBuf, Error> {
+pub(crate) fn program() -> Result<PathBuf, Error> {
     store::load("soloist.json")
         .ok_or_else(|| Error::Other("Run: rexkit-jukebox soloist PATH".to_owned()))
 }

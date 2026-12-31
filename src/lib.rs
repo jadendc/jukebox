@@ -33,6 +33,7 @@ mod picture;
 mod played;
 mod presence;
 mod settings;
+mod setup;
 mod sleep;
 mod soloist;
 mod state;
@@ -44,7 +45,7 @@ mod theme;
 mod thumbs;
 mod ui;
 
-use std::{env, path::Path, process::ExitCode};
+use std::{env, io, path::Path, process::ExitCode};
 
 /// What both programs do: `rexkit-jukebox` for the terminal, and `rexkit-jukeboxw` for Rex, which
 /// on Windows has no console, and so no console host is started beside each of its runs.
@@ -72,6 +73,11 @@ fn command(words: &[&str]) -> Option<Result<String, String>> {
             kept_lists::forget();
             "Logged in.".to_owned()
         }),
+        ["setup", "soloist"] => setup::soloist(&mut io::stdin().lock(), None),
+        ["setup", "soloist", path] => setup::soloist(&mut io::stdin().lock(), Some(path)),
+        ["setup", ref rest @ ..] if rest.len() < 2 => rexkit_block::config_dir()
+            .map_err(|err| err.to_string())
+            .and_then(|dir| setup::run(&mut io::stdin().lock(), rest.first().copied(), &dir)),
         ["logout"] => {
             auth::logout();
             state::forget();

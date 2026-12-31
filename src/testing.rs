@@ -335,6 +335,15 @@ pub(crate) mod sys {
     }
 
     /// Succeeds as `program_says`, which has no output here.
+    pub(crate) fn interactive(program: &Path, args: &[&str]) -> io::Result<bool> {
+        fake(|fake| {
+            check(fake)?;
+            note(fake, program, args);
+            Ok(fake.outputs.pop_front().unwrap_or_default().0)
+        })
+    }
+
+    /// Succeeds as `program_says`, which has no output here.
     pub(crate) fn pipe(program: &Path, args: &[&str], input: &[u8]) -> io::Result<bool> {
         fake(|fake| {
             check(fake)?;

@@ -25,13 +25,13 @@ Then, from the top of this repository. The commands are the same on macOS, Linux
 
 ```bash
 cargo install --path jukebox
-rexkit-jukebox login CLIENT_ID
-rexkit-jukebox install
-rex config reload
+rexkit-jukebox setup
 rex block new dev.rexkit.jukebox.player
 ```
 
-`login` opens your browser and waits up to 5 minutes for the answer, on port 8888.
+`setup` asks for the Client ID, logs you in, installs the block, reloads Rex and offers to set up Soloist (enter skips it). `rexkit-jukebox login CLIENT_ID` and `rexkit-jukebox install` do those steps alone.
+
+Logging in opens your browser and waits up to 5 minutes for the answer, on port 8888.
 
 `rexkit-jukebox doctor` says what is set up (login, Soloist and its key, Rex) and what to do about the rest. It prints no secrets. A new pane starts with a short tour; `esc` skips it.
 
@@ -205,12 +205,13 @@ Small covers are Spotify's smallest pictures, downloaded only for the rows on sc
 
 ## Play on this computer with Soloist
 
-[Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist) is Spotify's own player without a window, for Linux, Apple Silicon Macs and x86_64 Windows. Download it, save your Soloist key with its `setup-api-key` command, and tell Jukebox where it is:
+[Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist) is Spotify's own player without a window, for Linux, Apple Silicon Macs and x86_64 Windows. Download it, then:
 
 ```bash
-rexkit-jukebox soloist PATH_TO_SOLOIST
-rexkit-jukebox player soloist
+rexkit-jukebox setup soloist PATH_TO_SOLOIST
 ```
+
+It has Soloist ask for your Soloist API key, which Jukebox never sees, and chooses Soloist to play. `rexkit-jukebox soloist PATH` and `player soloist` do the last two alone.
 
 Or choose it for one pane: `rex block new dev.rexkit.jukebox.player '{"player":"soloist"}'`. `rexkit-jukebox player app` goes back.
 
