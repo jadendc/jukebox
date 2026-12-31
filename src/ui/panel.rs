@@ -8,7 +8,7 @@ use super::{
     Spotify, View,
 };
 use crate::{
-    api::Found,
+    api::{Found, Source},
     cover::{self, Cover},
     hearts::Hearts,
     info, lyrics, sleep,
@@ -39,6 +39,8 @@ enum Hit {
     Song,
     Page(String),
     Album,
+    /// What the music plays from.
+    From(Source),
     Lyrics,
     Follow(String),
     Next(usize),
@@ -152,11 +154,24 @@ impl Spotify {
             .min(tall.max(SMALLEST * 2))
             & !1;
         let cover = Cover::load();
-        // The album heads the panel, as it does in the app.
-        if paneled() && !now.album.is_empty() {
-            let album = (!now.album_uri.is_empty()).then_some(Hit::Album);
-            sheet.row(&now.album, bold.clone(), album);
-            sheet.y += 1;
+        // What the music plays from heads the panel, as in the app, with the album under it.
+        if paneled() {
+            let from = self
+                .came_from()
+                // An album that plays is named once, by the line for the album.
+                .filter(|(_, source)| !matches!(source, Source::Album { uri, .. } if *uri == now.album_uri));
+            let named = from.is_some();
+            if let Some((name, source)) = from {
+                sheet.row(&name, bold.clone(), Some(Hit::From(source)));
+            }
+            if !now.album.is_empty() {
+                let album = (!now.album_uri.is_empty()).then_some(Hit::Album);
+                let style = if named { dim.clone() } else { bold.clone() };
+                sheet.row(&now.album, style, album);
+            }
+            if sheet.y > 1 {
+                sheet.y += 1;
+            }
         }
         let top = sheet.y;
         if columns >= SMALLEST && top + columns / 2 <= sheet.frame.height && cover.url == now.image
@@ -320,6 +335,7 @@ impl Spotify {
             Some(Hit::Song) => self.song_page(),
             Some(Hit::Page(uri)) => self.open_info(&uri),
             Some(Hit::Album) => self.open_album(),
+            Some(Hit::From(source)) => self.open(source),
             Some(Hit::Lyrics) => self.toggle_overlay(),
             Some(Hit::Follow(uri)) => self.like(&uri),
             Some(Hit::Next(nth)) => self.play_coming(nth),
@@ -394,5 +410,69 @@ impl Spotify {
         if store::write(&stamp, &(uri.clone(), now)).is_ok() {
             self.start(&["info", &uri, "card"]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        api::Playback,
+        settings::{self, Layout},
+        state::Report,
+        testing,
+        theme::Theme,
+    };
+    use rexkit_block::RexBlock;
+
+    fn pane(context: &str) -> Spotify {
+        let mut pane = testing::pane();
+        assert!(settings::update(|set| {
+            set.layout = Layout::Spotify;
+            set.set_theme(Theme::Spotify);
+        })
+        .is_ok());
+        pane.report = Report {
+            playback: Some(Playback {
+                title: "Song".to_owned(),
+                artist: "Band".to_owned(),
+                album: "Record".to_owned(),
+                album_uri: "spotify:album:r".to_owned(),
+                context: context.to_owned(),
+                ..Playback::default()
+            }),
+            ..Report::default()
+        };
+        pane.on_resize(160, 40);
+        pane
+    }
+
+    fn lines(pane: &Spotify) -> Vec<(u16, String)> {
+        let mut frame = Frame::new(40, 30);
+        pane.panel(&mut frame);
+        let text = |op: &DrawOp| (op.y, testing::text_of(op));
+        frame.ops.iter().map(text).collect()
+    }
+
+    #[test]
+    fn it_is_headed_by_what_plays_and_the_album() {
+        let liked = pane("spotify:user:me:collection");
+        let shown = lines(&liked);
+        assert!(shown.contains(&(1, "Liked Songs".to_owned())), "{shown:?}");
+        assert!(shown.contains(&(2, "Record".to_owned())), "{shown:?}");
+        // Playing from the album itself, it is named once.
+        let album = lines(&pane("spotify:album:r"));
+        assert!(album.contains(&(1, "Record".to_owned())), "{album:?}");
+        assert!(!album.contains(&(2, "Record".to_owned())), "{album:?}");
+    }
+
+    #[test]
+    fn a_click_on_what_plays_opens_it() {
+        let mut pane = pane("spotify:user:me:collection");
+        let mut frame = Frame::new(pane.panel_width(), pane.body().1);
+        let hits = pane.panel(&mut frame);
+        assert!(matches!(&hits[0].2, Hit::From(Source::Liked)));
+        pane.panel_mouse(&testing::mouse(MouseKind::Down, LEFT, 1));
+        assert_eq!(pane.screen.trail.last(), Some(&Source::Liked));
     }
 }

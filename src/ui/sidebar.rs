@@ -19,6 +19,7 @@ use crate::{
     api::{Found, Source},
     library::source_of,
     settings::{self, Layout},
+    state::UpNext,
     thumbs,
 };
 use rexkit_block::{widgets::truncate, Frame, MouseEvent, MouseKind, Style};
@@ -146,6 +147,55 @@ impl Spotify {
             Some(Source::Playlist { uri, .. } | Source::Album { uri, .. }) => uri,
             _ => String::new(),
         }
+    }
+
+    /// What music is playing from, by name, with where that opens. From what is kept: nothing is
+    /// asked for it. `None` where its name isn't known.
+    pub(super) fn came_from(&self) -> Option<(String, Source)> {
+        let now = self.report.playback.as_ref()?;
+        let uri = self.playing_from();
+        if uri.ends_with(LIKED) {
+            return Some(("Liked Songs".to_owned(), Source::Liked));
+        }
+        let library = self.shelves();
+        let kept = |rows: &[Found]| {
+            let row = rows.iter().find(|row| row.uri == uri);
+            row.map(|row| row.name.clone())
+        };
+        let name = if uri.contains(":playlist:") {
+            // One that isn't saved is named by what is up next.
+            kept(&library.playlists).or_else(|| {
+                let window = UpNext::load().window;
+                (window.context == uri && !window.name.is_empty()).then_some(window.name)
+            })
+        } else if uri.starts_with("spotify:album:") {
+            (uri == now.album_uri)
+                .then(|| now.album.clone())
+                .or_else(|| kept(&library.albums))
+        } else if uri.starts_with("spotify:artist:") {
+            (uri == now.artist_uri)
+                .then(|| now.artist_name.clone())
+                .or_else(|| kept(&library.artists))
+        } else {
+            None
+        }?;
+        let source = if uri.contains(":playlist:") {
+            Source::Playlist {
+                uri,
+                name: name.clone(),
+            }
+        } else if uri.starts_with("spotify:album:") {
+            Source::Album {
+                uri,
+                name: name.clone(),
+            }
+        } else {
+            Source::Artist {
+                uri,
+                name: name.clone(),
+            }
+        };
+        Some((name, source))
     }
 
     /// Whether music is playing from this row.
