@@ -60,11 +60,18 @@ impl Spotify {
         self.areas_for(self.size).panel
     }
 
+    /// Whether something stands right of the view: the panel, or the lyrics in its place.
+    fn has_right_part(&self) -> bool {
+        let areas = self.areas_for(self.size);
+        let words = areas.overlay.filter(|words| words.x > 1);
+        areas.panel > 0 || areas.top > 0 && words.is_some()
+    }
+
     /// `size` is the view's.
     pub(super) fn spread(&self, (width, _): (u16, u16)) -> Spread {
         if !modern() || self.report.playback.is_none() || self.is_mini(self.size) {
             Spread::Stacked
-        } else if self.panel_width() > 0 {
+        } else if self.has_right_part() {
             Spread::Queue
         } else if width >= SPLIT_FROM {
             Spread::Split((width / 2).max(PLAYER).min(width - QUEUE))

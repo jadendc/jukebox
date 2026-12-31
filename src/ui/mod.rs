@@ -861,6 +861,9 @@ impl Spotify {
         let top = areas.top + 1;
         // A column of each side part is left to the canvas, between it and the view.
         let (left, width) = (areas.side, areas.view.0);
+        // Lyrics at the side stand where the panel does.
+        let words = areas.overlay.filter(|words| words.x > 1);
+        let right = words.map_or(areas.panel, |words| words.width + 1);
         let card = |x, width| layout::Rect {
             x,
             y: top,
@@ -870,14 +873,14 @@ impl Spotify {
         let cards = [
             card(1, left.saturating_sub(1)),
             card(left + 1, width),
-            card(left + width + 2, areas.panel.saturating_sub(1)),
+            card(left + width + 2, right.saturating_sub(1)),
         ];
         surface::paint(frame, &cards);
         // A tint reaches the columns that part the panels, which stay the canvas.
         let Some(canvas) = surface::canvas(&crate::settings::get()) else {
             return;
         };
-        let gutters = [(left > 0, left), (areas.panel > 0, left + width + 1)];
+        let gutters = [(left > 0, left), (right > 0, left + width + 1)];
         for (_, x) in gutters.into_iter().filter(|gutter| gutter.0) {
             for y in top..top + height {
                 frame.print_styled(x, y, " ", Style::plain().bg(canvas));

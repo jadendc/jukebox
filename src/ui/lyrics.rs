@@ -105,7 +105,7 @@ impl Page {
 /// The first row of the words: under the header, which has a line of keys where there is room. A
 /// strip, which doesn't start at the top, has none.
 const fn words_row(area: Rect) -> u16 {
-    area.y + if area.y > 1 { 1 } else { 3 }
+    area.y + if area.x == 1 && area.y > 1 { 1 } else { 3 }
 }
 
 /// Prints `text` within `area`, cut off where it ends.
@@ -212,7 +212,8 @@ impl Spotify {
         tinted: bool,
     ) {
         let dim = Style::plain().dim();
-        let strip = area.y > 1;
+        // Only the strip is under the view, across the whole pane.
+        let strip = area.x == 1 && area.y > 1;
         let header = |frame: &mut Frame, title: &str| {
             let keys = if strip { "" } else { "esc back" };
             draw_header_in(frame, area, title, keys);

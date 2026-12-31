@@ -173,6 +173,40 @@ fn split(width: u16, footer: u16, look: &LyricLook) -> Areas {
     }
 }
 
+/// With panels, lyrics at the side or in a strip leave the top bar and the library where they are,
+/// as the app does. At the side they take the place of what is playing.
+fn dock(width: u16, top: u16, areas: Areas, set: &Settings) -> Areas {
+    let Some(words) = areas.overlay.filter(|_| !areas.hidden) else {
+        return areas;
+    };
+    let (left, panel) = beside(width, set);
+    if words.x == 1 {
+        return Areas {
+            view: (width - left - panel, areas.view.1 - top),
+            side: left,
+            panel,
+            top,
+            ..areas
+        };
+    }
+    // The library gives way, to its covers and then altogether, before the view does.
+    let fits = |left: &u16| width - left >= words.width + BESIDE;
+    let left = [left, left.min(FOLDED)].into_iter().find(fits).unwrap_or(0);
+    Areas {
+        view: (width - left - words.width, areas.view.1 - top),
+        // Its first column parts it from the view.
+        overlay: Some(Rect {
+            x: words.x + 1,
+            y: top + 1,
+            width: words.width - 1,
+            height: words.height - top,
+        }),
+        side: left,
+        top,
+        ..areas
+    }
+}
+
 impl Spotify {
     /// The first row of the bar, or the last of the pane where there is none.
     fn footer_of(&self, size: (u16, u16)) -> u16 {
@@ -205,7 +239,12 @@ impl Spotify {
                 top,
             };
         }
-        split(size.0, footer, &settings::get().lyric_look)
+        let set = settings::get();
+        let areas = split(size.0, footer, &set.lyric_look);
+        match self.top_rows(size) {
+            0 => areas,
+            top => dock(size.0, top, areas, &set),
+        }
     }
 
     /// The width and height that the view has.

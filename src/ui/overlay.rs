@@ -93,7 +93,16 @@ impl Spotify {
 
     /// `true` if the event is over the lyrics, so that no view gets it.
     pub(super) fn overlay_mouse(&mut self, event: &MouseEvent) -> bool {
-        let area = self.areas_for(self.size).overlay;
+        let areas = self.areas_for(self.size);
+        let area = areas.overlay.map(|mut area| {
+            // At the side, a click is counted as one in the view is: from under the top bar, and
+            // from the view's left edge.
+            if area.x > 1 {
+                area.x -= areas.side;
+                area.y -= areas.top;
+            }
+            area
+        });
         let Some(area) = area.filter(|area| area.contains(event.x, event.y)) else {
             return false;
         };
@@ -351,5 +360,78 @@ mod tests {
         pane.on_mouse(testing::mouse(MouseKind::ScrollUp, 90, 5));
         pane.on_mouse(testing::mouse(MouseKind::Up, 90, 5));
         assert_eq!((pane.screen.lyrics_top, pane.screen.lyrics_open), (0, true));
+    }
+
+    fn paneled(mode: LyricMode, size: (u16, u16)) -> Spotify {
+        let mut pane = pane(mode, size);
+        assert!(settings::update(|set| {
+            set.layout = settings::Layout::Spotify;
+            set.set_theme(crate::theme::Theme::Spotify);
+        })
+        .is_ok());
+        pane.on_resize(size.0, size.1);
+        pane
+    }
+
+    #[test]
+    fn with_panels_the_top_bar_and_library_stay_beside_the_lyrics() {
+        for (mode, size) in [(LyricMode::Side, (160, 40)), (LyricMode::Strip, (160, 40))] {
+            let mut pane = paneled(mode, size);
+            pane.open(Source::Liked);
+            fill();
+            pane.toggle_overlay();
+            let areas = pane.areas_for(size);
+            assert!(areas.top == 1 && areas.side > 0, "{mode:?}");
+            let shown = testing::screen_of(&pane, size.0, size.1);
+            assert!(shown.contains("Your Library"), "{shown}");
+            assert!(shown.contains("What do you want to play?"), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_narrow_pane_gives_up_the_library_before_the_view() {
+        for (width, side) in [(160, 28), (112, 28), (100, 7), (80, 0)] {
+            let mut pane = paneled(LyricMode::Side, (width, 30));
+            pane.toggle_overlay();
+            let areas = pane.areas_for((width, 30));
+            assert_eq!((areas.side, areas.top), (side, 1), "{width}");
+        }
+    }
+
+    #[test]
+    fn a_click_finds_the_side_lyrics_where_they_are_drawn() {
+        let mut pane = paneled(LyricMode::Side, (160, 40));
+        pane.open(Source::Liked);
+        fill();
+        pane.toggle_overlay();
+        let Some(area) = pane.areas_for(pane.size).overlay else {
+            panic!("no lyrics");
+        };
+        // A click in the middle of them reaches no view, and one on their button closes them.
+        pane.on_mouse(testing::mouse(MouseKind::Down, area.x + 5, area.y + 9));
+        assert_eq!(pane.screen.list.selected, 0);
+        assert!(pane.screen.lyrics_open);
+        pane.on_mouse(testing::mouse(MouseKind::Down, area.x + 1, area.y));
+        assert!(!pane.screen.lyrics_open);
+    }
+
+    #[test]
+    fn side_lyrics_leave_the_queue_page_and_their_own_header() {
+        let mut pane = paneled(LyricMode::Side, (160, 40));
+        assert!(settings::update(|set| set.lyrics = true).is_ok());
+        pane.toggle_overlay();
+        assert_eq!(pane.spread(pane.body()), crate::ui::now::Spread::Queue);
+        // What is said in place of the words is under the line that says where they are from.
+        let mut frame = Frame::new(160, 40);
+        pane.render(&mut frame);
+        let row = |text: &str| {
+            let op = frame
+                .ops
+                .iter()
+                .find(|op| testing::text_of(op).contains(text));
+            op.map(|op| op.y)
+        };
+        let source = row("lrclib.net");
+        assert!(source.is_some() && source < row("looking"), "{source:?}");
     }
 }
