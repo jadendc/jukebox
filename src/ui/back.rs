@@ -359,6 +359,8 @@ mod tests {
             after: format!("spotify:track:{at}"),
             context: context.to_owned(),
             rows: Vec::new(),
+            sources: Vec::new(),
+            before: Vec::new(),
             window: Window {
                 stops: None,
                 context: context.to_owned(),

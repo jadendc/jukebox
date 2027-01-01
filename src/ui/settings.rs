@@ -5,13 +5,13 @@
 
 use super::cells;
 use super::{
-    chrome::{accent_fill, clicked},
+    chrome::{accent_fill, clicked, on_text},
     lyric_settings::{self, Lyric},
     nav::{draw_page_header, over_back},
     recent, Spotify, View,
 };
 use crate::{
-    cover, kept_lists,
+    cover, kept_lists, lastfm,
     presence::Status,
     settings::{self, Layout, Settings},
     sleep,
@@ -38,7 +38,7 @@ pub(super) enum Section {
     Looks,
     Playing,
     Lyrics,
-    Online,
+    Unofficial,
     Sharing,
     More,
 }
@@ -48,12 +48,19 @@ const SECTIONS: [(Section, &str, &str); 6] = [
     (Section::Looks, " Looks ", "Looks"),
     (Section::Playing, " Playing ", "Play"),
     (Section::Lyrics, " Lyrics ", "Lyrics"),
-    (Section::Online, " Online ", "Online"),
+    (Section::Unofficial, " Unofficial ", "Extra"),
     (Section::Sharing, " Sharing ", "Share"),
     (Section::More, " More ", "More"),
 ];
+/// Said over what Jukebox doesn't back.
+const NOTICE: [&str; 4] = [
+    "Jukebox does not endorse, support or back anything on this page. Spotify's Developer Terms and Policy may not allow these features, so each is off unless you turn it on.",
+    "Turning one on is your own choice, at your own risk. Spotify may end your app's access.",
+    "Any of them will be removed if Spotify asks.",
+    "Jukebox is not affiliated with or endorsed by Spotify.",
+];
 /// From this width, the wide names all fit.
-const WIDE_TABS: u16 = 56;
+const WIDE_TABS: u16 = 60;
 
 /// The rows of the tabs and of the first line under them.
 const fn places(height: u16) -> (u16, u16) {
@@ -100,11 +107,15 @@ pub(super) const COLORS: [(&str, &str); 7] = [
 ];
 const STEPS: [i8; 4] = [1, 2, 5, 10];
 const LOUDNESS: [&str; 5] = ["auto", "off", "quiet", "normal", "loud"];
+const CACHES: [u32; 5] = [0, 500, 1000, 5000, 10_000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Key {
     /// One of how the lyrics look.
     Lyric(Lyric),
+    Dj,
+    Stations,
+    Scrobble,
     MusicBrainz,
     Wikipedia,
     Lyrics,
@@ -126,6 +137,7 @@ pub(super) enum Key {
     Terminal,
     Contrast,
     BigTargets,
+    Hints,
     Plain,
     Labels,
     Compact,
@@ -136,6 +148,10 @@ pub(super) enum Key {
     Forget,
     Player,
     Loudness,
+    Exclusive,
+    CacheSize,
+    TrueShuffle,
+    History,
     Sleep,
     Fade,
     Reopen,
@@ -206,6 +222,9 @@ fn change(settings: &mut Settings, key: Key, by: isize) {
         Key::Layout => settings.layout = turn(&Layout::ALL, settings.layout, by),
         Key::Sidebar => flip(&mut settings.hide_side),
         Key::Panel => flip(&mut settings.hide_panel),
+        Key::Dj => flip(&mut settings.dj),
+        Key::Stations => flip(&mut settings.stations),
+        Key::Scrobble => flip(&mut settings.scrobble),
         Key::MusicBrainz => flip(&mut settings.musicbrainz),
         Key::Wikipedia => flip(&mut settings.wikipedia),
         Key::Lyrics => flip(&mut settings.lyrics),
@@ -219,9 +238,14 @@ fn change(settings: &mut Settings, key: Key, by: isize) {
         Key::Contrast => flip(&mut settings.high_contrast),
         Key::Terminal => flip(&mut settings.terminal_colors),
         Key::BigTargets => flip(&mut settings.big_targets),
+        Key::Hints => flip(&mut settings.key_hints),
         Key::FromCover => flip(&mut settings.accent_from_cover),
         Key::Background => flip(&mut settings.fade_background),
         Key::Fade => flip(&mut settings.fade_on_sleep),
+        Key::Exclusive => flip(&mut settings.exclusive),
+        Key::TrueShuffle => flip(&mut settings.true_shuffle),
+        Key::History => flip(&mut settings.history),
+        Key::CacheSize => settings.cache_mb = turn(&CACHES, settings.cache_mb, by),
         Key::Reopen => flip(&mut settings.reopen_off),
         Key::LowPower => flip(&mut settings.low_power),
         Key::Popup => flip(&mut settings.song_popup),
@@ -279,18 +303,22 @@ impl Spotify {
         let typed = &self.screen.hex;
         let custom = if typed.is_empty() { &accent } else { typed };
         vec![
+            heading("Appearance"),
             row(Key::Layout, "Layout", now.layout.name(), &["Classic is one column, as before."]),
             row(Key::Theme, "Theme", now.theme().name(), &["All but amber paint the whole pane."]),
             row(Key::Accent, "Accent color", color, &[]),
             row(Key::Custom, "Custom color", custom.as_str(), &["Type six hex digits."]),
             row(Key::FromCover, "Color from cover", switch(now.accent_from_cover), &["The accent color follows what plays."]),
             row(Key::Background, "Fading background", switch(now.fade_background), &["The pane takes the cover's color, fading between songs."]),
+            heading("Readability"),
             row(Key::Terminal, "Terminal colors", switch(now.terminal_colors), &["No colors but your terminal's, and the covers'. Theme and accent are left out."]),
             row(Key::Contrast, "High contrast", switch(now.high_contrast), &["White on black, and no dim text."]),
             row(Key::Plain, "Plain symbols", switch(now.plain), &["ASCII in place of special glyphs."]),
             row(Key::Labels, "Words on buttons", switch(now.labels), &[]),
             row(Key::Compact, "Compact rows", switch(now.compact), &["One line each, without covers. The compact layout always does."]),
             row(Key::BigTargets, "Bigger click targets", switch(now.big_targets), &["Room between rows, and a click beside or below a button counts."]),
+            row(Key::Hints, "Key hints", switch(now.key_hints), &["The keys that work where you are, along the bottom."]),
+            heading("Pictures and panels"),
             row(Key::Pictures, "Pictures", switch(cover::pictures()), &["Real pictures where Rex can show them."]),
             row(Key::Sidebar, "Sidebar", switch(!now.hide_side), &["In wide panes, not in classic. Key B."]),
             row(Key::Panel, "Now-playing panel", switch(!now.hide_panel), &["In the widest panes, spotify-like only. Key N."]),
@@ -333,7 +361,29 @@ impl Spotify {
                 &["Left out of lists, and skipped while Jukebox is open: a second or two may be heard, up to ten if started elsewhere. Spotify's own explicit filter, in its app, is the reliable block."],
             ),
             row(Key::Player, "Plays on", player, &overridden),
+            row(
+                Key::TrueShuffle,
+                "True shuffle",
+                switch(now.true_shuffle),
+                &["The shuffle button of a list picks an order itself, of its first 1000 songs, and plays up to 500. Asks Spotify once for each 50 songs. The list is no longer what plays."],
+            ),
             row(Key::Loudness, "Soloist loudness", loudness, &["From the next Soloist start."]),
+            row(
+                Key::Exclusive,
+                "Soloist takes the output",
+                switch(now.exclusive),
+                &["Other programs may go silent while it plays. From the next Soloist start."],
+            ),
+            row(
+                Key::CacheSize,
+                "Soloist cache",
+                if now.cache_mb == 0 {
+                    "no limit".to_owned()
+                } else {
+                    format!("{} MB", now.cache_mb)
+                },
+                &["From the next Soloist start."],
+            ),
             row(
                 Key::Sleep,
                 "Sleep timer",
@@ -350,10 +400,36 @@ impl Spotify {
         ]
     }
 
-    fn online_rows() -> Vec<Row> {
+    /// What Jukebox offers but doesn't back, under a notice that says so.
+    fn unofficial_rows() -> Vec<Row> {
         let now = settings::get();
+        let share = &now.share;
+        let scrobbles: &[&str] = if lastfm::connected() {
+            &["What you play goes to your Last.fm account."]
+        } else {
+            &["Needs an API account of yours. Run: rexkit-jukebox setup lastfm"]
+        };
+        let notice = Row {
+            notes: NOTICE.iter().map(|&note| note.to_owned()).collect(),
+            ..heading("Unofficial: at your own risk")
+        };
         vec![
-            heading("Outside Spotify, off unless you turn them on"),
+            notice,
+            row(Key::Dj, "DJ", switch(now.dj), &["Starts Spotify's DJ, by a link that Spotify doesn't document."]),
+            row(Key::Stations, "Saved stations", switch(now.stations), &["Saves and plays links to mixes, the daylist and radio."]),
+            row(
+                Key::Lyrics,
+                "Lyrics (LRCLIB)",
+                switch(now.lyrics),
+                &["Gets title, artist, album and length. Spotify's Developer Policy doesn't allow it and may end your app's access."],
+            ),
+            row(
+                Key::History,
+                "Listening history",
+                switch(now.history),
+                &["Keeps what you play on this computer, for Your recap in the library. rexkit-jukebox history erase deletes it. Spotify's Developer Policy restricts listening statistics."],
+            ),
+            row(Key::Scrobble, "Last.fm scrobbling", switch(now.scrobble), scrobbles),
             row(
                 Key::MusicBrainz,
                 "MusicBrainz",
@@ -366,12 +442,8 @@ impl Spotify {
                 switch(now.wikipedia),
                 &["Biographies, with MusicBrainz on. Wikidata and Wikipedia get the entry that MusicBrainz links to."],
             ),
-            row(
-                Key::Lyrics,
-                "Lyrics (LRCLIB)",
-                switch(now.lyrics),
-                &["Gets title, artist, album and length. Spotify's Developer Policy doesn't allow it and may end your app's access."],
-            ),
+            row(Key::Discord, "Discord status", switch(share.discord), &["Anyone who sees your profile sees what you hear. Stays while Jukebox or its player runs."]),
+            row(Key::ShareFile, "Now-playing files", switch(share.file), &["nowplaying.txt and .json, for overlays, status bars and scripts."]),
         ]
     }
 
@@ -387,15 +459,23 @@ impl Spotify {
         let file = store::path("nowplaying.json");
         about.push(format!("The files are beside {}.", file.display()));
         vec![
-            heading("What plays, told to others. Off unless you turn it on"),
-            row(Key::Discord, "Discord status", switch(share.discord), &["Anyone who sees your profile sees what you hear. Stays while Jukebox or its player runs."]),
-            row(Key::ShareFile, "Now-playing files", switch(share.file), &["nowplaying.txt and .json, for overlays, status bars and scripts."]),
+            heading("Discord status and files are turned on under Unofficial"),
             heading("What is told"),
             row(Key::ShareAlbum, "Album name", switch(share.album), &[]),
             row(Key::ShareCover, "Cover picture", switch(share.cover), &[]),
             row(Key::ShareTime, "Time left", switch(share.time), &[]),
-            row(Key::ShareLink, "Link to the song", switch(share.link), &["Discord shows its button to others, not to you."]),
-            row(Key::SharePaused, "Also when paused", switch(share.paused), &[]),
+            row(
+                Key::ShareLink,
+                "Link to the song",
+                switch(share.link),
+                &["Discord shows its button to others, not to you."],
+            ),
+            row(
+                Key::SharePaused,
+                "Also when paused",
+                switch(share.paused),
+                &[],
+            ),
             not_set_here(about),
         ]
     }
@@ -443,6 +523,10 @@ impl Spotify {
             not_set_here(vec![
                 "Font size and screen readers are your terminal's: a pane can't set them.".to_owned(),
             ]),
+            Row {
+                notes: vec![concat!("Jukebox ", env!("CARGO_PKG_VERSION")).to_owned()],
+                ..heading("Version")
+            },
         ]
     }
 
@@ -451,7 +535,7 @@ impl Spotify {
             Section::Looks => self.looks_rows(),
             Section::Playing => self.playing_rows(),
             Section::Lyrics => Self::lyric_rows(),
-            Section::Online => Self::online_rows(),
+            Section::Unofficial => Self::unofficial_rows(),
             Section::Sharing => Self::sharing_rows(),
             Section::More => self.more_rows(),
         }
@@ -467,8 +551,8 @@ impl Spotify {
         let room = usize::from(columns.saturating_sub(6)).max(1);
         let big = settings::get().big_targets;
         let accented = Style::plain().fg(settings::get().accent());
-        // What an outside service gets is said before it is chosen.
-        let all_notes = self.screen.section == Section::Online;
+        // What there is to know is said before any of it is chosen.
+        let all_notes = self.screen.section == Section::Unofficial;
         let mut lines = Vec::new();
         let mut chosen = (0, 0);
         for (at, one) in self.setting_rows().into_iter().enumerate() {
@@ -675,7 +759,7 @@ impl Spotify {
         }
     }
 
-    /// A click changes what is on its line, the right button the other way.
+    /// A click changes the setting that it is on, the right button the other way.
     pub(super) fn settings_mouse(&mut self, event: &MouseEvent) {
         match event.kind {
             MouseKind::ScrollUp => self.move_setting(-1),
@@ -714,17 +798,36 @@ impl Spotify {
                     (lines, Self::settings_top(height, chosen))
                 };
                 let at = at + usize::from(row);
-                let Some(&(.., clicked)) = lines.get(at).and_then(|line| line.first()) else {
+                let Some(line) = lines.get(at) else {
+                    return;
+                };
+                let Some(&(.., clicked)) = line.first() else {
                     return;
                 };
                 let rows = self.setting_rows();
                 if rows[clicked].key.is_none() {
                     return;
                 }
+                // The page has switches and buttons to hit; the plain list, the name and value.
+                let parts = if paged {
+                    let control = line.get(1).filter(|_| line[0].1 == rows[clicked].label);
+                    control.map_or(&[][..], std::slice::from_ref)
+                } else {
+                    &line[..]
+                };
+                let mut parts = parts.iter();
+                let hit = parts.find(|(x, text, ..)| on_text(event.x, *x, text));
+                if hit.is_none() && !settings::get().big_targets {
+                    return;
+                }
+                // The arrow that points back goes back.
+                let back = hit.is_some_and(|(x, text, ..)| {
+                    text.trim_start().starts_with('‹') && (*x..*x + 3).contains(&event.x)
+                });
                 self.move_setting(0);
                 self.screen.setting = choosable(&rows[..clicked]);
                 let right = event.button.as_deref() == Some("right");
-                self.choose_setting(if right { -1 } else { 1 });
+                self.choose_setting(if right || back { -1 } else { 1 });
             }
             _ => {}
         }
@@ -885,12 +988,12 @@ mod tests {
         pane.on_mouse(testing::mouse(MouseKind::Down, 6, y));
         assert!(!settings::get().wikipedia);
         pane.on_mouse(testing::mouse(MouseKind::ScrollDown, 6, y));
-        assert_eq!(pane.screen.setting, 2);
+        assert_eq!(pane.screen.setting, 7);
         pane.on_mouse(testing::mouse(MouseKind::ScrollUp, 6, y));
-        assert_eq!(pane.screen.setting, 1);
+        assert_eq!(pane.screen.setting, 6);
         // A heading takes no click.
         pane.on_mouse(testing::mouse(MouseKind::Down, 6, places(60).1));
-        assert_eq!(pane.screen.setting, 1);
+        assert_eq!(pane.screen.setting, 6);
     }
 
     #[test]
@@ -1074,6 +1177,16 @@ mod tests {
     }
 
     #[test]
+    fn soloists_output_and_cache_are_chosen_in_the_settings() {
+        let mut chosen = Settings::default();
+        change(&mut chosen, Key::Exclusive, 1);
+        change(&mut chosen, Key::CacheSize, 1);
+        assert_eq!((chosen.exclusive, chosen.cache_mb), (true, 500));
+        change(&mut chosen, Key::CacheSize, -1);
+        assert_eq!(chosen.cache_mb, 0);
+    }
+
+    #[test]
     fn a_step_of_one_percent_moves_both_sliders_by_one() {
         playing();
         set("Volume step", |now| now.volume_step() == 1);
@@ -1225,7 +1338,7 @@ mod tests {
             shift: true,
             ..testing::key("Tab")
         });
-        assert_eq!(pane.screen.section, Section::Online);
+        assert_eq!(pane.screen.section, Section::Unofficial);
         // Its notes say what goes out, whichever row is chosen.
         let shown = testing::screen_of(&pane, 80, 60);
         assert!(shown.contains("ISRC") && shown.contains("Developer Policy"));

@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+## 0.3.0 - 2027-01-01
+
+### New
+
+- **DJ.** Start Spotify's DJ from its row in the sidebar, its button in the bottom bar, `D`, the `dj` command or the Rex method. While it plays, a click on the button skips to its next set.
+- **Saved stations.** Mixes, the daylist, radio and other playlists that Spotify makes can be saved by their link and played by name (`station add`, `station play`).
+- **Last.fm scrobbling**, with an API account of your own (`setup lastfm`).
+- **Listening history and recap.** Opt in, and your top songs and artists of the week, month or all time are kept on this computer only.
+- **True shuffle.** An optional setting that has the shuffle button of a list pick a uniformly random order.
+- **Soloist audio options:** the output device, exclusive output and the cache size.
+- **Song pages show the song's cover.**
+- **An Unofficial tab** in the settings for what Jukebox does not back: DJ, saved stations, lyrics, the listening history, Last.fm, MusicBrainz, Wikipedia, the Discord status and the now-playing files. All of it is off until you turn it on.
+- A Key hints setting, and the version of Jukebox at the end of the settings.
+
+### Changed
+
+- A right click opens a small menu where the pointer is, in the spotify-like layout.
+- The settings are cards under headings, with switches.
+- A click in the settings, a menu or the recent searches counts only on the thing itself, not anywhere on its line. Bigger click targets keeps the whole line.
+- The keys that work are hidden unless Key hints is on, and then are along the bottom.
+- The tall bottom bar stays while nothing plays, and the now-playing panel is folded until something does.
+- There is room under the cover in the bottom bar.
+- While this computer plays, the songs under the player come from Soloist, with your queue and autoplay marked.
+- Search puts Spotify's own best match first.
+- On an artist's page, the line under their name opens what there is about them.
+
+### Fixed
+
+- Lyrics are found when LRCLIB's copy of a song is another length than Spotify's. Their times are kept, and may be off for such a song.
+- Lyrics without times are only shown when LRCLIB has no timed copy, and say that they are not synced.
+- The artist's photo in the side panel is no longer drawn in blocks while a song's or an artist's page is open.
+
 ## 0.2.1 - 2027-01-01
 
 - The install command uses `--locked`, so that it builds with the versions that were tested.

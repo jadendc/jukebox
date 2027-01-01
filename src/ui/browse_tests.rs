@@ -184,11 +184,48 @@ fn pins_go_first_and_the_wheel_scrolls() {
         pane.on_mouse(down.clone());
     }
     assert!(!shows(&pane));
-    pane.on_mouse(testing::mouse(MouseKind::ScrollUp, 5, 6));
+    for _ in 0..5 {
+        pane.on_mouse(testing::mouse(MouseKind::ScrollUp, 5, 6));
+    }
     assert!(shows(&pane));
     // Elsewhere and other events do nothing.
     pane.on_mouse(testing::mouse(MouseKind::Up, 5, 6));
     click(&mut pane, 5, 37);
+}
+
+#[test]
+fn the_sidebar_has_the_dj_under_liked_songs() {
+    crate::testing::allow();
+    playing("");
+    let mut pane = pane(Layout::Spotify);
+    let row = at(&pane, "DJ", 1);
+    assert!(at(&pane, "Liked Songs", 1).1 < row.1, "{}", screen(&pane));
+    assert!(screen(&pane).contains("Click to listen"));
+    let cover = "lexicon-assets.spotifycdn.com/Your-DJ-Cover-Art";
+    assert!(pane.side_thumbs().iter().any(|url| url.contains(cover)));
+    // A right click doesn't pin it, and no list of it opens.
+    let view = pane.screen.view;
+    let mut event = testing::mouse(MouseKind::Down, row.0, row.1);
+    event.button = Some("right".to_owned());
+    pane.on_mouse(event);
+    assert!(!super::pins::is_pinned(crate::stations::DJ));
+    let words = testing::started().into_iter();
+    let starts = words.filter(|words| words.iter().any(|word| word == crate::stations::DJ));
+    assert_eq!(starts.count(), 1);
+    assert_eq!(pane.screen.view, view);
+    // While it plays here, a click moves it on.
+    playing(crate::stations::DJ);
+    Report::update(|report| {
+        if let Some(now) = report.playback.as_mut() {
+            now.playing = true;
+        }
+    });
+    pane.report = Report::load();
+    let before = testing::started().len();
+    assert!(settings::update(|set| set.player = crate::soloist::Player::Soloist).is_ok());
+    click(&mut pane, row.0, row.1);
+    let since = testing::started().split_off(before);
+    assert!(since.iter().any(|words| words == &["dj-next"]), "{since:?}");
 }
 
 #[test]

@@ -107,6 +107,13 @@ pub(super) fn quiet_fill() -> Style {
 }
 
 /// Which of the buttons is at `column`. With bigger targets, or beside one.
+/// Whether a click at `column` is on `text`, which starts at column `from`. With bigger targets
+/// the whole line counts.
+pub(super) fn on_text(column: u16, from: u16, text: &str) -> bool {
+    let on = (usize::from(from)..usize::from(from) + width(text)).contains(&usize::from(column));
+    on || crate::settings::get().big_targets
+}
+
 pub(super) fn clicked<T: Copy>(row: &[(u16, &str, T)], column: u16) -> Option<T> {
     let at = |slack: usize| {
         row.iter().find(|(x, label, _)| {
@@ -407,9 +414,11 @@ impl Spotify {
 
     /// How many rows the bar takes at the bottom, with the empty one that is left below.
     pub(super) fn bar_rows(&self, size: (u16, u16)) -> u16 {
-        let Some(playback) = &self.report.playback else {
+        // The tall bar stays with nothing playing, as the app's does.
+        let idle = self.report.playback.is_none();
+        if idle && !(self.logged_in && self.tall(size)) {
             return 0;
-        };
+        }
         if size.1 < BAR_AT_ALL || self.has_no_bar(size) {
             0
         } else if self.tall(size) {
@@ -418,7 +427,8 @@ impl Spotify {
             2
         } else {
             // The other layouts say the quality beside the device.
-            3 + u16::from(!modern() && quality(playback).is_some())
+            let playing = self.report.playback.as_ref();
+            3 + u16::from(!modern() && playing.and_then(quality).is_some())
         }
     }
 
@@ -621,12 +631,12 @@ impl Spotify {
     pub(super) fn draw_now_bar(&self, frame: &mut Frame) {
         let size = (frame.width, frame.height);
         let rows = self.bar_rows(size);
+        if rows > 0 && self.tall(size) {
+            return self.draw_deck(frame);
+        }
         let Some(playback) = self.report.playback.as_ref().filter(|_| rows > 0) else {
             return;
         };
-        if self.tall(size) {
-            return self.draw_deck(frame);
-        }
         let dim = Style::plain().dim();
         let bold = Style::plain().bold();
         let y = frame.height - rows + 1;

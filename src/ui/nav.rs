@@ -10,7 +10,7 @@
 //!   esc back · more keys
 //! ```
 
-use rexkit_block::{widgets::truncate, Frame, MouseEvent, MouseKind, Style};
+use rexkit_block::{widgets::truncate, DrawOp, Frame, MouseEvent, MouseKind, Span, Style};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -81,9 +81,24 @@ pub(super) fn draw_header_in(frame: &mut Frame, area: Rect, title: &str, keys: &
     frame.print_styled(area.x + BACK_X - 1, area.y, BACK, accent_fill());
     draw_title(frame, (area.x + AFTER_BACK - 1, area.y), end, title);
     if !keys.is_empty() && area.height > 1 {
-        let keys = truncate(keys, usize::from(area.width.saturating_sub(3)));
-        frame.print_styled(area.x + 2, area.y + 1, keys, Style::plain().dim());
+        print_hint(frame, area.x + 2, area.width.saturating_sub(3), keys);
     }
+}
+
+/// Rows from here on say which keys work: the pane moves them to the bottom, or drops them.
+pub(super) const HINT: u16 = 1000;
+
+pub(super) fn print_hint(frame: &mut Frame, x: u16, room: u16, keys: &str) {
+    let keys = truncate(keys, usize::from(room));
+    if !crate::settings::get().key_hints {
+        return;
+    }
+    // Put in by hand: a frame takes no print below itself.
+    frame.ops.push(DrawOp {
+        x,
+        y: HINT,
+        spans: vec![Span::styled(keys, Style::plain().dim())],
+    });
 }
 
 fn draw_title(frame: &mut Frame, at: (u16, u16), end: u16, title: &str) {
@@ -373,5 +388,29 @@ mod tests {
         pane.screen.view = View::Player;
         pane.go_back();
         assert_eq!(pane.screen.view, View::Player);
+    }
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use crate::{settings, testing};
+    use rexkit_block::{Frame, RexBlock};
+
+    #[test]
+    fn the_keys_are_said_at_the_bottom_and_only_when_wanted() {
+        testing::login();
+        let mut pane = testing::pane();
+        testing::hints();
+        pane.on_resize(100, 40);
+        pane.on_key(testing::key(","));
+        let mut frame = Frame::new(100, 40);
+        pane.render(&mut frame);
+        let said = frame
+            .ops
+            .iter()
+            .find(|op| testing::text_of(op).contains("tab section"));
+        assert!(said.is_some_and(|op| op.y > 20 && op.y <= 40));
+        assert!(settings::update(|set| set.key_hints = false).is_ok());
+        assert!(!testing::screen_of(&pane, 100, 40).contains("tab section"));
     }
 }

@@ -373,10 +373,14 @@ impl Spotify {
                 title.clear();
             }
             draw_page_header(frame, &title, &format!("esc back · {help}"));
-            None
+            // How to try again is part of what went wrong.
+            if listing.problem.is_some() {
+                line(frame, 3, 2, help, dim.clone());
+            }
+            false
         } else {
             frame.print(3, TAB_ROW + 1, title);
-            Some(TAB_ROW + 2)
+            true
         };
 
         let mut rows = visible(&listing, &self.screen);
@@ -405,8 +409,10 @@ impl Spotify {
                 line(frame, 3, 4, rest, dim.clone());
             }
             _ => {
-                if let Some(row) = hints_row {
-                    line(frame, 3, row, help, dim.clone());
+                if hints_row && listing.problem.is_some() {
+                    line(frame, 3, TAB_ROW + 2, help, dim.clone());
+                } else if hints_row {
+                    super::nav::print_hint(frame, 3, frame.width.saturating_sub(4), help);
                 }
                 // The chips stay beside the sort. A note or a problem takes their row.
                 let said = listing.note.is_some() || listing.problem.is_some();
@@ -665,6 +671,8 @@ impl Spotify {
             Some(Source::AddTo { .. }) => "Add to which playlist?",
             Some(Source::Queue) => "Up next",
             Some(Source::Devices) => "Devices",
+            Some(Source::Stations) => "DJ and stations",
+            Some(Source::Recap | Source::RecapOf { .. }) => "Your recap",
             Some(
                 Source::Playlist { name, .. }
                 | Source::Album { name, .. }
@@ -808,6 +816,19 @@ impl Spotify {
             return true;
         }
         let found = &listing.rows[rows[n]];
+        // On an artist's own page, the line under the name leads to what there is about them, and
+        // the name still plays.
+        if found.kind == "artist" && matches!(listing.source, Some(Source::Artist { .. })) {
+            let under = top + self.above(listing, rows, n) + 1;
+            let cells = usize::from(self.body().0.saturating_sub(TEXT_X + 1));
+            let says = columns::two_lines(found, cells).1;
+            let from = usize::from(TEXT_X);
+            let over = (from..from + width(says.trim_end())).contains(&usize::from(event.x));
+            if self.row_height() >= 2 && event.y == under && over {
+                self.open_info(&found.uri);
+                return true;
+            }
+        }
         if self.row_height() < 2
             || self.is_card(listing, rows, n)
             || !found.album_uri.starts_with("spotify:album:")
@@ -1127,7 +1148,9 @@ mod tests {
 
     #[test]
     fn each_list_has_its_name_and_hints() {
+        testing::hints();
         let mut pane = testing::pane();
+        testing::hints();
         let named = |name: &str| (format!("spotify:x:{name}"), name.to_owned());
         let (uri, name) = named("Mine");
         for (source, title, hint) in [
@@ -1226,6 +1249,36 @@ mod tests {
         let at = |y| frame.ops.iter().find(|op| op.y == y && op.x == 3);
         assert!(at(ROWS_FROM).is_some_and(|op| width(&op.spans[0].text) == 96));
         assert!(at(15).is_some_and(|op| op.spans[0].text.starts_with('░')));
+    }
+
+    #[test]
+    fn the_line_under_an_artists_name_leads_to_what_there_is_about_them() {
+        let mut pane = testing::pane();
+        pane.on_resize(100, 40);
+        let (uri, name) = ("spotify:artist:a".to_owned(), "Mac".to_owned());
+        pane.open(Source::Artist {
+            uri: uri.clone(),
+            name,
+        });
+        Listing::update(|listing| {
+            listing.loading = false;
+            listing.rows = vec![Found {
+                kind: "artist".to_owned(),
+                name: "Mac".to_owned(),
+                uri: uri.clone(),
+                album: "About ›".to_owned(),
+                ..Found::default()
+            }];
+        });
+        let mut frame = Frame::new(100, 40);
+        pane.render(&mut frame);
+        let said = frame
+            .ops
+            .iter()
+            .find(|op| testing::text_of(op).starts_with("artist · About"));
+        let (x, y) = said.map_or((0, 0), |op| (op.x, op.y));
+        pane.on_mouse(testing::mouse(MouseKind::Down, x + 1, y));
+        assert_eq!(pane.screen.view, View::Info);
     }
 
     #[test]

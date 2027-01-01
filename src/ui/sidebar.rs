@@ -12,15 +12,17 @@
 use super::{
     accent,
     chrome::{accent_fill, clicked, quiet_fill},
+    deck,
     layout::FOLDED,
     Spotify, View,
 };
 use crate::{
     api::{Found, Source},
+    art::{Button, Icon},
     library::source_of,
     settings::{self, Layout},
     state::UpNext,
-    thumbs,
+    stations, thumbs,
 };
 use rexkit_block::{widgets::truncate, Frame, MouseEvent, MouseKind, Style};
 use serde::{Deserialize, Serialize};
@@ -82,8 +84,27 @@ pub(super) fn liked() -> Found {
     }
 }
 
+/// Behind the ring where it stands for a cover.
+const DJ_TILE: &str = "#1246b8";
+
+/// The DJ's own cover, which Soloist names while it plays. The Web API doesn't show the list.
+const DJ_COVER: &str = "https://lexicon-assets.spotifycdn.com/Your-DJ-Cover-Art-300.png";
+
+/// The DJ, as a row.
+fn dj() -> Found {
+    Found {
+        name: "DJ".to_owned(),
+        image: DJ_COVER.to_owned(),
+        uri: stations::DJ.to_owned(),
+        ..Found::default()
+    }
+}
+
 /// What a row is, under its name.
 pub(super) fn about(found: &Found) -> String {
+    if found.uri == stations::DJ {
+        return "Click to listen".to_owned();
+    }
     let kind = match found.kind.as_str() {
         "song" => return found.by.clone(),
         "artist" => "Artist",
@@ -216,7 +237,11 @@ impl Spotify {
         .clone();
         rows.sort_by_key(|row| !super::pins::is_pinned(&row.uri));
         if on == Shelf::Playlists {
+            rows.retain(|row| row.uri != stations::DJ);
             rows.insert(0, liked());
+            if settings::get().dj {
+                rows.insert(1, dj());
+            }
         }
         rows
     }
@@ -253,14 +278,38 @@ impl Spotify {
         if found.uri == LIKED {
             frame.print_styled(x, y, " ♥  ", accent_fill());
             frame.print_styled(x, y + 1, "    ", accent_fill());
-        } else if !self
+        } else if self
             .thumbs()
             .draw(frame, x, y, &found.image, self.marks_pictures())
         {
+        } else if found.uri == stations::DJ {
+            // Until its cover is here.
+            self.draw_dj(frame, (x, y));
+        } else {
             for y in y..y + thumbs::ROWS {
                 frame.print_styled(x, y, "░░░░", Style::plain().dim());
             }
         }
+    }
+
+    /// The DJ's ring on a square, which stands for its cover.
+    fn draw_dj(&self, frame: &mut Frame, at: (u16, u16)) {
+        if !self.marks_pictures() {
+            let style = Style::plain().fg(deck::DJ_RING).bg(deck::DJ_DISC);
+            frame.print_styled(at.0, at.1, " DJ ", style.clone());
+            frame.print_styled(at.0, at.1 + 1, "    ", style);
+            return;
+        }
+        let (canvas, ..) = deck::colors();
+        let ground = settings::get().palette().background;
+        let what = Button {
+            icon: Icon::DjCover,
+            ink: deck::DJ_RING.to_owned(),
+            ground: ground.map_or(canvas, str::to_owned),
+            disc: Some(DJ_TILE.to_owned()),
+            dot: false,
+        };
+        deck::draw_button(frame, at, &what, deck::says(Icon::DjCover));
     }
 
     pub(super) fn draw_sidebar(&self, frame: &mut Frame) {
@@ -409,6 +458,11 @@ impl Spotify {
         let Some((line, row)) = shown.into_iter().find(|&(line, _)| at(line)) else {
             return;
         };
+        if row.uri == stations::DJ {
+            self.screen.help = false;
+            self.screen.menu = None;
+            return self.dj_button();
+        }
         let right = event.button.as_deref() == Some("right");
         let marked = !places.folded
             && super::pins::is_pinned(&row.uri)

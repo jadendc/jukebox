@@ -25,6 +25,7 @@ const KEYS: &[(&str, &str)] = &[
     (",", "settings"),
     ("tab", "in settings: next section"),
     ("d", "devices"),
+    ("D", "start DJ"),
     ("r", "refresh"),
     ("o", "open in the Spotify app, or on the web"),
     ("y", "copy the link"),
@@ -129,7 +130,9 @@ mod tests {
 
     #[test]
     fn pages_through_every_key() {
+        testing::hints();
         let mut pane = testing::pane();
+        testing::hints();
         pane.on_key(testing::key("?"));
         let mut seen = String::new();
         let pages = KEYS.len().div_ceil(Spotify::help_rows(24));

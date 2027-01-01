@@ -233,7 +233,7 @@ fn layout(uri: &str, kept: Option<Page>, (columns, height): (u16, u16)) -> Layou
     };
     let wide_enough = columns >= cover::COLUMNS + 6 && height >= 22;
     if wide_enough && !page.image.is_empty() {
-        let photo = Cover::load_as(true);
+        let photo = Cover::load_page();
         if photo.url == page.image {
             layout.photo = Some(photo);
             layout.lines.resize_with(PHOTO, Vec::new);
@@ -330,10 +330,18 @@ impl Spotify {
     pub(super) fn want_info(&mut self) {
         self.screen.retries = 0;
         let uri = self.page_uri().to_owned();
-        let kept = info::load(&uri);
-        if !uri.is_empty() && !kept.is_some_and(|page| page.whole && page.asked == info::may_ask())
-        {
+        if uri.is_empty() {
+            return;
+        }
+        let song = uri.starts_with("spotify:track:");
+        let kept = info::load(&uri)
+            .filter(|page| page.whole && page.asked == info::may_ask() && (page.pictured || !song));
+        let Some(page) = kept else {
             self.start(&["info", &uri]);
+            return;
+        };
+        if !page.image.is_empty() && Cover::load_page().url != page.image {
+            self.start(&["info", &uri, "picture"]);
         }
     }
 

@@ -7,7 +7,8 @@ use crate::{
     api::{self, Error, Found, Playback, Source, Window},
     cover, desktop, explicit,
     hearts::{self, Hearts},
-    held, info, kept_lists, library, live, lyrics, notify, once, played, sleep, soloist,
+    held, history, info, kept_lists, lastfm, library, live, lyrics, notify, once, played, settings,
+    sleep, soloist,
     state::{setting, Listing, Queue, Report, UpNext, ALL},
     store::{now_ms, Lock},
     sys, thumbs,
@@ -63,6 +64,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
             }
         }
         ["poll"] => refresh(None),
+        ["dj-next"] => soloist::next_set(),
         ["jump", uris] => {
             let done = jump(&uris.split(',').collect::<Vec<_>>(), &turn);
             // The next one picked must not wait for what follows.
@@ -74,6 +76,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
         ["more", context, ..] => more(context),
         ["info", uri] => info::fetch(uri),
         ["info", uri, "card"] => info::fetch_card(uri),
+        ["info", uri, "picture"] => info::fetch_picture(uri),
         ["hearts", ref uris @ ..] => hearts::fetch(uris),
         ["queue-many", uris] => queue_many(uris),
         ["thumbs", ref urls @ ..] => thumbs::fetch(urls),
@@ -228,7 +231,20 @@ fn settle(failed: Option<Error>) {
 /// Asks what plays after the song `after`, which the pane noted before it started this, and where
 /// the song is in what plays.
 fn up_next(after: &str) {
-    let asked = api::list(&Source::Queue, 0).and_then(|mut page| {
+    // Soloist knows more of it, and asking it costs Spotify nothing.
+    let told = live::coming();
+    let sources = told.as_ref().map(|told| told.sources.clone());
+    let before = told.as_ref().map(|told| told.before.clone());
+    let page = told.map_or_else(
+        || api::list(&Source::Queue, 0),
+        |told| {
+            Ok(api::Page {
+                rows: told.rows,
+                ..api::Page::default()
+            })
+        },
+    );
+    let asked = page.and_then(|mut page| {
         let old = UpNext::load();
         if old.after != after {
             return Ok(());
@@ -239,12 +255,15 @@ fn up_next(after: &str) {
         if window.rows.is_empty() {
             window = held::window(after, old.window.at).unwrap_or_default();
         }
-        let next = UpNext {
+        let mut next = UpNext {
             after: after.to_owned(),
             context: old.context.clone(),
             rows: page.rows,
             window,
+            sources: sources.unwrap_or_default(),
+            before: before.unwrap_or_default(),
         };
+        next.sources.truncate(next.rows.len());
         // Another song may have started meanwhile, or the queue changed.
         let now = UpNext::load();
         if now.after == after && now.context == old.context {
@@ -434,6 +453,12 @@ fn resume(device: &str, last: Option<&Playback>) -> Result<(), Error> {
 /// too. With no device active that fails, or with one given it may be for another, so then it is
 /// set after.
 fn shuffled(uri: &str, device: Option<&str>) -> Result<(), Error> {
+    if settings::get().true_shuffle {
+        let mut uris = api::every(uri)?;
+        if !uris.is_empty() {
+            return play_mixed(&mut uris, device);
+        }
+    }
     let shuffle = || api::control(&["shuffle", "true"]).unwrap_or(Ok(()));
     let early = device.is_none() && shuffle().is_ok();
     api::start(uri, None, 0, device)?;
@@ -441,6 +466,39 @@ fn shuffled(uri: &str, device: Option<&str>) -> Result<(), Error> {
         Ok(())
     } else {
         shuffle()
+    }
+}
+
+/// The most songs sent to play at once.
+const MIXED: usize = 500;
+
+/// A number below `count`, each as likely as the others.
+fn below(count: u32) -> Result<u32, Error> {
+    // The few at the top would make the first numbers likelier.
+    let fair = u32::MAX - u32::MAX % count;
+    loop {
+        let any = getrandom::u32().map_err(|err| Error::Other(err.to_string()))?;
+        if any < fair {
+            return Ok(any % count);
+        }
+    }
+}
+
+/// Plays `uris` in an order in which every one is as likely, with Spotify's shuffle off.
+fn play_mixed(uris: &mut [String], device: Option<&str>) -> Result<(), Error> {
+    for last in (1..uris.len()).rev() {
+        let count = u32::try_from(last + 1).unwrap_or(u32::MAX);
+        let other = usize::try_from(below(count)?).unwrap_or(0);
+        uris.swap(last, other);
+    }
+    let sent: Vec<&str> = uris.iter().take(MIXED).map(String::as_str).collect();
+    let in_order = || api::control(&["shuffle", "false"]).unwrap_or(Ok(()));
+    let early = device.is_none() && in_order().is_ok();
+    api::play_songs(&sent, 0, device)?;
+    if early {
+        Ok(())
+    } else {
+        in_order()
     }
 }
 
@@ -510,6 +568,9 @@ fn refresh(failed: Option<Error>) {
     });
     // After the song shows: its cover, and whether it is saved.
     let song = report.playback.filter(|_| report.problem.is_none());
+    if let Some(song) = &song {
+        lastfm::deliver(&history::observe(song, now_ms()));
+    }
     if let Some(saved) = song.as_ref().and_then(decorate) {
         Report::update(|report| report.saved = Some(saved));
     }
@@ -854,6 +915,32 @@ mod tests {
         let details = r#"{"name":"N","description":"","public":false,"cover":null}"#;
         assert!(run(&["details", "spotify:playlist:p", details]));
         assert!(Listing::load().note.is_some());
+    }
+
+    #[test]
+    fn true_shuffle_sends_every_song_once_with_shuffle_off() {
+        testing::login();
+        assert!(settings::update(|settings| settings.true_shuffle = true).is_ok());
+        let page = r#"{"total":3,"items":[
+            {"item":{"type":"track","name":"a","uri":"spotify:track:a"}},
+            {"item":{"type":"track","name":"b","uri":"spotify:track:b"}},
+            {"item":{"type":"track","name":"l","uri":"spotify:local:l"}}]}"#;
+        testing::reply(200, page);
+        testing::reply(204, "");
+        testing::reply(204, "");
+        assert_eq!(shuffled("spotify:playlist:p", None), Ok(()));
+        let requests = testing::requests();
+        assert!(requests[1].url.contains("shuffle?state=false"));
+        let sent = testing::body(2).unwrap_or_default();
+        let mut uris: Vec<&str> = sent["uris"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        uris.sort_unstable();
+        assert_eq!(uris, ["spotify:track:a", "spotify:track:b"]);
+        assert!((0..50).all(|_| below(3).is_ok_and(|at| at < 3)));
     }
 
     #[test]
@@ -1506,6 +1593,27 @@ mod tests {
         testing::program_says(true, "");
         assert!(run(&["shuffle", "true"]));
         assert_eq!(UpNext::load().after, "");
+    }
+
+    #[test]
+    fn the_dj_moves_on_to_where_it_next_speaks() {
+        testing::login();
+        assert!(store::save("soloist.json", &"soloist").is_ok());
+        let uris = ["spotify:track:a", "spotify:track:b", "spotify:media:c"];
+        let coming: Vec<_> = uris
+            .iter()
+            .map(|uri| format!(r#"{{"item":{{"uri":"{uri}"}}}}"#))
+            .collect();
+        testing::program_says(true, &format!(r#"{{"upcoming":[{}]}}"#, coming.join(",")));
+        for _ in uris {
+            testing::program_says(true, "");
+        }
+        assert!(run(&["dj-next"]));
+        let skips = testing::ran()
+            .iter()
+            .filter(|words| words.last().is_some_and(|word| word == "next"))
+            .count();
+        assert_eq!(skips, 3);
     }
 
     #[test]

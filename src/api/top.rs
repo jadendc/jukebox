@@ -46,6 +46,12 @@ pub(super) fn lead(rows: &mut [Found], query: &str) {
     }
 }
 
+/// Puts Spotify's own best match first, and only there.
+pub(super) fn put_first(rows: &mut Vec<Found>, best: Found) {
+    rows.retain(|row| row.uri != best.uri);
+    rows.insert(0, best);
+}
+
 /// The least width of a picture that is good shown large.
 const LARGE: u64 = 200;
 
@@ -120,6 +126,19 @@ mod tests {
         assert_eq!(sharp(unsized_ones), "https://i.scdn.co/d");
         assert_eq!(sharp(Vec::new()), "small");
         sharpen(&mut [], &Value::Null);
+    }
+
+    #[test]
+    fn spotifys_best_match_leads_and_shows_once() {
+        let row = |uri: &str| Found {
+            uri: uri.to_owned(),
+            ..Found::default()
+        };
+        let mut rows = vec![row("a"), row("b")];
+        put_first(&mut rows, row("b"));
+        put_first(&mut rows, row("c"));
+        let uris: Vec<&str> = rows.iter().map(|row| row.uri.as_str()).collect();
+        assert_eq!(uris, ["c", "b", "a"]);
     }
 
     #[test]

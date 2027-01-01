@@ -228,17 +228,23 @@ impl Spotify {
             return header(frame, "Nothing is playing.");
         };
         // The source stays where it was, whatever is cut off.
+        let lyrics = self.lyrics();
+        let untimed = lyrics.uri == song.uri && lyrics.untimed();
+        let source = if untimed {
+            format!("{} · {SOURCE}", lyrics::UNTIMED)
+        } else {
+            SOURCE.to_owned()
+        };
         if strip {
-            let title = format!("{SOURCE} · {}", song.title);
+            let title = format!("{source} · {}", song.title);
             draw_header_in(frame, area, &title, "");
         } else {
             let title = format!("{} · {}", song.title, song.artist);
-            let keys = format!("{SOURCE} · esc back");
-            // Where both don't fit, the source: `‹ back` shows the way out.
-            let fits = width(&keys) + 4 <= usize::from(area.width);
-            draw_header_in(frame, area, &title, if fits { &keys } else { SOURCE });
+            draw_header_in(frame, area, &title, "esc back");
+            // Where the words are from is said whether or not keys are.
+            let source = truncate(&source, usize::from(area.width.saturating_sub(3)));
+            frame.print_styled(area.x + 2, area.y + 1, source, dim.clone());
         }
-        let lyrics = self.lyrics();
         if lyrics.uri != song.uri {
             return say(frame, area, &waiting("looking"), &dim);
         }
@@ -461,6 +467,21 @@ mod tests {
         assert!(testing::screen(&pane).contains("No lyrics found."));
         words("song", &[], Some("LRCLIB: HTTP 500"));
         assert!(testing::screen(&pane).contains("LRCLIB: HTTP 500"));
+    }
+
+    #[test]
+    fn says_when_words_have_no_times() {
+        assert!(lyrics::set_enabled(true).is_ok());
+        playing("song");
+        words("song", &[(None, "words")], None);
+        let says = || {
+            let ops = frame(&open(), 80, 20).ops;
+            ops.iter()
+                .any(|op| testing::text_of(op).contains(lyrics::UNTIMED))
+        };
+        assert!(says());
+        words("song", &[(Some(0), "words")], None);
+        assert!(!says());
     }
 
     #[test]

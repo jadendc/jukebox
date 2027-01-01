@@ -1,4 +1,5 @@
-//! What the cover needs of a picture: read a JPEG, make it small and, for Rex to show, write a PNG.
+//! What the cover needs of a picture: read a JPEG or a PNG, make it small and, for Rex to show,
+//! write a PNG.
 //! The `image` crate does all of it, but adds much more to the program.
 
 // Clippy wants `pub`, which `unreachable_pub` rejects.
@@ -45,7 +46,44 @@ fn shares(from: usize, to: usize) -> impl Iterator<Item = (usize, Vec<f32>)> {
 }
 
 impl Picture {
-    pub(crate) fn decode(jpeg: &[u8]) -> Option<Self> {
+    pub(crate) fn decode(file: &[u8]) -> Option<Self> {
+        // Covers are JPEG, but for a few that Spotify draws itself, such as the DJ's.
+        if file.starts_with(b"\x89PNG") {
+            Self::decode_png(file)
+        } else {
+            Self::decode_jpeg(file)
+        }
+    }
+
+    /// Where it is see-through, it is taken to lie on black.
+    fn decode_png(file: &[u8]) -> Option<Self> {
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(file));
+        decoder.set_transformations(png::Transformations::normalize_to_color8());
+        let mut reader = decoder.read_info().ok()?;
+        let (width, height) = reader.info().size();
+        let (width, height) = (width as usize, height as usize);
+        if width == 0 || height == 0 || width > LARGEST || height > LARGEST {
+            return None;
+        }
+        let mut pixels = vec![0; reader.output_buffer_size()?];
+        let info = reader.next_frame(&mut pixels).ok()?;
+        let each = info.color_type.samples();
+        let rgb = pixels
+            .get(..info.buffer_size())?
+            .chunks_exact(each)
+            .flat_map(|pixel| {
+                // Gray has one channel for the three, and alpha comes last.
+                let alpha = if each % 2 == 0 { pixel[each - 1] } else { 255 };
+                let at = |channel: usize| if each < 3 { pixel[0] } else { pixel[channel] };
+                [0, 1, 2].map(|channel| {
+                    u8::try_from(u16::from(at(channel)) * u16::from(alpha) / 255).unwrap_or(255)
+                })
+            })
+            .collect::<Vec<_>>();
+        (rgb.len() == width * height * 3).then_some(Self { width, height, rgb })
+    }
+
+    fn decode_jpeg(jpeg: &[u8]) -> Option<Self> {
         let options = DecoderOptions::default()
             .jpeg_set_out_colorspace(ColorSpace::RGB)
             .set_max_width(LARGEST)
@@ -153,6 +191,23 @@ mod tests {
         let picture = Picture::decode(&jpeg);
         assert_eq!(picture.map(|picture| picture.rgb.len()), Some(8 * 8 * 3));
         assert!(Picture::decode(b"not a picture").is_none());
+    }
+
+    #[test]
+    fn reads_a_png_of_any_kind() {
+        use image::{ImageFormat, Rgba, RgbaImage};
+        let file = |picture: image::DynamicImage| {
+            let mut file = std::io::Cursor::new(Vec::new());
+            assert!(picture.write_to(&mut file, ImageFormat::Png).is_ok());
+            file.into_inner()
+        };
+        let half = RgbaImage::from_pixel(2, 2, Rgba([200, 100, 0, 128]));
+        let read = Picture::decode(&file(half.into())).map(|picture| picture.rgb[..3].to_vec());
+        assert_eq!(read, Some(vec![100, 50, 0]));
+        let gray = GrayImage::from_pixel(3, 1, image::Luma([7]));
+        let read = Picture::decode(&file(gray.into())).map(|picture| picture.rgb);
+        assert_eq!(read, Some(vec![7; 9]));
+        assert!(Picture::decode(b"\x89PNG but no more").is_none());
     }
 
     #[test]

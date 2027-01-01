@@ -200,7 +200,11 @@ fn arrange(items: &mut Vec<Item>, open: bool, roomy: bool) {
     for item in items.drain(..) {
         let heading = match item {
             Item::Song(Place::Now, _) => Some(Some("Now playing")),
-            Item::Song(Place::Next, _) if !next => Some(Some("Next up")),
+            Item::Song(Place::Next, _)
+                if !next && !matches!(parted.last(), Some(Item::Heading(_))) =>
+            {
+                Some(Some("Next up"))
+            }
             // These have a line of their own that says what they are.
             Item::Shuffled | Item::End(_) => Some(None),
             _ => None,
@@ -215,6 +219,24 @@ fn arrange(items: &mut Vec<Item>, open: bool, roomy: bool) {
         parted.push(item);
     }
     *items = parted;
+}
+
+/// The queue with a heading where the reason for its songs changes.
+fn grouped(next: &UpNext, song: impl Fn(Place, &Found, bool) -> Item) -> Vec<Item> {
+    let mut items = Vec::new();
+    let mut last = "context";
+    for (row, source) in next.rows.iter().zip(&next.sources) {
+        if source != last {
+            items.push(Item::Heading(match source.as_str() {
+                "queue" => "Your queue",
+                "autoplay" => "Autoplay",
+                _ => "Next up",
+            }));
+            last = source;
+        }
+        items.push(song(Place::Next, row, false));
+    }
+    items
 }
 
 /// What shows, from the top: the songs before the one that plays, it, and those after.
@@ -235,6 +257,18 @@ fn items(next: &UpNext, playing: &Playback, width: u16) -> Vec<Item> {
         None => items.push(Item::Song(Place::Now, Box::new(background::found(playing)))),
     }
     let queue = || next.rows.iter().map(|row| song(Place::Next, row, false));
+    // Where Soloist tells of the queue and it isn't just what the list goes on with.
+    let told = !next.sources.is_empty();
+    let queued = next.sources.iter().any(|source| source != "context");
+    if told && (window.is_none() || (queued && !shuffled)) {
+        if window.is_none() {
+            let earlier = next.before.iter();
+            let earlier = earlier.map(|row| song(Place::Before, row, false));
+            items.splice(0..0, earlier);
+        }
+        items.extend(grouped(next, song));
+        return items;
+    }
     let Some(window) = window else {
         items.extend(queue());
         return items;
@@ -791,6 +825,48 @@ impl Spotify {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn soloists_queue_is_headed_by_why_its_songs_are_there() {
+        let song = |id: &str| Found {
+            uri: format!("spotify:track:{id}"),
+            ..Found::default()
+        };
+        let next = UpNext {
+            rows: vec![song("q"), song("c"), song("a")],
+            sources: ["queue", "context", "autoplay"].map(str::to_owned).to_vec(),
+            before: vec![song("p")],
+            ..UpNext::default()
+        };
+        let playing = Playback {
+            uri: "spotify:track:now".to_owned(),
+            ..Playback::default()
+        };
+        let mut all = items(&next, &playing, 0);
+        arrange(&mut all, true, true);
+        let said: Vec<String> = all
+            .iter()
+            .filter_map(|item| match item {
+                Item::Heading(name) => Some((*name).to_owned()),
+                Item::Song(_, found) => Some(found.uri.replace("spotify:track:", "")),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "p",
+                "Now playing",
+                "now",
+                "Your queue",
+                "q",
+                "Next up",
+                "c",
+                "Autoplay",
+                "a"
+            ]
+        );
+    }
+
+    #[test]
     fn scrolling_near_the_end_brings_the_next_page_once() {
         let mut pane = timeline(30, 300, &[], |_| {});
         for _ in 0..40 {
@@ -1174,6 +1250,8 @@ mod tests {
             after: "spotify:track:28".to_owned(),
             context: MIX.to_owned(),
             rows: queue.iter().map(|id| row(id)).collect(),
+            sources: Vec::new(),
+            before: Vec::new(),
             window: Window {
                 stops: None,
                 context: MIX.to_owned(),

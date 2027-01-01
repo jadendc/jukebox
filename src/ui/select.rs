@@ -22,7 +22,13 @@ impl Spotify {
     pub(super) fn toggle_mark(&mut self, found: &Found) -> bool {
         let chooses = matches!(
             self.screen.trail.last(),
-            Some(Source::AddTo { .. } | Source::Devices)
+            Some(
+                Source::AddTo { .. }
+                    | Source::Devices
+                    | Source::Stations
+                    | Source::Recap
+                    | Source::RecapOf { .. }
+            )
         );
         if chooses || !picks(found) {
             return false;

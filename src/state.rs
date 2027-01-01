@@ -353,6 +353,12 @@ pub(crate) struct UpNext {
     /// Where it is in the playlist or album that plays.
     #[serde(default)]
     pub(crate) window: Window,
+    /// Why each of `rows` is there, where Soloist says so.
+    #[serde(default)]
+    pub(crate) sources: Vec<String>,
+    /// The songs before, where Soloist says so.
+    #[serde(default)]
+    pub(crate) before: Vec<Found>,
 }
 
 impl UpNext {
@@ -440,6 +446,8 @@ pub(crate) fn forget() {
         "info.json",
         "photo.json",
         "photo.png",
+        "page.json",
+        "page.png",
         "lyrics.json",
         "lyrics-asked.json",
         "queue.json",

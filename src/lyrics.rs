@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 
+/// What is said of words that don't follow the music.
+pub(crate) const UNTIMED: &str = "No synced lyrics";
+
 /// The lyrics of the song that was last looked up.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Lyrics {
@@ -32,6 +35,11 @@ impl Lyrics {
     /// Whether this song was looked up and answered. A failure is tried again.
     pub(crate) fn has(&self, uri: &str) -> bool {
         self.uri == uri && self.problem.is_none()
+    }
+
+    /// Whether there are words, but none with a time.
+    pub(crate) fn untimed(&self) -> bool {
+        !self.lines.is_empty() && self.lines.iter().all(|(at, _)| at.is_none())
     }
 
     /// The line being sung. `None` before the first one, and when the lines have no times.
@@ -70,9 +78,17 @@ fn timed(line: &str) -> Option<(Option<u64>, String)> {
     Some((Some(at), api::clean(words.trim())))
 }
 
+/// The timed lines of a record, if it has any.
+fn synced(record: &Value) -> Vec<(Option<u64>, String)> {
+    let words = record["syncedLyrics"].as_str().unwrap_or_default();
+    words.lines().filter_map(timed).collect()
+}
+
+/// The timed lines, or else the words without times.
 fn lines(record: &Value) -> Vec<(Option<u64>, String)> {
-    if let Some(synced) = record["syncedLyrics"].as_str() {
-        return synced.lines().filter_map(timed).collect();
+    let synced = synced(record);
+    if !synced.is_empty() {
+        return synced;
     }
     record["plainLyrics"]
         .as_str()
@@ -104,20 +120,83 @@ fn look_up(song: &Playback) -> Result<Vec<(Option<u64>, String)>, String> {
         auth::encode(&song.album),
         song.duration_ms / 1000
     );
+    let exact = ask(&url)?;
+    if let Some(record) = &exact {
+        let timed = synced(record);
+        if !timed.is_empty() || record["instrumental"].as_bool() == Some(true) {
+            return Ok(timed);
+        }
+    }
+    // Words without times come last: only once no copy of the song has them with times.
+    let plain = exact.as_ref().map(lines).unwrap_or_default();
+    match search(song) {
+        Ok(found) if plain.is_empty() || found.iter().any(|line| line.0.is_some()) => Ok(found),
+        Err(problem) if plain.is_empty() => Err(problem),
+        _ => Ok(plain),
+    }
+}
+
+/// What LRCLIB answers, or `None` where it has no such record.
+fn ask(url: &str) -> Result<Option<Value>, String> {
     let agent = api::agent()?;
-    let request = agent.get(&url).set(
+    let request = agent.get(url).set(
         "User-Agent",
         concat!("rexkit-jukebox/", env!("CARGO_PKG_VERSION")),
     );
     match request.call() {
-        Ok(response) => {
-            let record: Value = response.into_json().map_err(|err| err.to_string())?;
-            Ok(lines(&record))
-        }
-        Err(ureq::Error::Status(404, _)) => Ok(Vec::new()),
+        Ok(response) => response
+            .into_json()
+            .map(Some)
+            .map_err(|err| err.to_string()),
+        Err(ureq::Error::Status(404, _)) => Ok(None),
         Err(ureq::Error::Status(status, _)) => Err(format!("LRCLIB: HTTP {status}")),
         Err(err) => Err(err.to_string()),
     }
+}
+
+/// How far apart in seconds two lengths may be and still be taken for the same cut.
+const SAME_CUT: f64 = 5.0;
+
+/// The best of what LRCLIB's search finds, one with times before any without. Its exact answer wants the length within two seconds, and its copy of a song is often
+/// longer or shorter than Spotify's. Its search doesn't, so that is asked after a miss. The times
+/// of another cut are kept: they may run early or late, and that is better than none.
+fn search(song: &Playback) -> Result<Vec<(Option<u64>, String)>, String> {
+    let url = format!(
+        "https://lrclib.net/api/search?track_name={}&artist_name={}",
+        auth::encode(&song.title),
+        auth::encode(&song.artist_name),
+    );
+    let found = ask(&url)?.unwrap_or_default();
+    #[allow(clippy::cast_precision_loss)] // A song is a few thousand seconds at most.
+    let seconds = (song.duration_ms / 1000) as f64;
+    let same = |record: &Value, field: &str, ours: &str| {
+        record[field]
+            .as_str()
+            .is_some_and(|theirs| theirs.to_lowercase() == ours.to_lowercase())
+    };
+    let off = |record: &Value| (record["duration"].as_f64().unwrap_or(0.0) - seconds).abs();
+    let rank = |record: &Value| {
+        let cut = off(record) > SAME_CUT;
+        let untimed = synced(record).is_empty();
+        (untimed, cut, !same(record, "albumName", &song.album))
+    };
+    let best = found
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|record| same(record, "trackName", &song.title))
+        .filter(|record| {
+            let theirs = record["artistName"].as_str().unwrap_or_default();
+            theirs
+                .to_lowercase()
+                .contains(&song.artist_name.to_lowercase())
+        })
+        .filter(|record| !lines(record).is_empty())
+        .min_by(|one, other| {
+            let by_kind = rank(one).cmp(&rank(other));
+            by_kind.then(off(one).total_cmp(&off(other)))
+        });
+    Ok(best.map_or_else(Vec::new, lines))
 }
 
 /// Looks up the lyrics of a song, and saves them.
@@ -202,12 +281,70 @@ mod tests {
     #[test]
     fn a_song_without_lyrics_is_not_a_problem() {
         assert!(set_enabled(true).is_ok());
-        for (status, body) in [(404, ""), (200, "{}")] {
-            testing::reply(status, body);
+        let instrumental = r#"{"instrumental":true}"#;
+        for replies in [
+            &[(404, ""), (200, "[]")][..],
+            &[(200, "{}"), (200, "[]")],
+            &[(200, instrumental)],
+        ] {
+            for &(status, body) in replies {
+                testing::reply(status, body);
+            }
             fetch(&song());
             let lyrics = Lyrics::load();
             assert!(lyrics.has("song") && lyrics.lines.is_empty());
         }
+    }
+
+    #[test]
+    fn a_song_of_another_length_is_searched_for() {
+        assert!(set_enabled(true).is_ok());
+        let record = |album: &str, duration: u32, words: &str| {
+            format!(
+                r#"{{"trackName":"a & b","artistName":"One, the First","albumName":"{album}",
+                "duration":{duration},"syncedLyrics":"[00:01.00] {words}"}}"#
+            )
+        };
+        let find = |found: &[String]| {
+            testing::reply(404, "");
+            testing::reply(200, &format!("[{}]", found.join(",")));
+            fetch(&song());
+            Lyrics::load().lines
+        };
+        // Another cut keeps its times. The same album counts before a closer length.
+        let cuts = [record("X", 75, "near"), record("C", 90, "album")];
+        assert_eq!(find(&cuts), [(Some(1000), "album".to_owned())]);
+        // One that is about as long comes before one of the same album that isn't.
+        let close = [record("C", 90, "album"), record("X", 63, "close")];
+        assert_eq!(find(&close), [(Some(1000), "close".to_owned())]);
+        let others = record("C", 61, "no").replace("a & b", "another");
+        assert_eq!(find(&[others]), []);
+        assert!(testing::requests()[1]
+            .url
+            .starts_with("https://lrclib.net/api/search?track_name=A%20%26%20B"));
+    }
+
+    #[test]
+    fn words_without_times_come_last() {
+        assert!(set_enabled(true).is_ok());
+        let exact = r#"{"plainLyrics":"exact"}"#;
+        let found = |fields: &str| {
+            format!(
+                r#"[{{"trackName":"A & B","artistName":"One, the First","duration":90,{fields}}}]"#
+            )
+        };
+        let find = |status, body: &str| {
+            testing::reply(200, exact);
+            testing::reply(status, body);
+            fetch(&song());
+            Lyrics::load().lines
+        };
+        let timed = found(r#""syncedLyrics":"[00:01.00] timed""#);
+        assert_eq!(find(200, &timed), [(Some(1000), "timed".to_owned())]);
+        let plain = [(None, "exact".to_owned())];
+        assert_eq!(find(200, &found(r#""plainLyrics":"other""#)), plain);
+        assert_eq!(find(200, "[]"), plain);
+        assert_eq!(find(500, ""), plain);
     }
 
     #[test]
@@ -233,6 +370,7 @@ mod tests {
         assert!(set_enabled(false).is_ok());
         assert!(set_enabled(true).is_ok());
         testing::reply(404, "");
+        testing::reply(200, "[]");
         fetch(&song());
         assert!(set_enabled(false).is_ok());
         assert!(!store::path("lyrics.json").exists());

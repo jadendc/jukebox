@@ -417,7 +417,9 @@ mod tests {
 
     #[test]
     fn side_lyrics_leave_the_queue_page_and_their_own_header() {
+        testing::hints();
         let mut pane = paneled(LyricMode::Side, (160, 40));
+        testing::hints();
         assert!(settings::update(|set| set.lyrics = true).is_ok());
         pane.toggle_overlay();
         assert_eq!(pane.spread(pane.body()), crate::ui::now::Spread::Queue);

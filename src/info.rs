@@ -71,6 +71,9 @@ pub(crate) struct Info {
     /// The article that the biography is from.
     pub(crate) source: String,
     pub(crate) image: String,
+    /// Whether the page of a song was asked since these have their cover.
+    #[serde(default)]
+    pub(crate) pictured: bool,
     pub(crate) problem: String,
     /// Whether everything was asked, so that it is not asked again.
     pub(crate) whole: bool,
@@ -159,11 +162,19 @@ pub(crate) fn fetch_card(uri: &str) {
     fetch_with(uri, if asked.1 { asked } else { (false, false) });
 }
 
+/// Gets only the picture of a page that is kept, once another page's has taken its place.
+pub(crate) fn fetch_picture(uri: &str) {
+    if let Some(page) = load(uri) {
+        cover::fetch_page(&page.image);
+    }
+}
+
 fn fetch_with(uri: &str, asked: (bool, bool)) {
     FETCHING.set(uri.to_owned());
     let mut info = Info {
         uri: uri.to_owned(),
         asked,
+        pictured: true,
         ..Info::default()
     };
     let id = encode(uri.rsplit(':').next().unwrap_or_default());
@@ -419,6 +430,15 @@ fn song(info: &mut Info, id: &str) -> Result<(), String> {
     }
     let album = &song["album"];
     info.fact("Album", &text(&album["name"]), &text(&album["uri"]));
+    // The size that the bars show, so that the song that plays is not downloaded again.
+    let image = api::cover_url(
+        list(&album["images"]).collect::<Vec<_>>().into_iter().rev(),
+        cover::pictures(),
+    );
+    if cover::from_spotify(&image) {
+        cover::fetch_page(&image);
+        info.image = image;
+    }
     info.told("Released", &told(&album["release_date"]));
     let number = song["track_number"].as_u64();
     let track = number.map(|number| match song["disc_number"].as_u64() {
@@ -479,7 +499,7 @@ fn artist(info: &mut Info, id: &str) -> Result<(), String> {
     let images = list(&artist["images"]).next();
     let image = images.map(|image| text(&image["url"])).unwrap_or_default();
     if cover::from_spotify(&image) {
-        cover::fetch_photo(&image);
+        cover::fetch_artist(&image);
         info.image = image;
     }
     // Spotify has stopped telling apps this, but may again, or to some.

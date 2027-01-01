@@ -11,7 +11,13 @@ use crate::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rexkit_block::{DrawOp, Frame, MouseKind, RexBlock};
 
+/// The panel is folded while nothing plays.
+fn playing() {
+    Report::update(|report| report.playback = Some(Playback::default()));
+}
+
 fn columns(layout: Layout, width: u16) -> (u16, u16, u16) {
+    playing();
     assert!(settings::update(|settings| settings.layout = layout).is_ok());
     let areas = testing::pane().areas_for((width, 40));
     (areas.side, areas.view.0, areas.panel)
@@ -27,6 +33,15 @@ fn each_layout_takes_the_columns_that_fit() {
 }
 
 #[test]
+fn the_panel_is_folded_while_nothing_plays() {
+    assert!(settings::update(|set| set.layout = Layout::Spotify).is_ok());
+    let areas = testing::pane().areas_for((200, 40));
+    assert!(areas.panel < 5, "{areas:?}");
+    playing();
+    assert_eq!(testing::pane().areas_for((200, 40)).panel, 40);
+}
+
+#[test]
 fn a_click_in_the_view_is_counted_from_its_own_edge() {
     assert!(settings::update(|settings| settings.layout = Layout::Spotify).is_ok());
     let mut pane = testing::pane();
@@ -37,6 +52,7 @@ fn a_click_in_the_view_is_counted_from_its_own_edge() {
 }
 
 fn wide(layout: Layout) -> Spotify {
+    playing();
     assert!(settings::update(|set| set.layout = layout).is_ok());
     let mut pane = testing::pane();
     pane.on_resize(200, 40);

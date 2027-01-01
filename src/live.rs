@@ -8,9 +8,10 @@
 use crate::api::text;
 use crate::explicit;
 use crate::{
-    api::{clean, cover_url, thumb_url, Playback, Quality},
-    background, cover, soloist,
-    state::Report,
+    api::{clean, cover_url, thumb_url, Found, Playback, Quality},
+    background, cover, history, lastfm, settings, soloist,
+    state::{Report, UpNext},
+    stations,
     store::{self, now_ms},
     sys::Process,
 };
@@ -73,6 +74,100 @@ fn progress(position: &Value, now: u64) -> u64 {
     at + if moving { now.saturating_sub(since) } else { 0 }
 }
 
+/// A song or episode of Soloist's queue. `None` for anything else, such as what DJ says.
+fn queued(entry: &Value) -> Option<Found> {
+    let item = &entry["item"];
+    let uri = item["uri"].as_str()?;
+    let kind = match uri.split(':').nth(1)? {
+        "track" => "song",
+        "episode" => "episode",
+        _ => return None,
+    };
+    let shown = &item["decorations"];
+    let parent = &shown["parent"]["entity"];
+    let creators = shown["creators"].as_array().map_or(&[][..], Vec::as_slice);
+    let artists: Vec<String> = creators.iter().map(|one| name_of(&one["entity"])).collect();
+    let album_uri = text(&parent["uri"]);
+    Some(Found {
+        kind: kind.to_owned(),
+        name: name_of(item),
+        by: if artists.is_empty() {
+            name_of(parent)
+        } else {
+            artists.join(", ")
+        },
+        uri: uri.to_owned(),
+        duration_ms: shown["playback"]["duration_ms"]
+            .as_u64()
+            .unwrap_or_default(),
+        album: name_of(parent),
+        album_uri: if album_uri.starts_with("spotify:album:") {
+            album_uri
+        } else {
+            String::new()
+        },
+        artist_uri: creators
+            .first()
+            .map(|one| text(&one["entity"]["uri"]))
+            .unwrap_or_default(),
+        artist_name: artists.first().cloned().unwrap_or_default(),
+        image: thumb_url(&shown["visual_identity"]["cover"]),
+        ..Found::default()
+    })
+}
+
+/// What Soloist says of the queue.
+#[derive(Debug, Default)]
+pub(crate) struct Coming {
+    /// The ones before, the oldest first.
+    pub(crate) before: Vec<Found>,
+    pub(crate) rows: Vec<Found>,
+    /// Why each of `rows` is there: `context`, `queue` or `autoplay`.
+    pub(crate) sources: Vec<String>,
+}
+
+fn coming_of(event: &Value) -> Coming {
+    let entries = |list: &str| event[list].as_array().map_or(&[][..], Vec::as_slice);
+    let (rows, sources) = entries("upcoming")
+        .iter()
+        .filter_map(|entry| Some((queued(entry)?, text(&entry["source"]))))
+        .unzip();
+    let mut before: Vec<Found> = entries("previous").iter().filter_map(queued).collect();
+    before.reverse();
+    Coming {
+        before,
+        rows,
+        sources,
+    }
+}
+
+/// The queue from Soloist, while it is what plays. Explicit ones can't be told apart in it, so
+/// where they are hidden Spotify is asked.
+pub(crate) fn coming() -> Option<Coming> {
+    if !active() || settings::get().hide_explicit {
+        return None;
+    }
+    let coming = coming_of(&soloist::queue()?);
+    (!coming.rows.is_empty()).then_some(coming)
+}
+
+/// Writes down a queue that changed, for the song that it was read for.
+fn queue_moved() {
+    let mut next = UpNext::load();
+    let playing = Report::load().playback.map(|now| now.uri);
+    if next.after.is_empty() || playing.as_ref() != Some(&next.after) {
+        return;
+    }
+    if let Some(mut coming) = coming() {
+        coming.rows.truncate(background::UP_NEXT);
+        coming.sources.truncate(background::UP_NEXT);
+        next.before = coming.before;
+        next.rows = coming.rows;
+        next.sources = coming.sources;
+        next.save();
+    }
+}
+
 /// Reads a `playback_state` event.
 fn snapshot(state: &Value, device_id: &str, now: u64) -> Option<Playback> {
     let item = &state["item"];
@@ -108,7 +203,12 @@ fn snapshot(state: &Value, device_id: &str, now: u64) -> Option<Playback> {
         device: soloist::NAME.to_owned(),
         device_id: device_id.to_owned(),
         uri: uri.to_owned(),
-        context: String::new(),
+        // Only a station's, so that it shows as what plays. Other lists are as Jukebox holds them.
+        context: state["context"]["uri"]
+            .as_str()
+            .filter(|uri| stations::known(uri))
+            .map(str::to_owned)
+            .unwrap_or_default(),
         album: name_of(parent),
         year: None,
         album_uri: if album_uri.starts_with("spotify:album:") {
@@ -175,6 +275,7 @@ fn apply(event: &Value, device_id: &str) {
                 return;
             };
             playback.explicit = explicit::told(&playback.uri);
+            lastfm::deliver(&history::observe(&playback, now));
             let saved = background::decorate(&playback);
             changed(&|report| {
                 report.saved = saved.clone().or_else(|| report.saved.take());
@@ -190,6 +291,7 @@ fn apply(event: &Value, device_id: &str) {
                 playback.progress_ms = progress(&event["position"], now);
             }
         }),
+        Some("queue_changed") => queue_moved(),
         _ => {}
     }
 }
@@ -316,6 +418,75 @@ fn listen(events: &Receiver<Value>, mut child: Option<&mut Process>, device_id: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_queue_without_what_dj_says() {
+        let entry = |uri: &str, source: &str| {
+            serde_json::json!({ "source": source, "item": { "uri": uri, "decorations": {
+                "identity": { "name": uri },
+                "creators": [{ "entity": { "uri": "spotify:artist:a",
+                    "decorations": { "identity": { "name": "A" } } } }],
+            } } })
+        };
+        let coming = coming_of(&serde_json::json!({
+            "previous": [entry("spotify:track:2", "context"), entry("spotify:track:1", "context")],
+            "upcoming": [
+                entry("spotify:track:3", "queue"),
+                entry("spotify:media:v", "context"),
+                entry("spotify:episode:4", "autoplay"),
+            ],
+        }));
+        let uris = |rows: &[Found]| rows.iter().map(|row| row.uri.clone()).collect::<Vec<_>>();
+        assert_eq!(uris(&coming.before), ["spotify:track:1", "spotify:track:2"]);
+        assert_eq!(uris(&coming.rows), ["spotify:track:3", "spotify:episode:4"]);
+        assert_eq!(coming.sources, ["queue", "autoplay"]);
+        assert_eq!(
+            (coming.rows[0].kind.as_str(), coming.rows[0].by.as_str()),
+            ("song", "A")
+        );
+    }
+
+    #[test]
+    fn asks_soloist_for_the_queue_while_it_plays_and_writes_down_changes() {
+        testing::login();
+        assert!(store::save("soloist.json", &std::path::PathBuf::from("soloist")).is_ok());
+        assert!(coming().is_none());
+        beat(true);
+        let said = r#"{"upcoming":[{"source":"queue","item":{"uri":"spotify:track:q"}}]}"#;
+        testing::program_says(true, said);
+        assert_eq!(
+            coming().map(|coming| coming.sources),
+            Some(vec!["queue".to_owned()])
+        );
+        Report::update(|report| {
+            report.playback = Some(Playback {
+                uri: "spotify:track:now".to_owned(),
+                ..Playback::default()
+            });
+        });
+        UpNext {
+            after: "spotify:track:now".to_owned(),
+            ..UpNext::default()
+        }
+        .save();
+        testing::program_says(true, said);
+        apply(&serde_json::json!({ "type": "queue_changed" }), "d");
+        assert_eq!(UpNext::load().rows.len(), 1);
+    }
+
+    #[test]
+    fn names_the_context_only_of_a_station() {
+        let state = |context: &str| {
+            serde_json::json!({
+                "status": "playing",
+                "item": { "uri": "spotify:track:t" },
+                "context": { "uri": context },
+            })
+        };
+        let context = |uri: &str| snapshot(&state(uri), "d", 0).map(|now| now.context);
+        assert_eq!(context(stations::DJ).as_deref(), Some(stations::DJ));
+        assert_eq!(context("spotify:playlist:p").as_deref(), Some(""));
+    }
     use crate::testing;
     use serde_json::json;
 
