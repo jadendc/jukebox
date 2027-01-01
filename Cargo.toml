@@ -10,6 +10,10 @@ authors = ["jadendc"]
 keywords = ["rex", "superlogical", "terminal", "spotify", "music"]
 categories = ["command-line-utilities"]
 
+# What `rexkit pack` puts in a download beside the block, and `rexkit add` installs with it.
+[package.metadata.rexkit]
+programs = ["rexkit-jukeboxw"]
+
 [dependencies]
 # Without the default `simd-unsafe`: what is encoded here is small.
 base64 = { version = "0.23", default-features = false, features = ["std"] }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Releases have ready-built downloads, which `rexkit add` installs without a compiler.
+
 ## 0.3.2 - 2027-01-02
 
 ### Changed
