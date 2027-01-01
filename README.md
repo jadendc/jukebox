@@ -19,7 +19,7 @@ Jukebox is a Spotify client in a terminal pane: play, search and manage your mus
 </p>
 <p>
   <img src="docs/media/menu.png" width="32%" alt="The menu a right click opens on a song">
-  <img src="docs/media/queue.png" width="32%" alt="The queue, with what plays and its lyrics beside it">
+  <img src="docs/media/queue.png" width="32%" alt="The queue, with the library at one side and what plays and its lyrics at the other">
   <img src="docs/media/song.png" width="32%" alt="A song's page, with its cover and credits">
 </p>
 <p>
