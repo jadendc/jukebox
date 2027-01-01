@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.1 - 2027-01-01
+
 - The install command uses `--locked`, so that it builds with the versions that were tested.
 - A lock that one process took over from a slow one is no longer removed when the slow one ends.
 
