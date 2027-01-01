@@ -1,14 +1,73 @@
 //! The lyrics over the views: whether they are open, and what they take of the keys and the mouse.
 //! `layout` says where they go, and `lyrics` draws them.
 
-use super::{nav::over_back_in, Mode, Spotify, View};
-use rexkit_block::{KeyEvent, MouseEvent, MouseKind};
+use super::{deck, extras::THIS_BLOCK, layout::Rect, nav::over_back_in, Mode, Spotify, View};
+use crate::art::{Button, Icon};
+use rexkit_block::{Frame, KeyEvent, MouseEvent, MouseKind, RexCall};
+use serde_json::json;
+
+/// The icons at the top right of lyrics that take all, left to right.
+const CONTROLS: [Icon; 5] = [
+    Icon::Artist,
+    Icon::Sing,
+    Icon::More,
+    Icon::Full,
+    Icon::Shrink,
+];
+/// The narrowest that still has room for the title beside them.
+const ROOMY: u16 = 60;
+
+/// Each icon with its column. None where the lyrics take only a part, or a narrow one.
+fn controls(area: Rect) -> impl Iterator<Item = (u16, Icon)> {
+    let shown = area.x == 1 && area.y == 1 && area.width >= ROOMY;
+    let first = (area.x + area.width).saturating_sub(controls_width() + 1);
+    let icons = CONTROLS
+        .into_iter()
+        .take(if shown { CONTROLS.len() } else { 0 });
+    (0..)
+        .zip(icons)
+        .map(move |(at, icon)| (first + at * deck::BUTTON.0, icon))
+}
+
+const fn controls_width() -> u16 {
+    5 * deck::BUTTON.0
+}
+
+/// `area` without what the icons take, for the title beside them.
+pub(super) fn beside_controls(mut area: Rect) -> Rect {
+    if controls(area).next().is_some() {
+        area.width -= controls_width() + 2;
+    }
+    area
+}
+
+/// Draws the icons over words on `ground`.
+pub(super) fn draw_controls(frame: &mut Frame, area: Rect, ground: &str) {
+    for (x, icon) in controls(area) {
+        let on = icon == Icon::Sing;
+        let ink = if on {
+            super::accent()
+        } else {
+            "#ffffff".to_owned()
+        };
+        let what = Button {
+            icon,
+            ink,
+            ground: ground.to_owned(),
+            disc: None,
+            dot: on,
+        };
+        deck::draw_button(frame, (x, area.y), &what, deck::says(icon));
+    }
+}
 
 impl Spotify {
     pub(super) fn toggle_overlay(&mut self) {
-        self.screen.lyrics_open = !self.screen.lyrics_open;
         self.screen.lyrics_top = 0;
         if self.screen.lyrics_open {
+            self.leave_lyrics();
+        } else {
+            self.screen.lyrics_open = true;
             self.want_lyrics();
         }
     }
@@ -17,10 +76,46 @@ impl Spotify {
         self.screen.lyrics_open = false;
     }
 
+    /// Closes them as asked to, and gives the window back if they took all of it.
+    pub(super) fn leave_lyrics(&mut self) {
+        self.close_overlay();
+        if self.screen.lyrics_zoomed {
+            self.zoom(false);
+        }
+    }
+
+    /// Has Rex show this pane alone in its window, or among the others again.
+    pub(super) fn zoom(&mut self, on: bool) {
+        self.screen.lyrics_zoomed = on;
+        let params = json!({ "session_id": RexCall::HERE, "block_id": THIS_BLOCK, "zoom": on });
+        self.calls.push(RexCall::new("session.zoom_block", params));
+    }
+
+    fn press_control(&mut self, icon: Icon, area: Rect) {
+        match icon {
+            Icon::Full => self.zoom(!self.screen.lyrics_zoomed),
+            // Opening a page closes the lyrics over it.
+            Icon::Artist => self.artist_page(),
+            // Over the lyrics, which stay, and under the icons.
+            Icon::More => {
+                self.playing_menu(false);
+                if let Some((_, y)) = self
+                    .screen
+                    .menu
+                    .as_mut()
+                    .and_then(|menu| menu.anchor.as_mut())
+                {
+                    *y = area.y + deck::BUTTON.1;
+                }
+            }
+            _ => self.leave_lyrics(),
+        }
+    }
+
     /// Closes lyrics that take all, so that what was asked for doesn't open out of sight.
     pub(super) fn uncover(&mut self) {
         if self.view_hidden() {
-            self.close_overlay();
+            self.leave_lyrics();
         }
     }
 
@@ -69,7 +164,7 @@ impl Spotify {
             return false;
         }
         if event.key == "Esc" {
-            self.close_overlay();
+            self.leave_lyrics();
             return true;
         }
         if !self.view_hidden() {
@@ -109,7 +204,15 @@ impl Spotify {
         match event.kind {
             MouseKind::ScrollUp => self.scroll_lyrics(-1, false),
             MouseKind::ScrollDown => self.scroll_lyrics(1, false),
-            _ if over_back_in(event, (area.x, area.y)) => self.close_overlay(),
+            _ if over_back_in(event, (area.x, area.y)) => self.leave_lyrics(),
+            MouseKind::Down => {
+                let on = |x: u16| (x..x + deck::BUTTON.0).contains(&event.x);
+                let rows = area.y..area.y + deck::BUTTON.1;
+                let hit = controls(area).find(|&(x, _)| on(x) && rows.contains(&event.y));
+                if let Some((_, icon)) = hit {
+                    self.press_control(icon, area);
+                }
+            }
             _ => {}
         }
         true
@@ -435,5 +538,84 @@ mod tests {
         };
         let source = row("lrclib.net");
         assert!(source.is_some() && source < row("looking"), "{source:?}");
+    }
+
+    /// A wide pane with the lyrics over it, and where their icon `nth` from the left is.
+    fn full() -> (Spotify, impl Fn(u16) -> u16) {
+        assert!(settings::update(|set| {
+            set.layout = settings::Layout::Spotify;
+            set.set_theme(crate::theme::Theme::Spotify);
+        })
+        .is_ok());
+        let mut pane = pane(LyricMode::Full, (100, 30));
+        pane.on_key(testing::key("l"));
+        (pane, |nth| 100 - controls_width() + nth * deck::BUTTON.0)
+    }
+
+    /// What Rex is asked to zoom to, if it is.
+    fn zooms(pane: &mut Spotify) -> Option<bool> {
+        let calls = pane.take_calls().into_iter();
+        let mut zooms = calls.filter(|call| call.method == "session.zoom_block");
+        zooms.next().and_then(|call| call.params["zoom"].as_bool())
+    }
+
+    #[test]
+    fn the_icons_of_lyrics_that_take_all_do_what_they_show() {
+        let (mut pane, at) = full();
+        let click = |pane: &mut Spotify, x| pane.on_mouse(testing::mouse(MouseKind::Down, x, 2));
+        // The whole window, and back.
+        click(&mut pane, at(3));
+        assert_eq!(zooms(&mut pane), Some(true));
+        click(&mut pane, at(3));
+        assert_eq!(zooms(&mut pane), Some(false));
+        // Closing gives the window back only if it was taken.
+        click(&mut pane, at(4));
+        assert!(!pane.screen.lyrics_open);
+        assert_eq!(zooms(&mut pane), None);
+        pane.on_key(testing::key("l"));
+        click(&mut pane, at(3));
+        assert_eq!(zooms(&mut pane), Some(true));
+        pane.on_key(testing::key("Esc"));
+        assert_eq!(zooms(&mut pane), Some(false));
+        // So does the key that closes them.
+        pane.on_key(testing::key("l"));
+        click(&mut pane, at(3));
+        assert_eq!(zooms(&mut pane), Some(true));
+        pane.on_key(testing::key("l"));
+        assert_eq!(zooms(&mut pane), Some(false));
+        // The menu of the song, over the lyrics and under the icons.
+        pane.on_key(testing::key("l"));
+        click(&mut pane, at(2));
+        assert!(pane.screen.lyrics_open && pane.popup());
+        let anchor = pane.screen.menu.as_ref().and_then(|menu| menu.anchor);
+        assert_eq!(anchor.map(|at| at.1), Some(1 + deck::BUTTON.1));
+        assert!(testing::screen(&pane).contains("Add to queue"));
+        pane.on_key(testing::key("Esc"));
+        assert!(pane.screen.lyrics_open && pane.screen.menu.is_none());
+        // The artist.
+        let (mut pane, at) = full();
+        let playing = pane.report.playback.as_mut();
+        if let Some(playing) = playing {
+            playing.artist_uri = "spotify:artist:a".to_owned();
+        }
+        click(&mut pane, at(0));
+        assert!(!pane.screen.lyrics_open);
+    }
+
+    #[test]
+    fn a_narrow_pane_has_no_icons_over_its_lyrics() {
+        let narrow = Rect {
+            x: 1,
+            y: 1,
+            width: ROOMY - 1,
+            height: 20,
+        };
+        assert_eq!(controls(narrow).count(), 0);
+        assert_eq!(beside_controls(narrow).width, narrow.width);
+        let wide = Rect {
+            width: ROOMY,
+            ..narrow
+        };
+        assert_eq!(controls(wide).count(), CONTROLS.len());
     }
 }

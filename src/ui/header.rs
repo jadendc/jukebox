@@ -1,5 +1,6 @@
-//! What goes above the rows of a playlist or an album, under the header of the page: its cover, its name, how
-//! much is in it, and buttons to play or shuffle it. It only draws what the list has loaded.
+//! What goes above the rows of a playlist, an album or an artist, under the header of the page: its
+//! cover, its name, how much is in it, and buttons to play or shuffle it. An artist's has buttons to
+//! follow them and to read about them too. It only draws what the list has loaded.
 
 use super::{
     chrome::{accent_fill, print_to, quiet_fill},
@@ -38,6 +39,13 @@ const SHUFFLE: &str = " ⇄ shuffle ";
 /// The columns of the two buttons.
 const PLAY_X: u16 = 3;
 const SHUFFLE_X: u16 = 12;
+/// An artist's buttons, after those: where they start beside worded and beside round ones.
+const FOLLOW_X: u16 = 25;
+const ROUND_FOLLOW_X: u16 = 14;
+const FOLLOW: &str = " follow ";
+const FOLLOWING: &str = " following ";
+const ABOUT: &str = " about › ";
+const ARTIST: &str = "Artist";
 /// What the header is of.
 struct Head<'a> {
     uri: &'a str,
@@ -48,6 +56,19 @@ struct Head<'a> {
 /// The line that says how much is in the list. The count and the time are only known once every
 /// row is here.
 pub(super) fn amount(listing: &Listing) -> String {
+    if matches!(listing.source, Some(Source::Artist { .. })) {
+        // The artist's own row is no release of theirs.
+        let releases = listing.rows.iter().filter(|row| row.kind != "artist");
+        let count = releases.count();
+        let more = if listing.next.is_some() { "+" } else { "" };
+        let s = if count == 1 { "" } else { "s" };
+        let loading = listing.loading && count == 0;
+        return if loading {
+            String::new()
+        } else {
+            format!("{count}{more} release{s}")
+        };
+    }
     let songs = listing.rows.len();
     if listing.next.is_some() {
         return format!("{songs}+ songs");
@@ -67,10 +88,14 @@ pub(super) fn amount(listing: &Listing) -> String {
 impl Spotify {
     /// The playlist or album that has a header. `None` where none shows.
     fn headed(&self) -> Option<Head<'_>> {
-        if self.screen.view != View::List || self.body().1 < LEAST_HEIGHT {
+        if self.screen.view != View::List {
             return None;
         }
+        let short = self.body().1 < LEAST_HEIGHT;
         let (uri, name, kind) = match self.screen.trail.last()? {
+            // In place of their row, so at any height.
+            Source::Artist { uri, name } if paneled() => (uri, name, ARTIST),
+            _ if short => return None,
             Source::Playlist { uri, name } => (uri, name, "Playlist"),
             // Only the Spotify layout heads an album, as the app does.
             Source::Album { uri, name } if paneled() => (uri, name, "Album"),
@@ -134,6 +159,30 @@ impl Spotify {
         print_to(frame, (x, top + 1), end, &amount(listing), dim);
         frame.print_styled(PLAY_X, top + 2, PLAY, accent_fill());
         frame.print_styled(SHUFFLE_X, top + 2, SHUFFLE, quiet_fill());
+        self.draw_artist_buttons(frame, FOLLOW_X, top + 2);
+    }
+
+    /// The artist whose page has the header.
+    pub(super) fn headed_artist(&self) -> Option<&str> {
+        let head = self.headed().filter(|head| head.kind == ARTIST)?;
+        Some(head.uri)
+    }
+
+    fn follow_says(&self, uri: &str) -> &'static str {
+        if self.hearts().liked(uri) {
+            FOLLOWING
+        } else {
+            FOLLOW
+        }
+    }
+
+    fn draw_artist_buttons(&self, frame: &mut Frame, x: u16, y: u16) {
+        let Some(uri) = self.headed_artist() else {
+            return;
+        };
+        let says = self.follow_says(uri);
+        frame.print_styled(x, y, says, quiet_fill());
+        frame.print_styled(x + super::cells(says) + 1, y, ABOUT, quiet_fill());
     }
 
     fn draw_tall_header(
@@ -172,10 +221,12 @@ impl Spotify {
         let buttons = top + TALL_COVER / 2 + 1;
         let last = if self.round_buttons() {
             Self::draw_round(frame, buttons);
+            self.draw_artist_buttons(frame, ROUND_FOLLOW_X, buttons);
             buttons + 1
         } else {
             frame.print_styled(PLAY_X, buttons, PLAY, accent_fill());
             frame.print_styled(SHUFFLE_X, buttons, SHUFFLE, quiet_fill());
+            self.draw_artist_buttons(frame, FOLLOW_X, buttons);
             buttons
         };
         let colors = thumbs.rgb(url);
@@ -249,6 +300,9 @@ impl Spotify {
 
     /// `true` if the event was for one of its buttons.
     pub(super) fn header_mouse(&mut self, event: &MouseEvent) -> bool {
+        if self.artist_mouse(event) {
+            return true;
+        }
         // Its first row is under those of the page's header.
         let below = if self.tall_header() {
             TALL_COVER / 2 + 1
@@ -282,6 +336,58 @@ impl Spotify {
         }
         self.screen.trail.clear();
         self.show(View::Player);
+        true
+    }
+
+    /// A click on an artist's photo, name or own buttons.
+    fn artist_mouse(&mut self, event: &MouseEvent) -> bool {
+        let Some(uri) = self.headed_artist().map(str::to_owned) else {
+            return false;
+        };
+        if event.kind != MouseKind::Down {
+            return false;
+        }
+        let Some(row) = event
+            .y
+            .checked_sub(self.rows_from().saturating_sub(self.header_rows()))
+        else {
+            return false;
+        };
+        let tall = self.tall_header();
+        let x = usize::from(event.x);
+        let name = self.headed().map_or("", |head| head.name);
+        let (named, buttons, follow) = if tall {
+            // The photo, and the name beside it, large or not.
+            let photo = row < TALL_COVER / 2 && (3..3 + usize::from(TALL_COVER)).contains(&x);
+            let beside =
+                (2..2 + NAME_ROWS + 1).contains(&row) && x >= 3 + usize::from(TALL_COVER) + 2;
+            let follow = if self.round_buttons() {
+                ROUND_FOLLOW_X
+            } else {
+                FOLLOW_X
+            };
+            (photo || beside, TALL_COVER / 2 + 1, follow)
+        } else {
+            let from = if self.header_has_cover() {
+                3 + usize::from(thumbs::COLUMNS) + 1
+            } else {
+                3
+            };
+            let over = row == 0 && (3..from + width(name)).contains(&x);
+            (over, 2, FOLLOW_X)
+        };
+        let says = self.follow_says(&uri);
+        let over = |from: u16, says: &str| {
+            (usize::from(from)..usize::from(from) + width(says)).contains(&x)
+        };
+        let about = follow + super::cells(says) + 1;
+        if named || row == buttons && over(about, ABOUT) {
+            self.open_info(&uri);
+        } else if row == buttons && over(follow, says) {
+            self.like(&uri);
+        } else {
+            return false;
+        }
         true
     }
 
@@ -400,6 +506,90 @@ mod tests {
         let shown = testing::screen_of(&pane, 120, 40);
         assert!(shown.contains("Album") && shown.contains("play"), "{shown}");
         assert!(shown.contains("Tides"), "{shown}");
+    }
+
+    /// An artist's page with their row and two releases, as it is loaded.
+    fn artist(height: u16) -> Spotify {
+        let source = Source::Artist {
+            uri: "spotify:artist:a".to_owned(),
+            name: "Who".to_owned(),
+        };
+        let mut pane = tall(source.clone());
+        pane.on_resize(120, height);
+        Listing::update(|listing| {
+            listing.source = Some(source);
+            listing.rows = [("artist", "Who"), ("album", "One"), ("album", "Two")]
+                .into_iter()
+                .map(|(kind, name)| Found {
+                    kind: kind.to_owned(),
+                    name: name.to_owned(),
+                    uri: if kind == "artist" {
+                        "spotify:artist:a".to_owned()
+                    } else {
+                        format!("spotify:album:{name}")
+                    },
+                    ..Found::default()
+                })
+                .collect();
+        });
+        pane
+    }
+
+    #[test]
+    fn an_artist_is_headed_in_place_of_their_row() {
+        for height in [40, 12] {
+            let shown = testing::screen_of(&artist(height), 120, height);
+            assert!(shown.contains("2 releases"), "{shown}");
+            assert!(shown.contains(FOLLOW) && shown.contains(ABOUT), "{shown}");
+            assert!(!shown.contains("About ›"), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_artists_name_photo_or_about_opens_their_page() {
+        let top = |pane: &Spotify| pane.rows_from() - pane.header_rows();
+        // The photo, the name, and the button after follow.
+        let about = ROUND_FOLLOW_X + super::super::cells(FOLLOW) + 2;
+        for (x, row) in [(5, 2), (25, 4), (about, TALL_COVER / 2 + 1)] {
+            let mut pane = artist(40);
+            pane.shows_pictures = true;
+            let follow = if pane.round_buttons() {
+                ROUND_FOLLOW_X
+            } else {
+                FOLLOW_X
+            };
+            let x = if x == about {
+                follow + super::super::cells(FOLLOW) + 2
+            } else {
+                x
+            };
+            let y = top(&pane) + row;
+            assert!(pane.header_mouse(&testing::mouse(MouseKind::Down, x, y)));
+            assert_eq!(pane.screen.view, View::Info, "{x} {row}");
+        }
+        let mut pane = artist(12);
+        let y = top(&pane);
+        assert!(pane.header_mouse(&testing::mouse(MouseKind::Down, 10, y)));
+        assert_eq!(pane.screen.view, View::Info);
+    }
+
+    #[test]
+    fn an_artists_buttons_play_and_follow_them() {
+        let mut pane = artist(12);
+        let y = pane.rows_from() - 2;
+        assert!(pane.header_mouse(&testing::mouse(MouseKind::Down, FOLLOW_X + 1, y)));
+        assert_eq!(pane.screen.view, View::List);
+        let asked = testing::started();
+        assert!(
+            asked
+                .iter()
+                .any(|words| words.contains(&"spotify:artist:a".to_owned())),
+            "{asked:?}"
+        );
+        assert!(pane.header_mouse(&testing::mouse(MouseKind::Down, PLAY_X, y)));
+        assert_eq!(pane.screen.view, View::Player);
+        let last = testing::started().pop().unwrap_or_default();
+        assert_eq!(last[..2], ["start", "spotify:artist:a"]);
     }
 
     #[test]

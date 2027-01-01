@@ -2,7 +2,13 @@
 //! that `layout` gives the overlay.
 
 use super::{
-    accent, big, feedback::waiting, info::lines_by, layout::Rect, nav::draw_header_in, Spotify,
+    accent, big,
+    feedback::waiting,
+    info::lines_by,
+    layout::Rect,
+    nav::draw_header_in,
+    overlay::{beside_controls, draw_controls},
+    Spotify,
 };
 use crate::{
     cover::Cover,
@@ -66,6 +72,15 @@ impl Page {
             rows: usize::from((area.y + area.height).saturating_sub(words_row(area))).max(1),
             gap: usize::from(look.spacing()),
         }
+    }
+
+    /// Columns that put the column of words in the middle, as Spotify has it. Taken from all the
+    /// lines, so that it stays where it is while they scroll.
+    fn indent(&self, area: Rect) -> u16 {
+        let widest = self.blocks.iter().flatten().map(|row| width(row)).max();
+        let room = usize::from(area.width.saturating_sub(4));
+        let spare = room.saturating_sub(widest.unwrap_or(room));
+        u16::try_from(spare / 2).unwrap_or(0)
     }
 
     /// The first line of the last page.
@@ -192,7 +207,8 @@ impl Spotify {
                 frame.print_styled(area.x, y, blank.clone(), Style::plain());
             }
         }
-        self.draw_words(frame, area, &look, panel.as_deref().unwrap_or(pane), tinted);
+        let under = panel.as_deref().unwrap_or(pane).to_owned();
+        self.draw_words(frame, area, &look, &under, tinted);
         // Whatever has no background of its own is on the panel.
         if let Some(panel) = panel {
             for span in frame.ops[from..].iter_mut().flat_map(|op| &mut op.spans) {
@@ -240,7 +256,8 @@ impl Spotify {
             draw_header_in(frame, area, &title, "");
         } else {
             let title = format!("{} · {}", song.title, song.artist);
-            draw_header_in(frame, area, &title, "esc back");
+            draw_header_in(frame, beside_controls(area), &title, "esc back");
+            draw_controls(frame, area, under);
             // Where the words are from is said whether or not keys are.
             let source = truncate(&source, usize::from(area.width.saturating_sub(3)));
             frame.print_styled(area.x + 2, area.y + 1, source, dim.clone());
@@ -309,6 +326,18 @@ impl Spotify {
         });
         let earlier = faded.map(|color| styled(Some(color), stands_in, Style::plain()));
         let mut y = words_row(area);
+        // Centered and right-aligned lines have their place already.
+        let words = match look.align {
+            Align::Left => {
+                let indent = page.indent(area);
+                Rect {
+                    x: area.x + indent,
+                    width: area.width - indent,
+                    ..area
+                }
+            }
+            Align::Center | Align::Right => area,
+        };
         let shown = page.blocks.iter().enumerate().skip(first);
         for (at, block) in shown.take(page.shown(first)) {
             let past = current.is_some_and(|current| at < current);
@@ -318,7 +347,7 @@ impl Spotify {
                 _ => &other,
             };
             for row in block {
-                put(frame, area, y, row, look.align, style.clone());
+                put(frame, words, y, row, look.align, style.clone());
                 y += 1;
             }
             y += u16::from(look.spacing());
@@ -565,6 +594,17 @@ mod tests {
         assert_eq!(at(&pane)[2], line(13, 7, "six"));
         look(|look| look.align = Align::Center);
         assert_eq!(at(&pane)[2], line(8, 7, "six"));
+    }
+
+    #[test]
+    fn a_wide_pane_has_the_words_in_a_column_in_its_middle() {
+        assert!(lyrics::set_enabled(true).is_ok());
+        playing("song");
+        words("song", &[(None, "one two three"), (None, "six")], None);
+        let pane = open();
+        let columns: Vec<_> = drawn(&pane, 80, 12).iter().map(|line| line.0).collect();
+        // Both start where the longer one is centered.
+        assert_eq!(columns, [34, 34]);
     }
 
     #[test]

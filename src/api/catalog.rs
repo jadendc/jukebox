@@ -445,6 +445,8 @@ fn about(source: &Source) -> Option<About> {
         Source::Playlist { uri, .. } => {
             format!("playlists/{}?fields=description,public,images", id(uri))
         }
+        // For the photo that heads their page.
+        Source::Artist { uri, .. } => format!("artists/{}", id(uri)),
         _ => return None,
     };
     let body = send("GET", &format!("{API}/{path}"), None).ok()?;
@@ -928,6 +930,7 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
                     ..Found::default()
                 };
                 page.rows.insert(0, artist);
+                page.about = about(source);
             }
             Ok(page)
         }

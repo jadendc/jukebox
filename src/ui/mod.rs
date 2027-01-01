@@ -251,6 +251,9 @@ struct Screen {
     /// Whether the lyrics are over the views.
     #[serde(default)]
     lyrics_open: bool,
+    /// Their full screen button had the window zoomed to this pane.
+    #[serde(default)]
+    lyrics_zoomed: bool,
     /// The first line that the overlay shows of lyrics without times.
     #[serde(default)]
     lyrics_top: usize,
@@ -403,6 +406,8 @@ pub(crate) struct Spotify {
     saved: Option<Value>,
     listing: Kept<Listing>,
     lyrics: Kept<Lyrics>,
+    /// What Rex is still to be asked to do for this event.
+    calls: Vec<RexCall>,
     up_next: Kept<UpNext>,
     thumbs: Kept<Thumbs>,
     shelves: Kept<Library>,
@@ -425,6 +430,7 @@ impl Spotify {
             saved: None,
             listing: Kept::default(),
             lyrics: Kept::default(),
+            calls: Vec::new(),
             up_next: Kept::default(),
             thumbs: Kept::default(),
             shelves: Kept::default(),
@@ -1142,7 +1148,9 @@ impl RexBlock for Spotify {
     }
 
     fn take_calls(&mut self) -> Vec<RexCall> {
-        self.title_calls()
+        let mut calls = std::mem::take(&mut self.calls);
+        calls.extend(self.title_calls());
+        calls
     }
 
     fn on_call_failed(&mut self, method: &str, error: &str) {
@@ -1291,8 +1299,11 @@ impl Spotify {
             return;
         }
         if self.screen.help {
-            if nav::over_back(event) {
-                self.screen.help = false;
+            match event.kind {
+                MouseKind::ScrollUp => self.scroll_help(-3),
+                MouseKind::ScrollDown => self.scroll_help(3),
+                _ if nav::over_back(event) => self.screen.help = false,
+                _ => {}
             }
             return;
         }
