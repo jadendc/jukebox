@@ -2,7 +2,7 @@
 //! be cleared, and can be turned off in the settings.
 
 use super::{
-    chrome::{accent_fill, quiet_fill},
+    chrome::{accent_fill, on_text, quiet_fill},
     line, Mode, Spotify, View,
 };
 use crate::{settings, store};
@@ -132,7 +132,7 @@ impl Spotify {
             return false;
         };
         let row = usize::from(row);
-        if let Some(query) = all.get(row) {
+        if let Some(query) = all.get(row).filter(|query| on_text(event.x, 3, query)) {
             self.search_again(query);
         } else if row == all.len() + 1 && (3..3 + width(CLEAR)).contains(&usize::from(event.x)) {
             clear();
@@ -230,10 +230,13 @@ mod tests {
             pane.on_mouse(testing::mouse(MouseKind::Down, x, y));
         };
         let top = pane.rows_from();
-        click(&mut pane, 4, top);
+        click(&mut pane, 3, top);
         click(&mut pane, 40, top + 4);
         assert_eq!((kept().len(), searched()), (2, None));
+        // Beside a search is nothing.
         click(&mut pane, 4, top + 2);
+        assert_eq!(searched(), None);
+        click(&mut pane, 3, top + 2);
         assert_eq!(searched(), Some("a".to_owned()));
         press(&mut pane, &["/"]);
         click(&mut pane, 4, top + 4);

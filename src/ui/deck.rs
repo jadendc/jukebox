@@ -17,8 +17,9 @@ use rexkit_block::{Frame, MouseEvent, Style};
 
 /// The smallest pane that has them: the buttons on the right need the width.
 const LEAST: (u16, u16) = (116, 24);
-/// The rows of the bar: the buttons, the progress and the device.
-pub(super) const ROWS: u16 = 5;
+/// The rows of the bar: one of canvas, the buttons, the progress, one more of canvas, so that the
+/// cover doesn't touch the device, and the device.
+pub(super) const ROWS: u16 = 6;
 /// The columns and rows of a button.
 pub(super) const BUTTON: (u16, u16) = (4, 2);
 /// Where the title and the artist start, after the cover.
@@ -27,6 +28,9 @@ pub(super) const TEXT: u16 = 10;
 const COVER: u16 = 6;
 /// The cells of the volume.
 const VOLUME: u16 = 8;
+/// The DJ's ring, and the disc behind it while the DJ plays. Its own, whatever the accent is.
+pub(super) const DJ_RING: &str = "#1ed760";
+pub(super) const DJ_DISC: &str = "#1565d8";
 
 /// What a button does: a key of the player, or a command for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +40,7 @@ pub(super) enum Does {
     /// Shows, but Spotify doesn't allow it now.
     /// Silences, or brings the volume back.
     Mute,
+    Dj,
     Nothing,
 }
 
@@ -82,6 +87,7 @@ pub(super) const fn says(icon: Icon) -> &'static str {
         Icon::Forward => "›",
         Icon::Home => "⌂",
         Icon::Note => "♪",
+        Icon::Dj | Icon::DjCover => "DJ",
         Icon::Help => "?",
         Icon::Gear => "⚙",
         Icon::Shuffle => "⇄",
@@ -131,7 +137,8 @@ impl Spotify {
     fn spots(&self, size: (u16, u16), playback: &Playback) -> Vec<Spot> {
         let middle = size.0 / 2 - BUTTON.0 / 2;
         let command = |name: &'static str| {
-            if allowed(playback, name) {
+            // With nothing playing, there is only something to start.
+            if allowed(playback, name) && (self.report.playback.is_some() || name == "play") {
                 Does::Command(name)
             } else {
                 Does::Nothing
@@ -178,8 +185,10 @@ impl Spotify {
             (Icon::Devices, Does::Key("d")),
             (Icon::Queue, Does::Key("q")),
             (Icon::Lyrics, Does::Key("l")),
+            (Icon::Dj, Does::Dj),
         ];
-        for (icon, does) in right {
+        let dj = crate::settings::get().dj;
+        for (icon, does) in right.into_iter().filter(|one| dj || one.0 != Icon::Dj) {
             x = x.saturating_sub(BUTTON.0);
             spots.push(spot(x, icon, does));
         }
@@ -240,13 +249,16 @@ impl Spotify {
     /// Draws the tall bar at the bottom of the pane.
     pub(super) fn draw_deck(&self, frame: &mut Frame) {
         let size = (frame.width, frame.height);
-        let Some(playback) = &self.report.playback else {
-            return;
-        };
+        let idle = self.report.playback.is_none();
+        let playback = &self.report.playback.clone().unwrap_or_default();
         // A row of canvas stays above, so that nothing touches the panels.
         let y = frame.height - ROWS + 2;
         for spot in self.spots(size, playback) {
-            let what = Self::look(&spot, playback);
+            let mut what = Self::look(&spot, playback);
+            if spot.icon == Icon::Dj && self.dj_on() {
+                DJ_RING.clone_into(&mut what.ink);
+                what.disc = Some(DJ_DISC.to_owned());
+            }
             draw_button(frame, (spot.x, y), &what, says(spot.icon));
         }
         let end = Self::deck_text_end(size);
@@ -275,7 +287,26 @@ impl Spotify {
         let bold = Style::plain().bold();
         print_to(frame, (TEXT, y), names_end, &playback.title, bold);
         let dim = Style::plain().dim();
-        print_to(frame, (TEXT, y + 1), names_end, &playback.artist, dim);
+        print_to(
+            frame,
+            (TEXT, y + 1),
+            names_end,
+            &playback.artist,
+            dim.clone(),
+        );
+        if idle {
+            print_to(
+                frame,
+                (2, y),
+                names_end,
+                "Nothing playing",
+                Style::plain().dim(),
+            );
+            let across = (size.0 / 3).min(48);
+            let line = format!("-:--  {}  -:--", "─".repeat(usize::from(across)));
+            let from = (size.0.saturating_sub(across + 12)) / 2 + 1;
+            frame.print_styled(from, y + BUTTON.1, line, dim);
+        }
         if let Some(bar) = self.now_bar_progress(size) {
             let time = super::cells(&super::player::clock(playback.duration_ms));
             let from = bar.x.saturating_sub(time + 1);
@@ -314,9 +345,7 @@ impl Spotify {
 
     /// Takes a press on the tall bar, `line` rows down it.
     pub(super) fn click_deck(&mut self, event: &MouseEvent, line: u16) {
-        let Some(playback) = self.report.playback.clone() else {
-            return;
-        };
+        let playback = self.report.playback.clone().unwrap_or_default();
         if line == ROWS - 1 {
             if self.device_strip(self.size.0).is_some() {
                 self.player_key("d");
@@ -342,6 +371,7 @@ impl Spotify {
                 Some(Does::Key(key)) => return self.player_key(key),
                 Some(Does::Command(command)) => return self.command(command),
                 Some(Does::Mute) => return self.toggle_mute(),
+                Some(Does::Dj) => return self.dj_button(),
                 Some(Does::Nothing) => return,
                 None => {}
             }
@@ -422,6 +452,30 @@ mod tests {
         assert_eq!(bare, Vec::<String>::new());
         // A smaller one keeps the short bars.
         assert!(!pane.tall((100, 40)) && !pane.tall((160, 20)));
+    }
+
+    #[test]
+    fn its_dj_button_lights_up_while_the_dj_plays() {
+        crate::testing::allow();
+        let mut pane = pane(&[]);
+        let spot = pane.spots((160, 40), &pane.report.playback.clone().unwrap());
+        let x = spot.iter().find(|one| one.icon == Icon::Dj).unwrap().x;
+        let ring = |pane: &Spotify| {
+            let mut frame = Frame::new(160, 40);
+            pane.draw_deck(&mut frame);
+            let op = frame
+                .ops
+                .iter()
+                .find(|op| op.x == x && op.y == 40 - ROWS + 2);
+            testing::text_of(op.unwrap())
+        };
+        let off = ring(&pane);
+        pane.on_mouse(testing::mouse(MouseKind::Down, x + 1, 40 - ROWS + 2));
+        assert!(testing::started()
+            .iter()
+            .any(|words| words.iter().any(|word| word == crate::stations::DJ)));
+        pane.report.playback.as_mut().unwrap().context = crate::stations::DJ.to_owned();
+        assert_ne!(ring(&pane), off);
     }
 
     #[test]

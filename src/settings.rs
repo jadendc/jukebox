@@ -37,6 +37,8 @@ pub(crate) struct Settings {
     pub(crate) high_contrast: bool,
     /// Rows with room between them, and buttons that take a click beside them.
     pub(crate) big_targets: bool,
+    /// The keys that work, along the bottom.
+    pub(crate) key_hints: bool,
     pub(crate) low_power: bool,
     /// A notification when the song changes.
     pub(crate) song_popup: bool,
@@ -57,6 +59,22 @@ pub(crate) struct Settings {
     pub(crate) player: Player,
     /// Empty leaves it to Soloist.
     pub(crate) normalize: String,
+    /// The output that Soloist plays on, by its WASAPI ID and its name. Empty for the system's.
+    pub(crate) output_id: String,
+    pub(crate) output_name: String,
+    /// What is played is kept on this computer, for the recap.
+    pub(crate) history: bool,
+    /// Features that Jukebox doesn't back, as Spotify may not allow them: the DJ, playing lists
+    /// that Spotify makes, and scrobbling.
+    pub(crate) dj: bool,
+    pub(crate) stations: bool,
+    pub(crate) scrobble: bool,
+    /// The shuffle button picks the order itself, and doesn't leave it to Spotify.
+    pub(crate) true_shuffle: bool,
+    /// Soloist takes the output for itself.
+    pub(crate) exclusive: bool,
+    /// The most megabytes that Soloist keeps. Zero for no limit.
+    pub(crate) cache_mb: u32,
     pub(crate) lyric_look: LyricLook,
     pub(crate) share: Share,
     pub(crate) layout: Layout,

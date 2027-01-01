@@ -232,6 +232,8 @@ fn timeline(columns: u16, rows: u16, shuffle: bool) -> Spotify {
         after: "spotify:track:20".to_owned(),
         context: mix.to_owned(),
         rows: vec![song(77)],
+        sources: Vec::new(),
+        before: Vec::new(),
         window: Window {
             stops: None,
             context: mix.to_owned(),

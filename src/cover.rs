@@ -36,7 +36,8 @@ pub(crate) struct Cover {
     /// Whether this is the photo of an artist's page, which is kept apart from the song's cover.
     #[serde(default)]
     photo: bool,
-    /// Whether this is the cover of a search's top result, kept apart too.
+    /// Whether this is the cover of a search's top result, kept apart too. Both this and `photo`
+    /// are set for the picture of the page in view, which is drawn at a size of its own.
     #[serde(skip)]
     top: bool,
 }
@@ -82,6 +83,11 @@ impl Cover {
 
     pub(crate) fn load_as(photo: bool) -> Self {
         Self::read((photo, false))
+    }
+
+    /// The picture of the page of a song or an artist.
+    pub(crate) fn load_page() -> Self {
+        Self::read((true, true))
     }
 
     pub(crate) fn load_top() -> Self {
@@ -192,7 +198,9 @@ fn color([red, green, blue]: [u8; 3]) -> String {
 
 /// The name of the files that a picture is kept in.
 const fn name((photo, top): (bool, bool)) -> &'static str {
-    if top {
+    if top && photo {
+        "page"
+    } else if top {
         "top"
     } else if photo {
         "photo"
@@ -213,9 +221,26 @@ pub(crate) fn fetch(url: &str) {
     fetch_as(url, (false, false));
 }
 
-/// The same for the photo of an artist.
-pub(crate) fn fetch_photo(url: &str) {
-    fetch_as(url, (true, false));
+/// The same for the page of a song or an artist. Apart from the panel's, as a picture file shows at
+/// one size at a time.
+pub(crate) fn fetch_page(url: &str) {
+    fetch_as(url, (true, true));
+}
+
+/// Both of an artist's, the panel's and the page's, from one download.
+pub(crate) fn fetch_artist(url: &str) {
+    let missing: Vec<_> = [(true, false), (true, true)]
+        .into_iter()
+        .filter(|which| !has(url, *which))
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    if let Some(jpeg) = download(url) {
+        for which in missing {
+            keep(url, &jpeg, which);
+        }
+    }
 }
 
 /// The same for the top result of a search.
@@ -224,14 +249,41 @@ pub(crate) fn fetch_top(url: &str) {
 }
 
 fn fetch_as(url: &str, which: (bool, bool)) {
-    let kept = Cover::read(which);
-    let complete = kept.rgb().len() == BYTES && (kept.png || !pictures());
-    if kept.url == url && complete {
+    if has(url, which) || reuse(url, which) {
         return;
     }
     if let Some(jpeg) = download(url) {
         keep(url, &jpeg, which);
     }
+}
+
+/// Whether the picture is kept, with its file where Rex is to show one.
+fn has(url: &str, which: (bool, bool)) -> bool {
+    let kept = Cover::read(which);
+    kept.url == url && kept.rgb().len() == BYTES && (kept.png || !pictures())
+}
+
+/// Takes the picture from where another part of the pane keeps it, so that it is downloaded once.
+fn reuse(url: &str, which: (bool, bool)) -> bool {
+    let kept = [(false, false), (true, false), (true, true), (false, true)]
+        .into_iter()
+        .find(|other| *other != which && has(url, *other));
+    let Some(other) = kept else {
+        return false;
+    };
+    let file = |which, kind| store::path(&format!("{}.{kind}", name(which)));
+    let (photo, top) = which;
+    let mut cover = Cover {
+        photo,
+        top,
+        ..Cover::read(other)
+    };
+    // The picture before `.json`, which says that it is there.
+    cover.png = cover.png
+        && std::fs::read(file(other, "png"))
+            .is_ok_and(|png| store::write_bytes(&file(which, "png"), &png).is_ok());
+    let complete = cover.png || !pictures();
+    complete && store::write(&file(which, "json"), &cover).is_ok()
 }
 
 /// The bytes of a picture of Spotify's, and of no other host.
@@ -416,6 +468,17 @@ mod tests {
         assert!(set_pictures(true).is_ok());
         assert!(set_pictures(true).is_ok());
         assert!(pictures());
+    }
+
+    #[test]
+    fn downloads_a_picture_once_for_every_place_that_shows_it() {
+        testing::login();
+        let url = "https://i.scdn.co/image/a";
+        keep(url, &jpeg(64), (false, false));
+        fetch_page(url);
+        assert_eq!(testing::requests().len(), 0);
+        assert_eq!(Cover::load_page().url, url);
+        assert!(store::path("page.png").is_file());
     }
 
     #[test]

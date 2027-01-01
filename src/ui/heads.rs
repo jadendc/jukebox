@@ -18,7 +18,13 @@ impl Spotify {
         let named = !matches!(
             listing.source,
             None | Some(
-                Source::Search { .. } | Source::Library | Source::Devices | Source::AddTo { .. }
+                Source::Search { .. }
+                    | Source::Library
+                    | Source::Devices
+                    | Source::Stations
+                    | Source::Recap
+                    | Source::RecapOf { .. }
+                    | Source::AddTo { .. }
             )
         ) && (table || !queue);
         let songs = listing

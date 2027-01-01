@@ -45,6 +45,7 @@ mod overlay;
 mod panel;
 mod pins;
 mod player;
+mod popup;
 mod previous;
 mod range;
 mod recent;
@@ -81,6 +82,7 @@ use crate::{
     once, sleep,
     soloist::Player,
     state::{Listing, Queue, Report, UpNext},
+    stations,
     store::{self, now_ms},
     sys,
     thumbs::Thumbs,
@@ -395,6 +397,8 @@ pub(crate) struct Spotify {
     pub(crate) one_shot: bool,
     /// Whether the next frame is one that Rex throws away.
     thrown_away: bool,
+    /// Where the pointer was pressed in this event, for what opens there.
+    clicked: Option<(u16, u16)>,
     /// The state that Rex has.
     saved: Option<Value>,
     listing: Kept<Listing>,
@@ -417,6 +421,7 @@ impl Spotify {
             shows_pictures: false,
             one_shot: false,
             thrown_away: false,
+            clicked: None,
             saved: None,
             listing: Kept::default(),
             lyrics: Kept::default(),
@@ -636,6 +641,31 @@ impl Spotify {
         self.start(&words);
     }
 
+    fn play_dj(&mut self) {
+        if !crate::settings::get().dj {
+            return self.say(stations::DJ_OFF);
+        }
+        self.start_playing(&["start", stations::DJ, "", "0"]);
+        self.say("Starting DJ.");
+    }
+
+    /// Whether what plays is the DJ's.
+    fn dj_on(&self) -> bool {
+        self.playing_from() == stations::DJ
+    }
+
+    /// A click on the DJ. While it plays, it moves on to the DJ's next set, as in Spotify's app.
+    /// Only Soloist says where that starts; elsewhere the DJ is asked to start again.
+    fn dj_button(&mut self) {
+        let on = crate::settings::get().dj && self.dj_on() && self.playing();
+        if on && self.player() == Player::Soloist {
+            self.start(&["dj-next"]);
+            self.say("Skipping to the DJ's next set.");
+        } else {
+            self.play_dj();
+        }
+    }
+
     fn command(&mut self, command: &str) {
         if !self.allows(command) {
             return;
@@ -721,6 +751,10 @@ impl Spotify {
             }
             "B" | "N" if now::modern() => {
                 self.hide_key(&event.key);
+                return true;
+            }
+            "D" => {
+                self.dj_button();
                 return true;
             }
             "g" => {
@@ -832,7 +866,9 @@ impl Spotify {
             if areas.view != size {
                 let (width, height) = areas.view;
                 // By where they start: the marker of a picture is longer than what it takes up.
-                frame.ops.retain(|op| op.y < height && op.x <= width);
+                frame
+                    .ops
+                    .retain(|op| (op.y < height || op.y == nav::HINT) && op.x <= width);
             }
             self.wash_view(frame);
             (frame.width, frame.height) = size;
@@ -856,6 +892,20 @@ impl Spotify {
             self.draw_topbar(frame);
         }
         self.draw_now_bar(frame);
+        Self::place_hints(frame, areas.view.1 + areas.top);
+        self.draw_popup(frame);
+    }
+
+    /// Moves the key hints to row `y`, under the view, where they are wanted.
+    fn place_hints(frame: &mut Frame, y: u16) {
+        let wanted = crate::settings::get().key_hints && y <= frame.height;
+        frame.ops.retain_mut(|op| {
+            let hint = op.y >= nav::HINT;
+            if hint {
+                op.y = y;
+            }
+            wanted || !hint
+        });
     }
 
     /// The panels under the library, the view and what plays, down to the bar.
@@ -898,7 +948,7 @@ impl Spotify {
         if self.screen.help {
             return self.draw_help(frame);
         }
-        if let Some(menu) = &self.screen.menu {
+        if let Some(menu) = self.screen.menu.as_ref().filter(|_| !self.popup()) {
             return self.draw_menu(frame, menu);
         }
         match self.screen.view {
@@ -940,6 +990,7 @@ impl RexBlock for Spotify {
                 method("next", "Skip to the next one."),
                 method("previous", "Go back one."),
                 method("device", "Move to the next device."),
+                method("dj", "Start DJ."),
             ],
         }
     }
@@ -1037,6 +1088,7 @@ impl RexBlock for Spotify {
     }
 
     fn on_key(&mut self, event: KeyEvent) {
+        self.clicked = None;
         let how = travel::Move::of_key(&event.key);
         self.tracked(how, |pane| pane.key(&event));
     }
@@ -1049,6 +1101,10 @@ impl RexBlock for Spotify {
         // A song let go outside the list is still held, and would shift every later release.
         if event.kind == MouseKind::Down {
             self.screen.drag = None;
+            self.clicked = Some((event.x, event.y));
+        }
+        if self.popup() {
+            return self.tracked(travel::Move::Other, |pane| pane.popup_mouse(&event));
         }
         if self.edge_mouse(&event) || self.topbar_mouse(&event) {
             return;
@@ -1103,6 +1159,7 @@ impl RexBlock for Spotify {
         match name {
             "toggle" => self.toggle(),
             "next" | "previous" | "device" => self.command(name),
+            "dj" => self.dj_button(),
             _ => return Err(format!("unknown method: {name}")),
         }
         Ok(json!({ "ok": true }))

@@ -7,7 +7,7 @@ use rexkit_block::{widgets::width, Frame, MouseEvent, MouseKind, Style};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    chrome::accent_fill,
+    chrome::{accent_fill, on_text},
     line,
     nav::{draw_page_header, over_back},
     pins, previous, truncate, Spotify, View,
@@ -17,6 +17,7 @@ use crate::{
     cover::{self, Cover},
     desktop, settings,
     state::Report,
+    stations,
 };
 
 /// The row of the first choice.
@@ -24,20 +25,22 @@ const FROM: u16 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Menu {
-    item: Found,
+    pub(super) item: Found,
     /// The address of its large cover, where that is known.
     image: String,
     /// The playlist on screen that it can be taken out of, or nothing.
     playlist: String,
-    at: usize,
+    pub(super) at: usize,
+    /// Where the pointer was when it was asked for, if it was.
+    pub(super) anchor: Option<(u16, u16)>,
     /// The choice that was made once, of those that must be made twice.
     armed: Option<Act>,
     /// The large cover, with what can be done with it.
-    cover: bool,
+    pub(super) cover: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-enum Act {
+pub(super) enum Act {
     Play,
     Like,
     Queue,
@@ -53,6 +56,8 @@ enum Act {
     CopySong,
     Remove,
     Pin,
+    /// Keeps a list under the stations, or takes it out.
+    Station,
     /// Back to what played before.
     Previous,
     Close,
@@ -112,6 +117,21 @@ impl Spotify {
         saved.and_then(|(uri, saved)| (uri == self.uri()).then_some(*saved))
     }
 
+    fn toggle_station(&mut self, item: &Found) {
+        let done = if stations::known(&item.uri) {
+            stations::remove(&item.uri).map(|()| "Removed from stations.")
+        } else {
+            stations::add(&item.name, &item.uri).map(|()| "Saved as a station.")
+        };
+        match done {
+            Ok(says) => self.say(says),
+            Err(err) => self.say(&err),
+        }
+        if self.screen.view == View::List && self.screen.trail.last() == Some(&Source::Stations) {
+            self.open_anew(Source::Stations);
+        }
+    }
+
     /// Saves or follows `uri`, or takes that back. A heart that shows it changes at once.
     pub(super) fn like(&mut self, uri: &str) {
         if self.try_start(&["save", uri]) {
@@ -159,6 +179,7 @@ impl Spotify {
             item,
             playlist,
             at: 0,
+            anchor: self.clicked,
             armed: None,
             cover: false,
         });
@@ -175,7 +196,7 @@ impl Spotify {
     }
 
     /// What applies to the item, each with what it says.
-    fn choices(&self, menu: &Menu) -> Vec<(Act, String)> {
+    pub(super) fn choices(&self, menu: &Menu) -> Vec<(Act, String)> {
         let item = &menu.item;
         let kind = item.kind.as_str();
         let sounds = matches!(kind, "song" | "episode");
@@ -197,7 +218,24 @@ impl Spotify {
         } else {
             "Pin to the top"
         };
-        let choices = if menu.cover {
+        let kept = stations::known(&item.uri);
+        let station = if kept {
+            "Remove from stations"
+        } else {
+            "Save as a station"
+        };
+        let choices = if kind == "station" {
+            vec![
+                (Act::Play, "Play", true),
+                (
+                    Act::Station,
+                    station,
+                    item.uri != stations::DJ && settings::get().stations,
+                ),
+                (Act::Open, "Open in Spotify", link),
+                (Act::Copy, "Copy link", link),
+            ]
+        } else if menu.cover {
             vec![
                 (Act::CopyImage, "Copy image", image),
                 (Act::Copy, "Copy link", link),
@@ -213,6 +251,11 @@ impl Spotify {
                     item.uri == self.uri() && previous::before().is_some(),
                 ),
                 (Act::Pin, pin, kind == "playlist" && library),
+                (
+                    Act::Station,
+                    station,
+                    kind == "playlist" && settings::get().stations,
+                ),
                 (Act::Like, like, kind != "chapter"),
                 (Act::Queue, "Add to queue", sounds),
                 (Act::Add, "Add to a playlist", sounds),
@@ -249,6 +292,18 @@ impl Spotify {
             .collect()
     }
 
+    /// Takes the choice of the open menu that says `says`.
+    #[cfg(test)]
+    pub(super) fn choose_saying(&mut self, says: &str) {
+        let menu = self.screen.menu.as_ref();
+        let choices = menu.map(|menu| self.choices(menu)).unwrap_or_default();
+        let found = choices.iter().find(|choice| choice.1 == says);
+        assert!(found.is_some(), "{says} not in {choices:?}");
+        if let Some(&(act, _)) = found {
+            self.act(act);
+        }
+    }
+
     fn act(&mut self, act: Act) {
         let Some(mut menu) = self.screen.menu.take() else {
             return;
@@ -281,6 +336,7 @@ impl Spotify {
             Act::Previous => self.play_before(),
             Act::Like => self.like(&item.uri),
             Act::Pin => self.toggle_pin(&item.uri),
+            Act::Station => self.toggle_station(&item),
             Act::Queue => {
                 self.start(&["queue", &item.uri]);
             }
@@ -321,7 +377,7 @@ impl Spotify {
         }
     }
 
-    fn move_in_menu(&mut self, by: isize) {
+    pub(super) fn move_in_menu(&mut self, by: isize) {
         let Some(menu) = &self.screen.menu else {
             return;
         };
@@ -333,7 +389,7 @@ impl Spotify {
         }
     }
 
-    fn choose_in_menu(&mut self, at: usize) {
+    pub(super) fn choose_in_menu(&mut self, at: usize) {
         let Some(menu) = &self.screen.menu else {
             return;
         };
@@ -371,8 +427,13 @@ impl Spotify {
             MouseKind::Down => {
                 let at = self.screen.menu.as_ref().map_or(0, |menu| menu.at);
                 if let Some(row) = event.y.checked_sub(FROM) {
-                    let row = usize::from(row / menu_step());
-                    self.choose_in_menu(self.menu_top(at) + row);
+                    let chosen = self.menu_top(at) + usize::from(row / menu_step());
+                    let menu = self.screen.menu.as_ref();
+                    let choices = menu.map_or_else(Vec::new, |menu| self.choices(menu));
+                    let says = choices.get(chosen);
+                    if says.is_some_and(|(_, says)| on_text(event.x, 3, says)) {
+                        self.choose_in_menu(chosen);
+                    }
                 }
             }
             _ => {}

@@ -94,7 +94,10 @@ impl Spotify {
         }
         if let Some(source) = listing.source.as_ref() {
             // The queue only moves within what plays.
-            if *source != Source::Queue {
+            if !matches!(
+                source,
+                Source::Queue | Source::Stations | Source::RecapOf { .. }
+            ) {
                 let songs = shown.iter().map(|&at| &listing.rows[at]);
                 let songs = songs.filter(|row| !row.uri.is_empty() && row.opens.is_none());
                 let before = from_here.len();
@@ -476,6 +479,46 @@ mod tests {
         for name in keys {
             pane.on_key(key(name));
         }
+    }
+
+    #[test]
+    fn stations_start_from_their_list_the_d_key_and_rex() {
+        crate::testing::allow();
+        let mut pane = showing(Source::Stations, vec![row("station", "mix")]);
+        press(&mut pane, &["Enter"]);
+        press(&mut pane, &["D"]);
+        assert!(pane.on_method("dj", serde_json::Value::Null).is_ok());
+        let started: Vec<String> = testing::started()
+            .iter()
+            .filter(|words| words.contains(&"start".to_owned()))
+            .map(|words| words.join(" "))
+            .collect();
+        assert!(started[0].contains("spotify:station:mix"), "{started:?}");
+        assert!(started[1].contains(crate::stations::DJ), "{started:?}");
+    }
+
+    #[test]
+    fn the_menu_saves_a_playlist_as_a_station_and_takes_it_out() {
+        crate::testing::allow();
+        let mut pane = showing(Source::Library, vec![row("playlist", "p")]);
+        let found = row("playlist", "p");
+        let choose = |pane: &mut Spotify, found: &Found, says: &str| {
+            pane.menu_of(found.clone(), String::new());
+            pane.choose_saying(says);
+        };
+        choose(&mut pane, &found, "Save as a station");
+        assert!(crate::stations::known(&found.uri));
+        choose(&mut pane, &found, "Remove from stations");
+        assert!(!crate::stations::known(&found.uri));
+        crate::stations::add("Mix", "spotify:playlist:m").unwrap_or_default();
+        let mix = Found {
+            kind: "station".to_owned(),
+            uri: "spotify:playlist:m".to_owned(),
+            ..row("station", "m")
+        };
+        let mut pane = showing(Source::Stations, vec![mix.clone()]);
+        choose(&mut pane, &mix, "Remove from stations");
+        assert!(!crate::stations::known(&mix.uri));
     }
 
     /// What was started, apart from loading lists.

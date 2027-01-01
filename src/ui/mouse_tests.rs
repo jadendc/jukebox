@@ -206,7 +206,9 @@ fn playing() -> Spotify {
 
 #[test]
 fn up_next_selects_then_plays_and_has_a_menu() {
+    testing::hints();
     let mut pane = playing();
+    testing::hints();
     let (x, y, _) = at(&pane, "S2");
     pane.on_mouse(testing::mouse(MouseKind::Down, x, y));
     assert!(at(&pane, "S2").2);
@@ -226,7 +228,9 @@ fn up_next_selects_then_plays_and_has_a_menu() {
 
 #[test]
 fn home_tiles_and_the_panel_have_menus() {
+    testing::hints();
     let mut pane = playing();
+    testing::hints();
     pane.on_resize(200, 50);
     let (x, y, _) = at(&pane, "First");
     right(&mut pane, x, y);

@@ -24,6 +24,10 @@ pub(crate) enum Icon {
     Forward,
     Home,
     Note,
+    /// A ring with a curl at its top right, for the DJ.
+    Dj,
+    /// The same on a square, which stands for a cover.
+    DjCover,
     Help,
     Gear,
     Shuffle,
@@ -108,6 +112,16 @@ fn path(width: f32, points: &[(f32, f32)]) -> Vec<Shape> {
         .collect()
 }
 
+/// A square of the whole picture, with corners of this radius.
+fn rounded(radius: f32) -> Vec<Shape> {
+    let far = 1.0 - radius;
+    let mut all = vec![rect(radius, 0.0, far, 1.0), rect(0.0, radius, 1.0, far)];
+    for corner in [(radius, radius), (far, radius), (radius, far), (far, far)] {
+        all.push(Shape::Disc(corner, radius));
+    }
+    all
+}
+
 /// What an icon is made of, and what is cut out of that.
 /// A heart about the middle, `size` of its usual one.
 fn heart(size: f32) -> Vec<Shape> {
@@ -152,6 +166,11 @@ fn shapes(icon: Icon) -> (Vec<Shape>, Vec<Shape>) {
             Shape::Disc((0.39, 0.69), 0.11),
             Shape::Line((0.47, 0.69), (0.47, 0.26), 0.07),
             Shape::Line((0.47, 0.27), (0.69, 0.35), 0.1),
+        ],
+        Icon::Dj | Icon::DjCover => vec![
+            Shape::Arc((0.5, 0.5), 0.23, 0.085, (0.0, 360.0)),
+            // From the top of the ring to its right, bowed toward the middle.
+            Shape::Arc((0.73, 0.27), 0.23, 0.075, (90.0, 180.0)),
         ],
         Icon::Help => vec![
             Shape::Arc((0.5, 0.39), 0.15, W, (180.0, 450.0)),
@@ -320,7 +339,7 @@ pub(crate) fn button(button: &Button) -> Option<PathBuf> {
         disc,
         dot,
     } = button;
-    let (path, there) = kept(&format!("7 {icon:?} {ink} {ground} {disc:?} {dot}"));
+    let (path, there) = kept(&format!("9 {icon:?} {ink} {ground} {disc:?} {dot}"));
     if there {
         return Some(path);
     }
@@ -328,19 +347,30 @@ pub(crate) fn button(button: &Button) -> Option<PathBuf> {
     if *dot {
         drawn.push(Shape::Disc((0.5, 0.92), 0.05));
     }
-    // Inside the picture, which fills the bar, so that they don't touch its edges.
-    let circle = Shape::Disc((0.5, 0.5), 0.41);
     let clear = ground.is_empty();
     let (ink, ground) = (rgb(ink), rgb(ground));
     let disc = disc.as_deref().map(rgb);
-    // Without a circle around it, an icon may be larger.
-    let scale = if disc.is_some() { 0.72 } else { 0.86 };
+    // Without a circle around it, an icon may be larger. A cover's fills more of its square.
+    let scale = match (icon, disc) {
+        (Icon::DjCover, _) => 1.15,
+        (Icon::Dj, Some(_)) => 0.93,
+        (Icon::Dj, None) => 1.05,
+        (_, Some(_)) => 0.72,
+        (_, None) => 0.86,
+    };
     // The icons beside the volume sit lower, level with its line, which is on their second row.
     let low = matches!(
         icon,
-        Icon::Lyrics | Icon::Queue | Icon::Devices | Icon::Volume
+        Icon::Lyrics | Icon::Queue | Icon::Devices | Icon::Volume | Icon::Dj
     );
     let drop = if low { 0.2 } else { 0.0 };
+    // Inside the picture, which fills the bar, so that they don't touch its edges.
+    let back = match icon {
+        Icon::DjCover => rounded(0.08),
+        // Down with its icon, and small enough to stay whole there.
+        Icon::Dj => vec![Shape::Disc((0.5, 0.5 + drop), 0.3)],
+        _ => vec![Shape::Disc((0.5, 0.5), 0.41)],
+    };
     let mut pixels = Vec::with_capacity(side * side * 4);
     let points = SAMPLES * side;
     #[allow(clippy::cast_precision_loss)] // A picture is a few hundred pixels wide.
@@ -363,7 +393,7 @@ pub(crate) fn button(button: &Button) -> Option<PathBuf> {
                     {
                         Some(ink)
                     } else {
-                        disc.filter(|_| circle.has(at))
+                        disc.filter(|_| back.iter().any(|shape| shape.has(at)))
                             .or_else(|| (!clear).then_some(ground))
                     };
                     let Some(color) = color else {
@@ -598,6 +628,29 @@ mod tests {
         save(&boxed, (1, 1), &[0; 4]).unwrap();
         let colors = ["#000000", "#111111", "#222222"];
         assert_eq!(pill(text, colors, (9, 2)), Some(boxed));
+    }
+
+    #[test]
+    fn the_dj_sits_with_the_icons_beside_the_volume() {
+        testing::login();
+        let draw = |icon| {
+            let what = Button {
+                icon,
+                ink: "#ffffff".to_owned(),
+                ground: "#000000".to_owned(),
+                disc: Some("#333333".to_owned()),
+                dot: false,
+            };
+            button(&what).unwrap()
+        };
+        let lit = draw(Icon::Dj);
+        // Its circle is about the line that the others are on, and whole above the bottom.
+        assert_eq!(pixel(&lit, 18, 56), [51, 51, 51, 255]);
+        assert_eq!(pixel(&lit, 40, 20), [0, 0, 0, 255]);
+        // The cover's square reaches the middle of each edge, its corners rounded off.
+        let cover = draw(Icon::DjCover);
+        assert_eq!(pixel(&cover, 0, 40), [51, 51, 51, 255]);
+        assert_eq!(pixel(&cover, 0, 0), [0, 0, 0, 255]);
     }
 
     #[test]

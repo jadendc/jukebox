@@ -261,8 +261,9 @@ impl Spotify {
             inset: 0,
             hits: Vec::new(),
         };
-        // A large cover in the view has its file, which is drawn at one size only.
-        let menu = self.screen.menu.is_some();
+        // A large cover in the view has its file, which is drawn at one size only. The box of a
+        // right click has no cover of its own.
+        let menu = self.screen.menu.is_some() && !self.popup();
         let pictures = self.shows_pictures;
 
         let width = sheet.frame.width;
@@ -338,6 +339,16 @@ impl Spotify {
             };
             let sung = words.iter().position(|line| line.1);
             let mut rows = Vec::new();
+            let lyrics = self.lyrics();
+            if lyrics.uri == now.uri && lyrics.untimed() {
+                let says = lyrics::UNTIMED;
+                if paneled() {
+                    let lines = lines_by(says, sheet.room(), 1, rexkit_block::widgets::width);
+                    rows.extend(lines.into_iter().map(|line| (line, dim.clone())));
+                } else {
+                    rows.push((says.to_owned(), dim.clone()));
+                }
+            }
             for (at, (words, current)) in words.into_iter().enumerate() {
                 let style = if current {
                     &marked
@@ -434,9 +445,7 @@ impl Spotify {
         let shown = !page.image.is_empty() && photo.url == page.image;
         let mut x = LEFT;
         if shown && top + rows < sheet.frame.height {
-            // The page of an artist has the photo large, in the same file.
-            let pictures = self.shows_pictures && self.screen.view != View::Info;
-            photo.draw_sized(sheet.frame, LEFT, top, wide, pictures);
+            photo.draw_sized(sheet.frame, LEFT, top, wide, self.shows_pictures);
             if paneled() {
                 sheet.y = top + rows;
             } else {
@@ -508,7 +517,8 @@ impl Spotify {
         };
         // Anywhere on the strip opens the panel again.
         if self.panel_width() == 0 {
-            if down.is_none() {
+            // Folded because nothing plays, there is nothing to open.
+            if down.is_none() && self.report.playback.is_some() {
                 self.hide_key("N");
             }
             return;

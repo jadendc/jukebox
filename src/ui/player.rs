@@ -548,7 +548,7 @@ impl Spotify {
     }
 
     /// Opens `source` with no lists on the way to it.
-    fn open_anew(&mut self, source: Source) {
+    pub(super) fn open_anew(&mut self, source: Source) {
         self.screen.trail.clear();
         self.open(source);
     }

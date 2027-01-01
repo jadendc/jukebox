@@ -117,6 +117,21 @@ pub(crate) fn login() {
     let _ = store::save("tokens.json", &tokens);
 }
 
+/// Turns on what is off until chosen, as Jukebox doesn't back it.
+pub(crate) fn allow() {
+    let turned = crate::settings::update(|set| {
+        set.dj = true;
+        set.stations = true;
+        set.scrobble = true;
+    });
+    assert!(turned.is_ok());
+}
+
+/// The key hints are off unless chosen.
+pub(crate) fn hints() {
+    assert!(crate::settings::update(|set| set.key_hints = true).is_ok());
+}
+
 /// A logged-in pane, as Rex starts it.
 pub(crate) fn pane() -> Spotify {
     login();

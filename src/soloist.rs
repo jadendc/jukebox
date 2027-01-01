@@ -67,13 +67,77 @@ pub(crate) fn set_normalization(level: &str) -> Result<(), String> {
     done.map_err(|err| err.to_string())
 }
 
-/// The options that pass on the level that was chosen, if one was.
-fn normalization() -> Vec<String> {
-    let level = settings::get().normalize.clone();
-    if level.is_empty() {
-        return Vec::new();
+/// The options that pass on what was chosen about the sound.
+fn options() -> Vec<String> {
+    let chosen = settings::get();
+    let mut options = Vec::new();
+    let mut with = |name: &str, value: String| options.extend([name.to_owned(), value]);
+    if !chosen.normalize.is_empty() {
+        with("--volume-normalization", chosen.normalize.clone());
     }
-    vec!["--volume-normalization".to_owned(), level]
+    if !chosen.output_id.is_empty() {
+        with("--audio-device", chosen.output_id.clone());
+    }
+    if chosen.cache_mb > 0 {
+        with("--cache-size", chosen.cache_mb.to_string());
+    }
+    if chosen.exclusive {
+        options.push("--exclusive".to_owned());
+    }
+    options
+}
+
+/// Lists the outputs that Windows has, one `id<tab>name` to a line.
+const OUTPUTS: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; \
+    Get-PnpDevice -Class AudioEndpoint -PresentOnly | \
+    Where-Object InstanceId -like 'SWD\\MMDEVAPI\\{0.0.0.*' | \
+    ForEach-Object { $_.InstanceId.Substring(13) + \"`t\" + $_.FriendlyName }";
+
+/// The outputs of this computer as `(id, name)`.
+fn outputs() -> Result<Vec<(String, String)>, String> {
+    let args = ["-NoProfile", "-NonInteractive", "-Command", OUTPUTS];
+    let (done, said) = sys::output(Path::new("powershell"), &args)
+        .map_err(|err| format!("Only Windows lists its outputs: {err}"))?;
+    if !done {
+        return Err("Windows didn't list its outputs.".to_owned());
+    }
+    let lines = String::from_utf8_lossy(&said);
+    let named = lines
+        .lines()
+        .filter_map(|line| line.trim().split_once('\t'));
+    Ok(named
+        .map(|(id, name)| (id.to_lowercase(), api::clean(name)))
+        .collect())
+}
+
+/// Says which outputs there are, or takes the one with number `which`.
+pub(crate) fn output(which: Option<&str>) -> Result<String, String> {
+    let keep = |id: &str, name: &str| {
+        settings::update(|settings| {
+            id.clone_into(&mut settings.output_id);
+            name.clone_into(&mut settings.output_name);
+        })
+        .map_err(|err| err.to_string())
+    };
+    if which == Some("default") {
+        keep("", "")?;
+        return Ok("Soloist plays on the system's output, from its next start.".to_owned());
+    }
+    let all = outputs()?;
+    let Some(which) = which else {
+        let chosen = settings::get().output_id.clone();
+        let lines = all.iter().enumerate().map(|(at, (id, name))| {
+            let mark = if *id == chosen { " (chosen)" } else { "" };
+            format!("{}  {name}{mark}", at + 1)
+        });
+        return Ok(lines.collect::<Vec<_>>().join("\n"));
+    };
+    let at = which.parse::<usize>().ok().and_then(|at| at.checked_sub(1));
+    let Some((id, name)) = at.and_then(|at| all.get(at)) else {
+        return Err(format!("There is no output {which}."));
+    };
+    keep(id, name)?;
+    Ok(format!("Soloist plays on {name}, from its next start."))
 }
 
 /// Remembers where the program is.
@@ -139,6 +203,28 @@ pub(crate) fn state() -> Option<Value> {
     serde_json::from_slice(&stdout).ok()
 }
 
+/// The songs before and after the one that plays, as one `queue_changed` event.
+pub(crate) fn queue() -> Option<Value> {
+    let args = ["ctl", "queue", "50", "--json"];
+    let (done, stdout) = sys::output(&program().ok()?, &args).ok()?;
+    done.then(|| serde_json::from_slice(&stdout).ok()).flatten()
+}
+
+/// Skips to where the DJ next speaks, which starts its next set. The voice clips are the only
+/// entries that aren't tracks. With none in sight, one song is skipped.
+pub(crate) fn next_set() {
+    let coming = queue().unwrap_or_default();
+    let coming = coming["upcoming"].as_array().into_iter().flatten();
+    let clip = coming
+        .map(|entry| entry["item"]["uri"].as_str().unwrap_or_default())
+        .position(|uri| uri.starts_with("spotify:media:"));
+    for _ in 0..=clip.unwrap_or(0) {
+        if !ctl(&["next"]) {
+            break;
+        }
+    }
+}
+
 /// Prints a line for each thing that happens.
 pub(crate) fn trace() -> Option<Process> {
     sys::spawn(&program().ok()?, &["ctl", "trace"], true).ok()
@@ -157,9 +243,9 @@ pub(crate) fn device() -> Result<(String, Option<Process>), Error> {
         None
     } else {
         // A socket on this computer only, for `ctl`. It has no password.
-        let level = normalization();
+        let chosen = options();
         let mut args = vec!["--device-name", NAME, "--ws", "127.0.0.1:0"];
-        args.extend(level.iter().map(String::as_str));
+        args.extend(chosen.iter().map(String::as_str));
         let started = sys::spawn(&program, &args, false)
             .map_err(|err| Error::Other(format!("Soloist: {err}")))?;
         Some(started)
@@ -214,6 +300,40 @@ mod tests {
         testing::next_process(Some(1), "");
         assert!(device().is_err());
         assert_eq!(testing::ran()[1][5..], ["--volume-normalization", "loud"]);
+    }
+
+    #[test]
+    fn takes_an_output_by_its_number_and_passes_it_on() {
+        set_up();
+        let listed = "{0.0.0.00000000}.{AB}\tSpeakers\r\n{0.0.0.00000000}.{cd}\tHeadphones\r\n";
+        testing::program_says(true, listed);
+        assert_eq!(
+            output(Some("2")),
+            Ok("Soloist plays on Headphones, from its next start.".to_owned())
+        );
+        testing::program_says(true, listed);
+        let said = output(None).unwrap_or_default();
+        assert_eq!(said, "1  Speakers\n2  Headphones (chosen)");
+        testing::program_says(true, listed);
+        assert!(output(Some("3")).is_err());
+        testing::program_says(false, "");
+        assert!(output(None).is_err());
+        let _ = settings::update(|settings| {
+            settings.exclusive = true;
+            settings.cache_mb = 500;
+        });
+        assert_eq!(
+            options(),
+            [
+                "--audio-device",
+                "{0.0.0.00000000}.{cd}",
+                "--cache-size",
+                "500",
+                "--exclusive"
+            ]
+        );
+        assert!(output(Some("default")).is_ok());
+        assert_eq!(options(), ["--cache-size", "500", "--exclusive"]);
     }
 
     #[test]

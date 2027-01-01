@@ -217,14 +217,21 @@ impl Spotify {
         size.1 - self.bar_rows(size).saturating_sub(1)
     }
 
+    /// The row that the view gives up for the key hints. The tall bar and a pane without a bar
+    /// have an empty one already.
+    fn hint_rows(&self, size: (u16, u16)) -> u16 {
+        let bar = self.bar_rows(size);
+        u16::from(settings::get().key_hints && bar > 0 && !self.tall(size))
+    }
+
     pub(super) fn footer_top(&self) -> u16 {
         self.footer_of(self.size)
     }
 
     /// The parts of a pane of this size. Help and the actions menu are not shared with the lyrics.
     pub(super) fn areas_for(&self, size: (u16, u16)) -> Areas {
-        let footer = self.footer_of(size);
-        let away = self.screen.help || self.screen.menu.is_some();
+        let footer = self.footer_of(size) - self.hint_rows(size);
+        let away = self.screen.help || self.screen.menu.is_some() && !self.popup();
         if !self.screen.lyrics_open || away {
             // The tour and the smallest layout have the pane to themselves.
             let alone = self.screen.tour.is_some() || self.is_mini(size);
@@ -232,6 +239,13 @@ impl Spotify {
                 (0, 0)
             } else {
                 beside(size.0, &settings::get())
+            };
+            // With nothing playing it has nothing to tell, and is folded.
+            let panel = match panel {
+                0 => 0,
+                _ if self.report.playback.is_some() => panel,
+                _ if super::surface::canvas(&settings::get()).is_some() => RAIL,
+                _ => 0,
             };
             let top = self.top_rows(size);
             return Areas {

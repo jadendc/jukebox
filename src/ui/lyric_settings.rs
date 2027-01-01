@@ -116,7 +116,7 @@ impl Spotify {
             |key, label, value: String, notes: &[&str]| row(Key::Lyric(key), label, value, notes);
         let on = |on| switch(on).to_owned();
         vec![
-            heading("l shows them. LRCLIB is turned on under Online."),
+            heading("l shows them. LRCLIB is turned on under Unofficial."),
             lyric(
                 Lyric::Mode,
                 "Shown as",

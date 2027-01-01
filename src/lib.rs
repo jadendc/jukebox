@@ -21,9 +21,11 @@ mod doctor;
 mod explicit;
 mod hearts;
 mod held;
+mod history;
 mod info;
 mod install;
 mod kept_lists;
+mod lastfm;
 mod library;
 mod link;
 mod live;
@@ -38,6 +40,7 @@ mod setup;
 mod sleep;
 mod soloist;
 mod state;
+mod stations;
 mod store;
 mod sys;
 #[cfg(test)]
@@ -74,6 +77,11 @@ fn command(words: &[&str]) -> Option<Result<String, String>> {
             kept_lists::forget();
             "Logged in.".to_owned()
         }),
+        ["setup", "lastfm"] => lastfm::setup(&mut io::stdin().lock()),
+        ["lastfm", "off"] => {
+            lastfm::off();
+            Ok("Scrobbling to Last.fm is off.".to_owned())
+        }
         ["setup", "soloist"] => setup::soloist(&mut io::stdin().lock(), None),
         ["setup", "soloist", path] => setup::soloist(&mut io::stdin().lock(), Some(path)),
         ["setup", ref rest @ ..] if rest.len() < 2 => rexkit_block::config_dir()
@@ -111,10 +119,49 @@ fn command(words: &[&str]) -> Option<Result<String, String>> {
             soloist::set_normalization(level)
                 .map(|()| format!("Volume normalization: {level}, from the next Soloist start."))
         }
+        ["history", switch @ ("on" | "off")] => {
+            settings::update(|settings| settings.history = switch == "on")
+                .map(|()| format!("Listening history is {switch}."))
+                .map_err(|err| err.to_string())
+        }
+        ["history", "erase"] => {
+            history::erase();
+            Ok("Erased the listening history.".to_owned())
+        }
+        ["recap", ref span @ ..] => match span {
+            [] | ["week"] => Ok(recap(7)),
+            ["month"] => Ok(recap(30)),
+            ["all"] => Ok(recap(0)),
+            _ => Err("Choose week, month or all.".to_owned()),
+        },
+        ["output"] => soloist::output(None),
+        ["output", which] => soloist::output(Some(which)),
+        ["dj"] => stations::play("dj"),
+        ["station"] => Ok(stations::listed()),
+        ["station", "add", name, link] => {
+            stations::add(name, link).map(|()| format!("Saved {name}."))
+        }
+        ["station", "remove", name] => stations::remove(name).map(|()| format!("Forgot {name}.")),
+        ["station", "play", name] => stations::play(name),
         // Work that the pane starts in the background. Anything else is Rex's.
         _ if background::run(words) => Ok(String::new()),
         _ => return None,
     })
+}
+
+/// The recap of the last `days` as lines.
+fn recap(days: u64) -> String {
+    let lines: Vec<String> = history::recap(days, store::now_ms())
+        .into_iter()
+        .map(|row| {
+            if row.by.is_empty() {
+                row.name
+            } else {
+                format!("  {}  ({})", row.name, row.by)
+            }
+        })
+        .collect();
+    lines.join("\n")
 }
 
 /// Says how a command went.
@@ -178,6 +225,8 @@ mod tests {
             "info.json",
             "photo.json",
             "photo.png",
+            "page.json",
+            "page.png",
             "lyrics.json",
             "lyrics-asked.json",
             "queue.json",

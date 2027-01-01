@@ -43,7 +43,12 @@ struct Entry {
 const fn keeps(source: &Source) -> bool {
     !matches!(
         source,
-        Source::Queue | Source::Devices | Source::AddTo { .. }
+        Source::Queue
+            | Source::Devices
+            | Source::Stations
+            | Source::Recap
+            | Source::RecapOf { .. }
+            | Source::AddTo { .. }
     )
 }
 

@@ -7,6 +7,7 @@
 
 use crate::{
     api::{self, clean, Error},
+    history,
     state::Report,
     store::{self, now_ms},
 };
@@ -85,6 +86,7 @@ pub(crate) fn refresh() {
     }
     match api::get("me/player/recently-played?limit=50") {
         Ok(body) => {
+            history::backfill(&body);
             let kept = Kept {
                 at_ms: now_ms(),
                 all: parse(&body),

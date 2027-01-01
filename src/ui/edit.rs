@@ -2,7 +2,9 @@
 //! new cover.
 
 use super::{
-    accent, line,
+    accent,
+    chrome::on_text,
+    line,
     nav::{draw_page_header, over_back},
     Mode, Spotify,
 };
@@ -257,7 +259,9 @@ impl Spotify {
         };
         if event.kind == MouseKind::Down {
             form.field = field;
-            if field == VISIBILITY {
+            // The label and the longest value, in its brackets.
+            let value = format!("{}[unchanged]", LABELS[VISIBILITY]);
+            if field == VISIBILITY && on_text(event.x, 3, &value) {
                 form.toggle();
             }
         }

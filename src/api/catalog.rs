@@ -5,7 +5,9 @@ use super::{clean, is_saved, player, send, thumb_url, Error, API};
 use crate::api::text;
 use crate::auth;
 use crate::explicit;
+use crate::history;
 use crate::soloist::Player;
+use crate::stations;
 use crate::store;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -61,6 +63,14 @@ pub(crate) enum Source {
     Queue,
     /// Where music can play.
     Devices,
+    /// DJ and the other lists that are started without being opened.
+    Stations,
+    /// The spans of the recap.
+    Recap,
+    /// What was played most in the last `days`, or ever for zero.
+    RecapOf {
+        days: u64,
+    },
     Playlist {
         uri: String,
         name: String,
@@ -178,14 +188,31 @@ fn library_parts() -> Vec<Found> {
         ("Saved episodes", Source::Episodes),
         ("Podcasts", Source::Podcasts),
         ("Audiobooks", Source::Audiobooks),
+        ("DJ and stations", Source::Stations),
+        ("Your recap", Source::Recap),
     ]
     .into_iter()
+    .filter(|(_, source)| {
+        let set = crate::settings::get();
+        *source != Source::Stations || set.dj || set.stations
+    })
     .map(|(name, source)| Found {
         name: name.to_owned(),
         opens: Some(source),
         ..Found::default()
     })
     .collect()
+}
+
+/// A list that is only started, such as DJ.
+fn station(name: String, uri: String) -> Found {
+    Found {
+        kind: "station".to_owned(),
+        name,
+        by: "Station".to_owned(),
+        uri,
+        ..Found::default()
+    }
 }
 
 /// Some rows, and where the ones after them start.
@@ -534,7 +561,8 @@ pub(crate) fn window(context: &str, uri: &str, old: &Window) -> Result<Window, E
             }
         }
     }
-    let Some(path) = songs_of(context) else {
+    // Spotify's own can't be looked into, so aren't asked about.
+    let Some(path) = songs_of(context).filter(|_| !stations::made_by_spotify(context)) else {
         return Ok(Window::default());
     };
     let near = if old.context == context {
@@ -628,6 +656,23 @@ pub(crate) fn continued(context: &str, from: u32) -> Result<Page, Error> {
         next: (next < total).then_some(next),
         ..Page::default()
     })
+}
+
+/// The addresses of the songs of `context`, up to the first `FARTHEST`. Empty where it has no
+/// order of its own, such as an artist. Local files can't be sent to play, so are left out.
+pub(crate) fn every(context: &str) -> Result<Vec<String>, Error> {
+    let mut uris = Vec::new();
+    let mut from = 0;
+    loop {
+        let page = continued(context, from)?;
+        uris.extend(page.rows.into_iter().map(|row| row.uri));
+        match page.next {
+            Some(next) if usize::try_from(next).is_ok_and(|next| next < FARTHEST) => from = next,
+            _ => break,
+        }
+    }
+    uris.retain(|uri| !uri.starts_with("spotify:local:"));
+    Ok(uris)
 }
 
 /// A line of a list that only says something.
@@ -727,14 +772,20 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
     };
     match source {
         Source::Search { query, tab } => {
+            let top = *tab == Tab::All && offset == 0;
+            // The same request, which then also names the best match.
+            let best = if top { "&best_match=true" } else { "" };
             let body = get(format!(
-                "search?type={}&limit={SEARCH_PAGE}&offset={offset}&q={}",
+                "search?type={}&limit={SEARCH_PAGE}&offset={offset}&q={}{best}",
                 tab.types(),
                 auth::encode(query)
             ))?;
             let mut page = search_page(&body, offset);
-            if *tab == Tab::All && offset == 0 {
-                super::top::lead(&mut page.rows, query);
+            if top {
+                match row(&body["best_match"]["items"][0]) {
+                    Some(best) => super::top::put_first(&mut page.rows, best),
+                    None => super::top::lead(&mut page.rows, query),
+                }
                 super::top::sharpen(&mut page.rows, &body);
             }
             Ok(page)
@@ -747,6 +798,28 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             Ok(page)
         }
         Source::Devices => device_page(),
+        Source::Recap => Ok(Page {
+            rows: [("Last 7 days", 7), ("Last 30 days", 30), ("All time", 0)]
+                .into_iter()
+                .map(|(name, days)| Found {
+                    name: name.to_owned(),
+                    opens: Some(Source::RecapOf { days }),
+                    ..Found::default()
+                })
+                .collect(),
+            ..Page::default()
+        }),
+        Source::RecapOf { days } => Ok(Page {
+            rows: history::recap(*days, store::now_ms()),
+            ..Page::default()
+        }),
+        Source::Stations => Ok(Page {
+            rows: stations::all()
+                .into_iter()
+                .map(|one| station(one.name, one.uri))
+                .collect(),
+            ..Page::default()
+        }),
         Source::Link { uri } => {
             let Some((kind, id)) = crate::link::parts(uri) else {
                 return Ok(Page::default());
@@ -757,7 +830,19 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             } else {
                 format!("{kind}s/{id}")
             };
-            let item = get(path)?;
+            let item = match get(path) {
+                Ok(item) => item,
+                // Spotify's own can't be looked at, but can still be played and saved.
+                Err(Error::Other(_))
+                    if stations::made_by_spotify(uri) && crate::settings::get().stations =>
+                {
+                    return Ok(Page {
+                        rows: vec![station("Spotify mix".to_owned(), uri.clone())],
+                        ..Page::default()
+                    })
+                }
+                Err(err) => return Err(err),
+            };
             Ok(Page {
                 rows: row(&item).into_iter().collect(),
                 hidden: u32::from(explicit::barred(&item)),
@@ -838,6 +923,8 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
                     kind: "artist".to_owned(),
                     name: name.clone(),
                     uri: uri.clone(),
+                    // Said under the name, where a click leads there.
+                    album: "About ›".to_owned(),
                     ..Found::default()
                 };
                 page.rows.insert(0, artist);
