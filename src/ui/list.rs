@@ -156,6 +156,17 @@ impl Spotify {
         if !self.logged_in || !listed || self.screen.help || hidden || resting {
             return;
         }
+        // Whether the artist of the page is followed, which their button says.
+        if let Some(uri) = self.headed_artist().map(str::to_owned) {
+            if !self
+                .hearts()
+                .unknown(std::iter::once(uri.as_str()))
+                .is_empty()
+            {
+                self.hearts.set(Hearts::ask(&[&uri]));
+                self.start(&["hearts", &uri]);
+            }
+        }
         let listing = self.listing();
         if !hearted(&listing) {
             return;
@@ -816,15 +827,24 @@ impl Spotify {
             return true;
         }
         let found = &listing.rows[rows[n]];
-        // On an artist's own page, the line under the name leads to what there is about them, and
-        // the name still plays.
+        // On an artist's own page, in a layout with their row, a click on their name or the line
+        // under it leads to what there is about them.
         if found.kind == "artist" && matches!(listing.source, Some(Source::Artist { .. })) {
-            let under = top + self.above(listing, rows, n) + 1;
+            let first = top + self.above(listing, rows, n);
             let cells = usize::from(self.body().0.saturating_sub(TEXT_X + 1));
-            let says = columns::two_lines(found, cells).1;
+            let (name, under) = columns::two_lines(found, cells);
+            let says = if event.y == first {
+                Some(name)
+            } else if self.row_height() >= 2 && event.y == first + 1 {
+                Some(under)
+            } else {
+                None
+            };
             let from = usize::from(TEXT_X);
-            let over = (from..from + width(says.trim_end())).contains(&usize::from(event.x));
-            if self.row_height() >= 2 && event.y == under && over {
+            let over = says.is_some_and(|says| {
+                (from..from + width(says.trim_end())).contains(&usize::from(event.x))
+            });
+            if over {
                 self.open_info(&found.uri);
                 return true;
             }

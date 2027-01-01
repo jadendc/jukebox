@@ -46,6 +46,17 @@ pub(crate) enum Icon {
     HeartOff,
     /// Three dots, for the menu.
     More,
+    /// A head and shoulders, for the artist.
+    Artist,
+    /// The microphone of `Lyrics`, level with the others of its row.
+    Sing,
+    /// Four corners, for the whole window.
+    Full,
+    /// Two arrows toward each other, to close.
+    Shrink,
+    /// For a card, smaller: `Full`, and two arrows apart, to open.
+    CardFull,
+    CardExpand,
 }
 
 /// A part of an icon, in a square that is 1 wide.
@@ -226,7 +237,7 @@ fn shapes(icon: Icon) -> (Vec<Shape>, Vec<Shape>) {
         Icon::Pause => vec![rect(0.34, 0.29, 0.45, 0.71), rect(0.55, 0.29, 0.66, 0.71)],
         // A microphone held at a slant, in outline as the app draws it: the round head with a
         // band across it, and a handle that narrows.
-        Icon::Lyrics => {
+        Icon::Lyrics | Icon::Sing => {
             const LINE: f32 = 0.06;
             let mut all = vec![Shape::Arc((0.61, 0.39), 0.14, LINE, (0.0, 360.0))];
             all.extend(path(
@@ -234,6 +245,32 @@ fn shapes(icon: Icon) -> (Vec<Shape>, Vec<Shape>) {
                 &[(0.51, 0.29), (0.27, 0.66), (0.34, 0.73), (0.71, 0.49)],
             ));
             all.push(Shape::Line((0.51, 0.29), (0.71, 0.49), LINE));
+            all
+        }
+        Icon::Artist => vec![
+            Shape::Disc((0.5, 0.36), 0.14),
+            Shape::Arc((0.5, 0.8), 0.23, W, (180.0, 360.0)),
+        ],
+        Icon::Full | Icon::CardFull => {
+            let mut all = Vec::new();
+            for (x, y) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75_f32)] {
+                let toward = |from: f32| if from < 0.5 { from + 0.17 } else { from - 0.17 };
+                all.extend(path(W, &[(toward(x), y), (x, y), (x, toward(y))]));
+            }
+            all
+        }
+        Icon::CardExpand => {
+            let mut all = path(W, &[(0.57, 0.24), (0.76, 0.24), (0.76, 0.43)]);
+            all.extend(path(W, &[(0.43, 0.76), (0.24, 0.76), (0.24, 0.57)]));
+            all.push(Shape::Line((0.74, 0.26), (0.58, 0.42), W));
+            all.push(Shape::Line((0.26, 0.74), (0.42, 0.58), W));
+            all
+        }
+        Icon::Shrink => {
+            let mut all = path(W, &[(0.58, 0.23), (0.58, 0.42), (0.77, 0.42)]);
+            all.extend(path(W, &[(0.42, 0.77), (0.42, 0.58), (0.23, 0.58)]));
+            all.push(Shape::Line((0.6, 0.4), (0.76, 0.24), W));
+            all.push(Shape::Line((0.4, 0.6), (0.24, 0.76), W));
             all
         }
         Icon::Queue => vec![
@@ -355,6 +392,7 @@ pub(crate) fn button(button: &Button) -> Option<PathBuf> {
         (Icon::DjCover, _) => 1.15,
         (Icon::Dj, Some(_)) => 0.93,
         (Icon::Dj, None) => 1.05,
+        (Icon::CardFull | Icon::CardExpand, _) => 0.68,
         (_, Some(_)) => 0.72,
         (_, None) => 0.86,
     };

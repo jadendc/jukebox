@@ -1,6 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 - 2027-01-01
+
+### New
+
+- **Icons for the lyrics, as in Spotify.** The card beside the view has two: full screen and expand. Lyrics over a wide pane have the artist, the microphone, the song's menu, full screen and close. Full screen zooms the pane to fill its window, and closing the lyrics gives the window back.
+
+### Changed
+
+- **Artist pages** are headed like an album's: their photo, their name in large letters, and buttons to play, shuffle, follow and read about them. A click on the name or photo there opens what there is about them, instead of playing their songs.
+- **Lyrics** that are aligned left sit in a column in the middle of a wide pane, as in Spotify, instead of at its edge.
+- **Help** shows the keys on cards by what they are for, each key as a cap, side by side in a wide pane. The arrows and the mouse wheel scroll it, as well as PgUp and PgDn.
+- Rex's Lua process holds about 9 MB less while a pane is open, and the program is smaller (3.7 MB, from 4.9).
+- New screenshots and demo. The resource chart and tables are measured again, with the Spotify app beside them.
+
+### Fixed
+
+- No album column over an artist's releases.
 
 ## 0.3.0 - 2027-01-01
 

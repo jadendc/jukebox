@@ -75,13 +75,24 @@ fn pinned(listing: &Listing, row: &Found) -> bool {
         || matches!(&listing.source, Some(Source::Artist { uri, .. }) if *uri == row.uri)
 }
 
+/// Whether the page is an artist's, which the layout with panels heads.
+fn headed(listing: &Listing) -> bool {
+    matches!(listing.source, Some(Source::Artist { .. }))
+        && super::surface::canvas(&crate::settings::get()).is_some()
+}
+
 /// The index in `listing.rows` of each row that shows, from the top.
 pub(super) fn visible(listing: &Listing, screen: &Screen) -> Vec<usize> {
     let all = 0..listing.rows.len();
     let library = listing.source == Some(Source::Library);
     // The chip of the playlists leaves out the parts of the library.
-    let chosen =
-        |&at: &usize| !(library && screen.playlists_only) || listing.rows[at].kind == "playlist";
+    // Where a header stands for the artist, their row doesn't show.
+    let headed = headed(listing);
+    let chosen = |&at: &usize| {
+        let row = &listing.rows[at];
+        !(headed && pinned(listing, row))
+            && (!(library && screen.playlists_only) || row.kind == "playlist")
+    };
     if !screen.reordered() {
         let mut rows: Vec<usize> = all.filter(chosen).collect();
         pins::arrange(listing, &mut rows);
@@ -126,7 +137,7 @@ pub(super) fn count(listing: &Listing, shown: usize) -> String {
     let pinned = listing
         .rows
         .iter()
-        .filter(|row| pinned(listing, row))
+        .filter(|row| !headed(listing) && pinned(listing, row))
         .count();
     let most = listing.most();
     let capped = if listing.next.is_some() && listing.rows.len() >= most {

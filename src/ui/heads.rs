@@ -47,6 +47,7 @@ impl Spotify {
                 3
             };
             let mut heads = table::heads(&self.plan(listing, pane), x);
+            without_album(listing, &mut heads);
             if queue {
                 for head in &mut heads {
                     head.2 = Sort::List;
@@ -55,7 +56,9 @@ impl Spotify {
             return heads;
         }
         let dated = listing.rows.iter().any(|row| !row.added.is_empty());
-        columns::heads(pane, self.row_height() > 1, dated)
+        let mut heads = columns::heads(pane, self.row_height() > 1, dated);
+        without_album(listing, &mut heads);
+        heads
     }
 
     /// Whether the line above the rows is free for the names. It is the status line unless a
@@ -134,6 +137,13 @@ impl Spotify {
         self.screen.list = List::default();
         self.load_all();
         true
+    }
+}
+
+/// An artist's releases are albums themselves, so no name goes over an empty column.
+fn without_album(listing: &Listing, heads: &mut Vec<(u16, &'static str, Sort)>) {
+    if matches!(listing.source, Some(Source::Artist { .. })) {
+        heads.retain(|head| head.1 != "Album");
     }
 }
 

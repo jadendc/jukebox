@@ -10,57 +10,56 @@ Jukebox is a Spotify client in a terminal pane: play, search and manage your mus
 
 **Jukebox is not meant to replace Spotify.** It is a terminal-focused alternative, and it is not made or endorsed by Spotify. All music, podcasts, audiobooks, covers and information about them come from Spotify. Jukebox decodes no sound itself: the Spotify app, a phone, a speaker or another device plays it, or Spotify's own [Soloist](docs/guide.md#play-on-this-computer-with-soloist) on this computer.
 
-<p>
-  <img src="docs/media/now-playing.png" width="32%" alt="The queue, with the song that plays and its lyrics beside it">
-  <img src="docs/media/library.png" width="32%" alt="Home, with the library beside rows of covers">
-  <img src="docs/media/search.png" width="32%" alt="Search results">
-</p>
-<p>
-  <img src="docs/media/album.png" width="32%" alt="An album, its songs numbered under its cover and name">
-  <img src="docs/media/artist.png" width="32%" alt="An artist's page, with the photo, the name in large letters and the biography">
-  <img src="docs/media/playlist.png" width="32%" alt="A playlist, headed by its cover, over its songs">
-</p>
-
-The pictures are drawn from Jukebox's own screen output, with made-up music and playlists.
-
 ## What it looks like
+
+<p>
+  <img src="docs/media/artist.png" width="32%" alt="An artist's page, with their photo, name and releases">
+  <img src="docs/media/album.png" width="32%" alt="An album, its songs numbered under its cover and name">
+  <img src="docs/media/search.png" width="32%" alt="Search results, the best match first">
+</p>
+<p>
+  <img src="docs/media/menu.png" width="32%" alt="The menu a right click opens on a song">
+  <img src="docs/media/queue.png" width="32%" alt="The queue, with what plays and its lyrics beside it">
+  <img src="docs/media/song.png" width="32%" alt="A song's page, with its cover and credits">
+</p>
+<p>
+  <img src="docs/media/about.png" width="32%" alt="An artist's biography and facts">
+  <img src="docs/media/settings.png" width="32%" alt="The settings, in cards with switches">
+  <img src="docs/media/help.png" width="32%" alt="The help page, the keys on cards by what they are for">
+</p>
 
 **The pane takes the color of the cover**, and fades to the next one when the song changes. Turn it on in the settings, under Looks: "Fading background", and "Color from cover" for the accent.
 
-![The queue in the color of the cover, going over from one song's to the next](docs/media/colors.gif)
-
 **Lyrics** fill the pane in a deep shade of the cover, the current line in white. They are off until you turn them on under [Unofficial features](#unofficial-features).
 
-![Lyrics for two songs, one on a brown background and one on a teal one](docs/media/lyrics.png)
+![Lyrics of two songs, each on the color of its cover, the line being sung in white](docs/media/lyrics.png)
 
 **Themes** repaint the whole pane: Spotify, Nord, Dracula, Gruvbox, a light paper one, or amber with your terminal's colors.
 
-![The Nord, Dracula, Gruvbox and paper themes](docs/media/themes.png)
-
 **Any pane size.** It drops what does not fit, down to a few lines.
 
-![The pane at 60 by 16 cells and at 44 by 8](docs/media/sizes.png)
+The pictures are screenshots of Jukebox in the spotify-like layout. Playlists and liked marks are painted out, and lyrics are blurred except in the public-domain song.
 
 ## Why use it
 
-- **A fraction of the memory.** In a Rex that is already open, playing a song with Jukebox took 94 MB, including its audio player (Soloist) and what Rex needs to draw it, and 107 MB with lyrics. The Spotify desktop app took about 650 MB.
+- **A fraction of the memory.** In a Rex that is already open, playing a song with Jukebox took 70 MB, including its audio player (Soloist) and what Rex needs to draw it, and 97 MB with lyrics. The Spotify desktop app took about 590 MB.
 - **Beside your work.** It is a pane in your terminal, down to a two-row mini player, so there is no window to switch to.
 - **Keys for everything**, and the mouse where you want it.
 - **A familiar look:** your library, the view and a now-playing panel with credits and the artist.
 - **Open source**, and outside services such as Wikipedia and lyrics stay off until you turn them on.
 
-![Without lyrics, Jukebox used 94 MB and the Spotify app 650 MB, both at 0.11% CPU on Task Manager's scale. With lyrics, Jukebox used 107 MB and 0.12%, the Spotify app 651 MB and 0.16%](docs/media/resources.png)
+![Without lyrics, Jukebox used 70 MB and the Spotify app 591 MB, both at 0.11% CPU on Task Manager's scale. With lyrics, Jukebox used 97 MB and the Spotify app 591 MB, both at 0.12%](docs/media/resources.png)
 
 | While playing | Memory | CPU, as Task Manager counts | CPU, of one core |
 | --- | --- | --- | --- |
 | **Without lyrics** | | | |
-| Jukebox, in a Rex that is already open | 94 MB | 0.11% | 1.73% |
-| Jukebox, counting all of Rex | 221 MB | 0.13% | 2.01% |
-| Spotify desktop app | 650 MB | 0.11% | 1.76% |
+| Jukebox, in a Rex that is already open | 70 MB | 0.11% | 1.70% |
+| Jukebox, counting all of Rex | 193 MB | 0.12% | 1.98% |
+| Spotify desktop app | 591 MB | 0.11% | 1.75% |
 | **With lyrics** | | | |
-| Jukebox, in a Rex that is already open | 107 MB | 0.12% | 1.85% |
-| Jukebox, counting all of Rex | 236 MB | 0.13% | 2.12% |
-| Spotify desktop app | 651 MB | 0.16% | 2.52% |
+| Jukebox, in a Rex that is already open | 97 MB | 0.12% | 1.90% |
+| Jukebox, counting all of Rex | 223 MB | 0.14% | 2.16% |
+| Spotify desktop app | 591 MB | 0.12% | 1.87% |
 
 In a Rex you already use, Jukebox takes about a seventh of the memory without lyrics and a sixth with them, with about the same CPU without lyrics and less with them. If you open Rex only for Jukebox, it takes about a third of the memory, and more CPU than the Spotify app without lyrics. The CPU figures are all small on this 16-thread processor. [How this was measured](docs/guide.md#resource-use).
 

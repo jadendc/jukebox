@@ -254,7 +254,7 @@ With Soloist chosen, playing starts it if it isn't running, and plays on this co
 
 ## Lyrics
 
-`l`, or `lyrics` in the player and the bar, opens and closes the lyrics on every screen. They take room of their own, and the bar stays. `esc` or their `‹ back` closes them; the wheel over them scrolls words that have no times.
+`l`, or `lyrics` in the player and the bar, opens and closes the lyrics on every screen. They take room of their own, and the bar stays. `esc` or their `‹ back` closes them; the wheel over them scrolls words that have no times. The lyrics card beside the view has two icons: one opens them with the pane zoomed to fill its window, the other opens them as usual. Over a pane at least 60 columns wide they have icons at the top right: about the artist, close (the microphone), the song's menu, zoom the pane or undo that, and close.
 
 "Shown as" in the settings chooses between:
 
@@ -317,33 +317,34 @@ Login tokens are in `tokens.json`, in `%APPDATA%\rexkit-jukebox` on Windows and 
 
 ## Resource use
 
-Measured on 31 December 2026 on Windows 10, with a Ryzen 7 9800X3D (8 cores, 16 threads). Each figure is the median of three runs of 100 seconds, each started with the song rewound, with the app's window in front, on its Home page with the panel of what is playing open, and no keyboard or mouse input. Without lyrics the song was "20200229 2" by Mac DeMarco; with lyrics, "PPP" by Beach House. A shorter check of v0.3.0 found them still close: about 95 MB in all, and a redraw of the pane took the same time as in 0.2.1.
+Measured on v0.3.1 on 1 January 2027 on Windows 10, with a Ryzen 7 9800X3D (8 cores, 16 threads). Each figure is the median of three runs of 100 seconds, each started with the song rewound, with the app's window in front, on its Home page with the panel of what is playing open, and no keyboard or mouse input. Rex and the Spotify app were both freshly started and filled the same 2560 x 1440 screen, with Jukebox's pane taking all of Rex. The Spotify app was streaming lossless audio. Without lyrics the song was "20200229 2" by Mac DeMarco; with lyrics, "PPP" by Beach House.
 
 Memory is the private working set, which Task Manager shows as "Memory", summed over the processes. CPU is worked out from the cycles that each process used. "Of one core" is that share of a single core; "Task Manager" divides it by the 16 threads, which is the scale Task Manager uses (worked out, not read from it).
 
 | Without lyrics | Memory | CPU, Task Manager | CPU, of one core |
 | --- | --- | --- | --- |
-| Jukebox | 1.9 MB | 0.02% | 0.26% |
-| Soloist, the audio player | 51.1 MB | 0.03% | 0.48% |
-| RexKit's picture helper (for covers) | 2.8 MB | under 0.01% | 0.01% |
-| Added to Rex to draw the pane | about 38 MB | about 0.06% | about 0.98% |
-| **Jukebox in all, Rex already open** | **94 MB** | **0.11%** | **1.73%** |
-| Jukebox, counting all of Rex | 221 MB | 0.13% | 2.01% |
-| **Spotify desktop app** | **650 MB** | **0.11%** | **1.76%** |
+| Jukebox | 2.0 MB | 0.01% | 0.23% |
+| Soloist, the audio player | 40.0 MB | 0.03% | 0.50% |
+| RexKit's picture helper (for covers) | 2.0 MB | under 0.01% | 0.01% |
+| Added to Rex to draw the pane | about 26 MB | about 0.06% | about 0.96% |
+| **Jukebox in all, Rex already open** | **70 MB** | **0.11%** | **1.70%** |
+| Jukebox, counting all of Rex | 193 MB | 0.12% | 1.98% |
+| **Spotify desktop app** | **591 MB** | **0.11%** | **1.75%** |
 
 | With lyrics | Memory | CPU, Task Manager | CPU, of one core |
 | --- | --- | --- | --- |
-| Jukebox | 2.2 MB | 0.02% | 0.32% |
-| Soloist, the audio player | 56.7 MB | 0.03% | 0.50% |
-| RexKit's picture helper (for covers) | 3.5 MB | under 0.01% | 0.03% |
-| Added to Rex to draw the pane | about 45 MB | about 0.06% | about 1.01% |
-| **Jukebox in all, Rex already open** | **107 MB** | **0.12%** | **1.85%** |
-| Jukebox, counting all of Rex | 236 MB | 0.13% | 2.12% |
-| **Spotify desktop app** | **651 MB** | **0.16%** | **2.52%** |
+| Jukebox | 2.1 MB | 0.02% | 0.27% |
+| Soloist, the audio player | 46.1 MB | 0.03% | 0.52% |
+| RexKit's picture helper (for covers) | 1.8 MB | under 0.01% | 0.02% |
+| Added to Rex to draw the pane | about 47 MB | about 0.07% | about 1.09% |
+| **Jukebox in all, Rex already open** | **97 MB** | **0.12%** | **1.90%** |
+| Jukebox, counting all of Rex | 223 MB | 0.14% | 2.16% |
+| **Spotify desktop app** | **591 MB** | **0.12%** | **1.87%** |
 
-- With the pane closed, Soloist alone used 54 MB without lyrics and 58 MB with them, and about 0.5% of one core.
-- What Rex adds is Rex with the pane open less Rex with it closed (166 MB against 128 MB without lyrics, 174 MB against 128 MB with them). It is a difference of two measurements, so it is the roughest figure.
-- Counting committed memory instead, which includes memory that is not in RAM, Jukebox used 121 MB and 138 MB, and the Spotify app about 760 MB.
+- With the pane closed, Soloist alone used 42 MB without lyrics and 47 MB with them, and about 0.5% of one core.
+- What Rex adds is Rex with the pane open less Rex with it closed (148 MB against 123 MB without lyrics, 173 MB against 126 MB with them). It is a difference of two measurements, so it is the roughest figure.
+- Counting committed memory instead, which includes memory that is not in RAM, Jukebox used 99 MB and 129 MB, and the Spotify app about 705 MB.
 - Jukebox starts a short program each time the pane changes, and those are much of its own CPU time.
 - The graphics processor isn't measured, for either.
+- Soloist is Spotify's own program, and its memory differs between sittings: 40 to 55 MB has been seen just after a start.
 - One computer in one sitting: take the figures as a guide.

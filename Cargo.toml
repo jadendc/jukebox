@@ -1,7 +1,7 @@
 [package]
 name = "rexkit-jukebox"
 description = "Jukebox: a Rex block that is a terminal client for Spotify"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 rust-version = "1.88"
 license = "MIT"
@@ -54,3 +54,7 @@ too_many_lines = "allow"
 # One program per event, so it is worth the compile time to make it small and quick.
 [profile.release]
 codegen-units = 1
+# The program starts anew for each event, so a small one starts sooner.
+lto = "fat"
+panic = "abort"
+strip = true

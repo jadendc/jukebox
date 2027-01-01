@@ -453,7 +453,8 @@ fn resume(device: &str, last: Option<&Playback>) -> Result<(), Error> {
 /// too. With no device active that fails, or with one given it may be for another, so then it is
 /// set after.
 fn shuffled(uri: &str, device: Option<&str>) -> Result<(), Error> {
-    if settings::get().true_shuffle {
+    // An artist has no list of songs to mix.
+    if settings::get().true_shuffle && !uri.starts_with("spotify:artist:") {
         let mut uris = api::every(uri)?;
         if !uris.is_empty() {
             return play_mixed(&mut uris, device);

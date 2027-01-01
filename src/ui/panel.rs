@@ -4,10 +4,12 @@
 use super::{
     accent, cells,
     chrome::{accent_fill, quiet_fill},
+    deck,
     info::lines_by,
     layout::RAIL,
     Spotify, View,
 };
+use crate::art::{Button, Icon};
 use crate::{
     api::{Found, Source},
     cover::Cover,
@@ -53,6 +55,8 @@ enum Hit {
     /// What the music plays from.
     From(Source),
     Lyrics,
+    /// The lyrics, with the window to themselves.
+    FullLyrics,
     Follow(String),
     Next(usize),
 }
@@ -101,6 +105,37 @@ impl Sheet<'_> {
         let words = Style::plain().bold();
         let style = if paneled() { words } else { words.fg(accent()) };
         self.row(text, style, None);
+    }
+
+    /// The buttons at the right of the heading of the lyrics, on row `y` of a card of `ground`.
+    fn corner(&mut self, y: u16, ground: &str) {
+        // Over the heading and the empty row under it.
+        if y + deck::BUTTON.1 > self.frame.height {
+            return;
+        }
+        let right = self.frame.width.saturating_sub(self.inset + 1);
+        let buttons = [
+            (Icon::CardFull, Hit::FullLyrics),
+            (Icon::CardExpand, Hit::Lyrics),
+        ];
+        for (nth, (icon, hit)) in (0..).zip(buttons.into_iter().rev()) {
+            let Some(x) = right.checked_sub((nth + 1) * deck::BUTTON.0) else {
+                return;
+            };
+            let what = Button {
+                icon,
+                ink: "#ffffff".to_owned(),
+                ground: ground.to_owned(),
+                disc: None,
+                dot: false,
+            };
+            deck::draw_button(self.frame, (x, y), &what, deck::says(icon));
+            for row in y..y + deck::BUTTON.1 {
+                // Before the row's own, so that a click finds the button first.
+                self.hits
+                    .insert(0, (row, x..x + deck::BUTTON.0, hit.clone()));
+            }
+        }
     }
 
     /// Puts what is from row `top` on a card of `color`, with `words` for text of no color.
@@ -375,7 +410,9 @@ impl Spotify {
             }
             if let Some(raised) = &raised {
                 let words = color.is_some().then_some("#f0f0f0");
-                sheet.card(top, color.as_deref().unwrap_or(raised), words);
+                let ground = color.as_deref().unwrap_or(raised);
+                sheet.card(top, ground, words);
+                sheet.corner(top, ground);
             }
             sheet.inset = 0;
         }
@@ -550,6 +587,10 @@ impl Spotify {
             Some(Hit::Album) => self.open_album(),
             Some(Hit::From(source)) => self.open(source),
             Some(Hit::Lyrics) => self.toggle_overlay(),
+            Some(Hit::FullLyrics) => {
+                self.toggle_overlay();
+                self.zoom(true);
+            }
             Some(Hit::Follow(uri)) => self.like(&uri),
             Some(Hit::Next(nth)) => self.play_coming(nth),
             None => {}
@@ -689,6 +730,31 @@ mod tests {
         };
         assert_eq!(column("Lyrics"), Some(LEFT + 2));
         assert_eq!(column("No lyrics found."), Some(LEFT + 2));
+    }
+
+    #[test]
+    fn the_buttons_of_the_lyrics_open_them() {
+        assert!(crate::lyrics::set_enabled(true).is_ok());
+        for (hit, zooms) in [(0, 1), (1, 0)] {
+            let mut pane = pane("spotify:user:me:collection");
+            let laid = pane.laid(pane.panel_width(), pane.body().1);
+            // Full screen is the left one of the two.
+            let found = laid
+                .hits
+                .iter()
+                .filter(|one| matches!(one.2, Hit::FullLyrics | Hit::Lyrics) && one.1.len() == 4);
+            let mut spots: Vec<_> = found.map(|one| (one.1.start, one.0)).collect();
+            spots.sort_unstable();
+            spots.dedup_by_key(|spot| spot.0);
+            let (x, y) = spots[hit];
+            pane.panel_mouse(&testing::mouse(MouseKind::Down, x, y));
+            assert!(pane.screen.lyrics_open);
+            let calls = pane.take_calls();
+            let asked = calls
+                .iter()
+                .filter(|call| call.method == "session.zoom_block");
+            assert_eq!(asked.count(), zooms);
+        }
     }
 
     #[test]
