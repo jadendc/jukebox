@@ -15,6 +15,8 @@
 - Turning `Now-playing files` off while Discord stays on empties the files, which kept naming the last song.
 - The sort menu no longer stays open on the next playlist.
 - The spans above your top artists no longer hide while something else is said there.
+- With Discord or the now-playing files on, panes are no longer woken every 5 seconds while nothing changes.
+- The copy of a cover for the bar takes no room of its own, and goes when the cover does.
 
 ### Added
 
@@ -32,6 +34,8 @@
 
 - Picking a song from the box under the search box leaves you on your page.
 - `Clear recent searches` and `Remove from stations` are asked about a second time, and unliking says that `f` takes it back.
+- With Soloist, the song shown is compared with the one it plays every 30 seconds, not 10, which starts a third as many processes. A wrong name can stay that much longer.
+
 
 
 ## 0.3.2 - 2027-01-02

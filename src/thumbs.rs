@@ -20,7 +20,7 @@ use std::{
     collections::HashSet,
     fmt::Write,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
     thread,
 };
@@ -69,6 +69,15 @@ fn png_path(key: &str) -> PathBuf {
 
 fn card_path(key: &str) -> PathBuf {
     store::path("thumbs").join(format!("{key}.card.png"))
+}
+
+/// The card's picture again, as the Lua keeps one size for each file.
+fn bar_path(key: &str) -> PathBuf {
+    store::path("thumbs").join(format!("{key}.bar.png"))
+}
+
+fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::copy(from, to).map(drop)
 }
 
 impl Thumbs {
@@ -187,16 +196,16 @@ impl Thumbs {
         let from = frame.ops.len();
         let drawn = self.draw_card(frame, at, columns, url, pictures);
         let key = cover::key(url);
-        let (card, bar) = (
-            card_path(&key),
-            store::path("thumbs").join(format!("{key}.bar.png")),
-        );
+        let (card, bar) = (card_path(&key), bar_path(&key));
         let marked = frame.ops[from..]
             .iter_mut()
             .filter_map(|op| op.spans.first_mut())
             .find(|span| span.text.starts_with(MARKER));
         if let Some(span) = marked {
-            if bar.exists() || std::fs::copy(&card, &bar).is_ok() {
+            // The same bytes under a second name, so that they take the room only once. A copy
+            // where the disk can't do that.
+            let second = || std::fs::hard_link(&card, &bar).or_else(|_| copy(&card, &bar));
+            if bar.exists() || second().is_ok() {
                 span.text = span
                     .text
                     .replace(&*card.to_string_lossy(), &bar.to_string_lossy());
@@ -306,6 +315,7 @@ fn keep(key: String, picture: &Picture, pictures: bool) {
         for old in thumbs.kept.drain(..over) {
             let _ = fs::remove_file(png_path(&old.key));
             let _ = fs::remove_file(card_path(&old.key));
+            let _ = fs::remove_file(bar_path(&old.key));
         }
     });
 }
@@ -422,11 +432,15 @@ pub(crate) mod tests {
     fn keeps_no_more_than_fit_the_oldest_going_first() {
         for number in 0..KEPT + 2 {
             kept(&url(number), number < 3);
+            if number == 0 {
+                assert!(std::fs::write(bar_path("ab120"), "png").is_ok());
+            }
         }
         let thumbs = Thumbs::load();
         assert_eq!(thumbs.kept.len(), KEPT);
         assert!(thumbs.get("ab120").is_none() && thumbs.get("ab122").is_some());
         assert!(!png_path("ab121").exists() && png_path("ab122").exists());
+        assert!(!bar_path("ab120").exists());
         forget();
         assert!(!png_path("ab122").exists() && Thumbs::load().kept.is_empty());
     }
