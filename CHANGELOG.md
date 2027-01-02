@@ -8,6 +8,10 @@
 - A drawer list that failed to load can be asked for again with a click, and so can the devices, on `Connect`.
 - Scrolling the drawer no longer leaves the panel of what is playing scrolled.
 - In a wide pane, Tab goes on to Queue and Recently played instead of opening and shutting the drawer.
+- The box under the search box says why it finds nothing for one letter, a link or while Spotify limits requests, instead of `Looking…` for good.
+- Text pasted into the search box goes into it on every screen, not only on lists.
+
+
 
 
 

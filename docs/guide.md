@@ -158,7 +158,7 @@ The screens of the tabs (Now, Search, Library, Queue, History) have the tabs on 
 - Your top artists over 4 weeks, 6 months or a year (`tab`, left, right or a click).
 - New releases of the artists you follow. Spotify has no list of them, so opening it asks each artist: at most 25 artists (about 60 requests) and once a day; the others come first the next time.
 - Search for songs, albums, artists, playlists, podcasts, episodes and audiobooks.
-- Results show as you type, from three letters, with the closest match on top. Paste a Spotify link or URI into the search to open it (a song opens its page; nothing starts to play).
+- Results show as you type, from two letters, with the closest match on top. Paste a Spotify link or URI into the search to open it (a song opens its page; nothing starts to play).
 - A History tab (`h`): the songs played last, as Spotify keeps them, which leaves out those skipped early and shows each once.
 - Your library: liked songs, saved albums, followed artists, recently played, top songs and artists, saved episodes, podcasts, audiobooks and playlists. More rows load as you reach the bottom. Sort and filter cover up to the first 500, and in Liked Songs up to the first 2,000.
 - The chips above your library ([Playlists] [Albums] [Artists]) show one type. `s` in the library sorts by name, owner or recently played, and it stays sorted so. The playlists, albums and artists played last are on a line above it: click one, or press up from the top row.

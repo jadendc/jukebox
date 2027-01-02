@@ -261,12 +261,15 @@ impl Spotify {
         let dim = place.on(Style::plain().dim());
         frame.print_styled(place.left, place.top + 1, HINT, dim.clone());
         if all.is_empty() {
-            let listing = suggest::found(query);
-            let says = match listing {
+            let says = match suggest::found(query) {
+                _ if suggest::unasked(query).is_some() => {
+                    suggest::unasked(query).unwrap_or_default().to_owned()
+                }
                 Some(listing) if !listing.loading => {
                     listing.problem.unwrap_or_else(|| "No results.".to_owned())
                 }
-                _ => "Looking…".to_owned(),
+                // Nothing is asked while Spotify limits requests.
+                _ => self.limited().unwrap_or_else(|| "Looking…".to_owned()),
             };
             let room = usize::from(place.right - place.left);
             frame.print_styled(place.left, place.top + ABOVE, truncate(&says, room), dim);

@@ -22,6 +22,17 @@ fn source(query: &str) -> Source {
     }
 }
 
+/// Why `query` is not asked about, which the box says instead of looking forever.
+pub(super) fn unasked(query: &str) -> Option<&'static str> {
+    if link::uri(query).is_some() {
+        Some("Press enter to open the link.")
+    } else if query.chars().count() < LEAST {
+        Some("Type one more letter.")
+    } else {
+        None
+    }
+}
+
 /// What was found for `query`. `None` where something else was asked for last.
 pub(super) fn found(query: &str) -> Option<Listing> {
     let kept: Listing = store::load(FILE).unwrap_or_default();
@@ -57,8 +68,7 @@ impl Spotify {
             return;
         }
         self.screen.typed_ms = 0;
-        // A link is not words to look for.
-        if query.chars().count() < LEAST || link::uri(&query).is_some() || !self.logged_in {
+        if unasked(&query).is_some() || !self.logged_in {
             return;
         }
         if found(&query).is_some_and(|listing| listing.problem.is_none()) {

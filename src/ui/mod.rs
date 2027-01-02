@@ -1281,17 +1281,18 @@ impl Spotify {
         if self.view_hidden() {
             return;
         }
-        if self.screen.view == View::Settings && !self.screen.help {
-            return self.type_color(text.trim());
-        }
-        if self.screen.view != View::List || self.screen.help {
-            return;
-        }
         let line = text.replace(['\r', '\n'], " ");
+        // The box under the search box is over any view.
         if self.screen.dropdown.is_some() {
             self.screen.input.insert(&line);
             self.screen.typed_ms = now_ms();
             self.screen.dropdown = Some(0);
+            return;
+        }
+        if self.screen.view == View::Settings && !self.screen.help {
+            return self.type_color(text.trim());
+        }
+        if self.screen.view != View::List || self.screen.help {
             return;
         }
         let search = matches!(self.screen.trail.last(), None | Some(Source::Search { .. }));
