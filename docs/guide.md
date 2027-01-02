@@ -122,6 +122,7 @@ In the Spotify-like and Compact layouts, a click selects a song and a double cli
 | `c`, `m` | In your library: new playlist, edit playlist. `m` also edits the open playlist |
 | `x` | In a playlist: remove the song (press twice). Every copy of it goes |
 | `O` | In a playlist or Liked Songs: the sort and view menu, then arrows and `Enter` |
+| `c` | Where a song is added to a playlist: a new one that starts with it. In your top songs: save them as a playlist |
 | `[`, `]` | In a playlist: move the song up or down, when it isn't sorted or filtered |
 | `z` | Sleep timer |
 | `r` | Try again, when a list failed to load (or click the message) |

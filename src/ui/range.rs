@@ -1,6 +1,6 @@
 //! The spans of time above your top songs and top artists, to choose with Tab, the arrows or a click.
 
-use super::{chrome::accent_fill, Spotify};
+use super::{accent, chrome::accent_fill, Spotify};
 use crate::api::Source;
 use rexkit_block::{KeyEvent, MouseEvent, MouseKind, Span, Style};
 
@@ -15,6 +15,8 @@ const SONGS: Ranges = [
     (Source::TopSongs, "6 months"),
     (Source::TopSongsYear, "1 year"),
 ];
+/// What saves the top songs that show.
+const SAVE: &str = "+ Save as playlist";
 /// The row of the tabs, above the status and the column names.
 pub(super) const ROW: u16 = 3;
 const GAP: u16 = 2;
@@ -27,6 +29,12 @@ impl Spotify {
             let at = ranges.iter().position(|range| range.0 == *last)?;
             Some((ranges, at))
         })
+    }
+
+    /// The span of the top songs, where they show.
+    pub(super) fn top_songs_span(&self) -> Option<&'static str> {
+        let (ranges, at) = self.range_at()?;
+        (ranges[0].0 == SONGS[0].0).then(|| ranges[at].1)
     }
 
     pub(super) fn range_bar(&self) -> Option<Vec<Span>> {
@@ -42,6 +50,10 @@ impl Spotify {
                 Style::plain().dim()
             };
             spans.push(Span::styled(*name, style));
+        }
+        if self.top_songs_span().is_some() {
+            spans.push(Span::raw("    "));
+            spans.push(Span::styled(SAVE, Style::plain().fg(accent())));
         }
         Some(spans)
     }
@@ -88,7 +100,13 @@ impl Spotify {
             x += cells + GAP;
             here
         });
-        hit.map(|to| self.choose_range(to)).is_some()
+        // Two more columns part it from the spans.
+        let save = self.top_songs_span().is_some()
+            && (x + 2..x + 2 + super::cells(SAVE)).contains(&event.x);
+        if save {
+            self.save_top();
+        }
+        hit.map(|to| self.choose_range(to)).is_some() || save
     }
 }
 
@@ -122,6 +140,38 @@ mod tests {
         }
         pane.on_key(testing::key("Esc"));
         assert_eq!(pane.screen.view, super::super::View::Player);
+    }
+
+    #[test]
+    fn top_songs_can_be_saved_as_a_playlist() {
+        let mut pane = testing::pane();
+        pane.on_resize(120, 30);
+        pane.open(Source::TopSongsYear);
+        let song = |uri: &str| crate::api::Found {
+            kind: "song".to_owned(),
+            name: uri.to_owned(),
+            uri: uri.to_owned(),
+            ..Default::default()
+        };
+        Listing::update(|listing| {
+            listing.loading = false;
+            listing.rows = vec![song("spotify:track:1"), song("spotify:track:2")];
+        });
+        for key in ["c", "Enter"] {
+            pane.on_key(testing::key(key));
+        }
+        let asked = testing::started();
+        let made = [
+            "create",
+            "Top songs · 1 year",
+            "spotify:track:1,spotify:track:2",
+        ];
+        assert!(asked.iter().any(|words| words[..] == made), "{asked:?}");
+        let shown = testing::screen_of(&pane, 120, 30);
+        assert!(shown.contains(SAVE), "{shown}");
+        // After "4 weeks  6 months  1 year" and four columns.
+        pane.on_mouse(testing::mouse(MouseKind::Down, 3 + 25 + 4 + 1, ROW));
+        assert!(matches!(pane.screen.mode, super::super::Mode::Edit(_)));
     }
 
     #[test]

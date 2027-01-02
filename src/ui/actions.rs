@@ -30,6 +30,9 @@ fn shift(rows: &mut [Found], from: usize, to: usize) -> Option<(u32, u32)> {
     Some((at, if to > from { other + 1 } else { other }))
 }
 
+/// The most songs that Spotify takes into a playlist at once.
+const MOST_ADDED: usize = 100;
+
 impl Spotify {
     fn selected(&self) -> Option<Found> {
         let listing = self.listing();
@@ -48,6 +51,9 @@ impl Spotify {
         }
         if let Some(Source::AddTo { uri }) = self.screen.trail.last() {
             let uri = uri.clone();
+            if found.uri.is_empty() {
+                return self.new_with(String::new(), uri);
+            }
             if !self.screen.added.contains(&found.uri) {
                 self.screen.added.push(found.uri.clone());
                 self.start(&["add", &found.uri, &uri]);
@@ -382,6 +388,13 @@ impl Spotify {
     /// Shows the form for a new playlist, for the selected one, or for the one on screen.
     fn edit_playlist(&mut self, new: bool) {
         match self.screen.trail.last() {
+            Some(Source::AddTo { uri }) if new => {
+                let uri = uri.clone();
+                self.new_with(String::new(), uri);
+            }
+            Some(Source::TopSongs | Source::TopSongsMonth | Source::TopSongsYear) if new => {
+                self.save_top();
+            }
             Some(Source::Library) if new => self.edit_form(String::new(), String::new(), None),
             Some(Source::Library) => {
                 if let Some(found) = self.selected().filter(|found| found.kind == "playlist") {
@@ -394,6 +407,24 @@ impl Spotify {
                 self.edit_form(uri, name, self.listing().about.clone());
             }
             _ => {}
+        }
+    }
+
+    /// Shows the form of a playlist of the top songs that are listed, as many as one request adds.
+    pub(super) fn save_top(&mut self) {
+        let Some(span) = self.top_songs_span() else {
+            return;
+        };
+        let listing = self.listing();
+        let uris: Vec<&str> = listing
+            .rows
+            .iter()
+            .map(|row| row.uri.as_str())
+            .filter(|uri| !uri.is_empty())
+            .take(MOST_ADDED)
+            .collect();
+        if !uris.is_empty() {
+            self.new_with(format!("Top songs · {span}"), uris.join(","));
         }
     }
 

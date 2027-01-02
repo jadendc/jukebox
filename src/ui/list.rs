@@ -308,6 +308,10 @@ impl Spotify {
             return;
         };
         self.screen.list = List::default();
+        // Past the row that makes a playlist, to the first that there is.
+        if matches!(source, Source::AddTo { .. }) {
+            self.screen.list.selected = 1;
+        }
         self.screen.added.clear();
         self.screen.marked.clear();
         self.screen.shelf = None;
@@ -723,7 +727,7 @@ impl Spotify {
             (_, None) => "enter search · x forget · ? help",
             (Mode::Filter, _) => "enter keeps · esc clears",
             (_, Some(Source::Devices)) => "enter play here · ? help",
-            (_, Some(Source::AddTo { .. })) => "enter add · ? help",
+            (_, Some(Source::AddTo { .. })) => "enter add · c new · ? help",
             (_, Some(Source::Library)) => "enter open · c new · ? help",
             (_, Some(Source::Playlist { .. })) => "enter play · x remove · ? help",
             _ => "enter play · ? help",

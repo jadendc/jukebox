@@ -22,6 +22,8 @@
 - Help and the tour say what right and double clicks do, and help lists the drawer's keys and how to forget a pick.
 - Backspace goes back wherever Esc does, and `j` and `k` scroll the help.
 - Your top songs can be of the last 4 weeks, 6 months or year, as your top artists can.
+- `New playlist…` and `c` in `Add to which playlist?` make a playlist with the songs in it.
+- Your top songs of the span that shows can be saved as a playlist, with `c` or the button beside the spans.
 
 ### Changed
 

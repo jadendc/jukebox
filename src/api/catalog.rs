@@ -88,6 +88,9 @@ pub(crate) enum Source {
     },
 }
 
+/// The row that makes a playlist, atop those to add a song to.
+pub(crate) const NEW_PLAYLIST: &str = "New playlist…";
+
 /// Which type of search result to ask for.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Tab {
@@ -904,7 +907,18 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             play_within(&mut page.rows, uri);
             Ok(page)
         }
-        Source::AddTo { .. } => paged("me/playlists", None),
+        Source::AddTo { .. } => {
+            let mut page = paged("me/playlists", None)?;
+            // A row of its own, which names nothing of Spotify's.
+            if offset == 0 {
+                let new = Found {
+                    name: NEW_PLAYLIST.to_owned(),
+                    ..Found::default()
+                };
+                page.rows.insert(0, new);
+            }
+            Ok(page)
+        }
         Source::Liked => paged("me/tracks", Some("track")),
         Source::Playlist { uri, .. } => {
             let mut page = paged(&format!("playlists/{}/items", id(uri)), Some("item"))?;

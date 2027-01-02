@@ -114,10 +114,11 @@ fn items(playlist: &str) -> String {
     format!("{API}/playlists/{}/items", id(playlist))
 }
 
-/// Makes an empty, private playlist.
-pub(crate) fn create(name: &str) -> Result<(), Error> {
+/// Makes an empty, private playlist, and returns its URI, or nothing if Spotify doesn't say.
+pub(crate) fn create(name: &str) -> Result<String, Error> {
     let body = json!({ "name": name, "public": false });
-    send("POST", &format!("{API}/me/playlists"), Some(&body)).map(drop)
+    let made = send("POST", &format!("{API}/me/playlists"), Some(&body))?;
+    Ok(super::text(&made["uri"]))
 }
 
 pub(crate) fn rename(playlist: &str, name: &str) -> Result<(), Error> {
