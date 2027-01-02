@@ -1,0 +1,17 @@
+{
+  "$schema": "https://bedirhangull.github.io/rex-plugin-registry/recipe.schema.json",
+  "files": {
+    "lua": "lua",
+    "rexkit-jukebox": "bin/rexkit-jukebox",
+    "rexkit-jukeboxw": "bin/rexkit-jukeboxw"
+  },
+  "module": "rexkit_jukebox",
+  "notes": [
+    "Open it with: rex block new dev.rexkit.jukebox.player"
+  ],
+  "options": "{ binary = \"{bin}/rexkit-jukebox\" }",
+  "release": {
+    "asset": "rexkit-jukebox-{os}-{arch}.tar.gz",
+    "checksums": "checksums.txt"
+  }
+}

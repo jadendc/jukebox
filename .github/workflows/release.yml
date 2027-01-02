@@ -46,9 +46,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
       - name: Publish a version that has notes and no tag yet
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -61,3 +64,61 @@ jobs:
             exit 0
           fi
           gh release create "v$version" --target "$GITHUB_SHA" --title "v$version" --notes-file "$RUNNER_TEMP/notes.md"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+  # What `rexkit add` installs. These jobs are here, and not in a workflow of their own, because a
+  # release made with the workflow's token starts no other workflow.
+  build:
+    name: Build (${{ matrix.target }})
+    needs: publish
+    if: needs.publish.outputs.tag != ''
+    strategy:
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+          # An older Ubuntu, so that the programs run on older Linux systems too.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.publish.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      # The first version that packs more than one program.
+      - run: cargo install rexkit-cli --locked --version "^0.2.14"
+      - name: Pack the block
+        shell: bash
+        run: rexkit pack --out dist --target ${{ matrix.target }}
+      - name: Check that the program without a console is in it
+        if: runner.os == 'Windows'
+        shell: bash
+        run: tar -tzf dist/rexkit-jukebox-windows-x86_64.tar.gz | grep -x rexkit-jukeboxw.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: blocks-${{ matrix.target }}
+          path: dist
+          if-no-files-found: error
+
+  downloads:
+    name: Add the downloads to the release
+    needs: [publish, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      # The list that rexpkg checks a download with.
+      - run: cat dist/*.sha256 > dist/checksums.txt
+      - run: gh release upload "$TAG" dist/* --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.publish.outputs.tag }}
