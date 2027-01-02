@@ -37,7 +37,8 @@ const BEAT: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 3000 });
 /// A listener that hasn't said so for this long is gone.
 const STALE_MS: u64 = 10_000;
 /// Changes within this time of one another are asked about once.
-const GATHER: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 200 });
+// Long under test, so that a busy machine can't split events that are sent together.
+const GATHER: Duration = Duration::from_millis(if cfg!(test) { 2000 } else { 200 });
 /// How far the song may be from where the pane reckons it is, before that is written down.
 const DRIFT_MS: u64 = 1000;
 

@@ -549,8 +549,11 @@ mod tests {
             paused: true,
             ..share()
         };
-        let (song, at) = now_playing(&Report::load(), &chosen, now_ms()).unwrap_or_default();
-        let status = activity(&song, at, &chosen, now_ms());
+        // Timed from when it was saved: a paused song is shown for only 20 ms under test.
+        let report = Report::load();
+        let now = report.fetched_at_ms;
+        let (song, at) = now_playing(&report, &chosen, now).unwrap_or_default();
+        let status = activity(&song, at, &chosen, now);
         assert_eq!(status["details"], "Artist · Album");
         assert_eq!(status["state"], "via Jukebox in Rex (paused)");
         assert!(status["assets"].is_null() && status["buttons"].is_null());
