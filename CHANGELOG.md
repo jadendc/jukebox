@@ -41,10 +41,6 @@
 - The index of covers is written once for every four that are got, not for each.
 - A long list is read once for each page that is loaded, not twice.
 
-
-
-
-
 ## 0.3.2 - 2027-01-02
 
 ### Changed
