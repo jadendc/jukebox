@@ -27,8 +27,17 @@ const RENAMES: u32 = 5;
 
 /// Holds something new after a background process changed what may show. The block's Lua reads it.
 pub(crate) const CHANGED: &str = "changed";
-/// Written over and over, without changing what shows.
-const UNSEEN: [&str; 4] = ["live.json", "limits.json", "polled.json", CHANGED];
+/// Written over and over, without changing what shows. The last three are for other programs, or
+/// say that the sharing process is alive.
+const UNSEEN: [&str; 7] = [
+    "live.json",
+    "limits.json",
+    "polled.json",
+    CHANGED,
+    "presence.json",
+    "nowplaying.json",
+    "nowplaying.txt",
+];
 /// Set in the pane's own process: its frame already shows what it writes.
 static HUSHED: AtomicBool = AtomicBool::new(false);
 
