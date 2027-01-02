@@ -65,10 +65,16 @@ pub(super) fn row(found: &Found, pane: u16) -> String {
         let year = found.year.map_or_else(String::new, |year| year.to_string());
         format!("  {year:<YEAR$}")
     };
-    let added = if pane < DATED || found.added.is_empty() {
+    // Where nothing says when a row was added, when an episode came out does.
+    let date = if found.added.is_empty() {
+        &found.released
+    } else {
+        &found.added
+    };
+    let added = if pane < DATED || date.is_empty() {
         String::new()
     } else {
-        format!("  {:<DATE$}", found.added)
+        format!("  {date:<DATE$}")
     };
     // The title and who it is by share what the others leave, with two spaces between.
     let shared = cells.saturating_sub(KIND + 2 + year.len() + added.len() + 1 + TIME);
@@ -93,7 +99,11 @@ pub(super) fn two_lines(found: &Found, cells: usize) -> (String, String) {
     } = found;
     let time = format!("{:>TIME$}", time(found.duration_ms));
     let title = format!("{} {time}", pad(name, cells.saturating_sub(TIME + 1)));
-    let year = found.year.map_or_else(String::new, |year| year.to_string());
+    let year = if found.released.is_empty() {
+        found.year.map_or_else(String::new, |year| year.to_string())
+    } else {
+        found.released.clone()
+    };
     // A song is what most rows are, so only the others say what they are.
     let kind = if kind == "song" { "" } else { kind };
     let added = if cells < usize::from(DATED - BESIDE) || found.added.is_empty() {

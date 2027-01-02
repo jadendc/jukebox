@@ -23,6 +23,8 @@ use std::fs;
 const FILE: &str = "recent.json";
 const MOST: usize = 10;
 const CLEAR: &str = " Clear recent searches ";
+/// What that says after one click. As wide, so the second lands on it.
+const SURE: &str = " Click again to clear  ";
 const FORGET: &str = " × ";
 /// What the box says with nothing to list, and while the searches aren't kept.
 const NONE_YET: &str = "Your picks will show here.";
@@ -189,7 +191,8 @@ impl Spotify {
             .ground
             .as_ref()
             .map_or_else(quiet_fill, |ground| quiet_fill().bg(lighter(ground, 32)));
-        frame.print_styled(place.left, y - place.gap + 1, CLEAR, button);
+        let says = if self.screen.clearing { SURE } else { CLEAR };
+        frame.print_styled(place.left, y - place.gap + 1, says, button);
     }
 
     /// Draws a row for each of `all`, with a button to forget it where `forgets`. Returns the row
@@ -261,12 +264,15 @@ impl Spotify {
         let dim = place.on(Style::plain().dim());
         frame.print_styled(place.left, place.top + 1, HINT, dim.clone());
         if all.is_empty() {
-            let listing = suggest::found(query);
-            let says = match listing {
+            let says = match suggest::found(query) {
+                _ if suggest::unasked(query).is_some() => {
+                    suggest::unasked(query).unwrap_or_default().to_owned()
+                }
                 Some(listing) if !listing.loading => {
                     listing.problem.unwrap_or_else(|| "No results.".to_owned())
                 }
-                _ => "Looking…".to_owned(),
+                // Nothing is asked while Spotify limits requests.
+                _ => self.limited().unwrap_or_else(|| "Looking…".to_owned()),
             };
             let room = usize::from(place.right - place.left);
             frame.print_styled(place.left, place.top + ABOVE, truncate(&says, room), dim);
@@ -391,6 +397,7 @@ impl Spotify {
         let all = self.dropped().0;
         let at = self.screen.dropdown.unwrap_or(0).min(all.len());
         let typed = self.suggesting();
+        self.screen.clearing = false;
         match event.key.as_str() {
             "Esc" => self.screen.dropdown = None,
             "Up" => self.screen.dropdown = Some(at.saturating_sub(1)),
@@ -398,7 +405,7 @@ impl Spotify {
             "Enter" => match at.checked_sub(1) {
                 Some(row) => {
                     self.screen.dropdown = None;
-                    self.pick_recent(&all[row]);
+                    self.pick_recent(&all[row], false);
                 }
                 None if typed.is_some() => self.view_all(),
                 None => {
@@ -447,25 +454,26 @@ impl Spotify {
                 return self.view_all();
             }
         }
+        let sure = std::mem::take(&mut self.screen.clearing);
         match self.hit(&place, &all, event) {
             // Nothing found is there to forget.
             Some(Hit::Forget(row)) if found.is_some() => {
                 self.screen.dropdown = None;
-                self.pick_recent(&all[row]);
+                self.pick_recent(&all[row], false);
             }
             Some(Hit::Clear) if found.is_some() => {}
             Some(Hit::Row(row)) => {
                 self.screen.dropdown = None;
-                self.pick_recent(&all[row]);
+                self.pick_recent(&all[row], false);
             }
             Some(Hit::Forget(row)) => Self::forget(row),
-            Some(Hit::Clear) => clear(),
+            Some(Hit::Clear) => self.clear_picks(sure),
             None => {}
         }
     }
 
     /// What a click on a song does, or on anything else that was found.
-    fn pick_recent(&mut self, found: &Found) {
+    fn pick_recent(&mut self, found: &Found, to_player: bool) {
         keep(found);
         self.screen.mode = Mode::Browse;
         if let Some(source) = library::source_of(found) {
@@ -475,7 +483,17 @@ impl Spotify {
         let context = found.context.as_deref().unwrap_or_default();
         let from = found.resume_ms.to_string();
         self.start_playing(&["start", &found.uri, context, &from]);
-        self.show(View::Player);
+        if to_player {
+            self.show(View::Player);
+        }
+    }
+
+    fn clear_picks(&mut self, sure: bool) {
+        if sure {
+            clear();
+        } else {
+            self.screen.clearing = true;
+        }
     }
 
     fn forget(at: usize) {
@@ -507,7 +525,7 @@ impl Spotify {
             "Up" | "k" if at == 0 => self.screen.mode = Mode::Search,
             "Up" | "k" => self.screen.recent_at = at - 1,
             "Down" | "j" => self.screen.recent_at = (at + 1).min(last),
-            "Enter" => self.pick_recent(&all[at]),
+            "Enter" => self.pick_recent(&all[at], true),
             "x" => Self::forget(at),
             _ => return false,
         }
@@ -520,10 +538,11 @@ impl Spotify {
         if all.is_empty() || event.kind != MouseKind::Down {
             return false;
         }
+        let sure = std::mem::take(&mut self.screen.clearing);
         match self.hit(&self.screen_place(), &all, event) {
-            Some(Hit::Row(row)) => self.pick_recent(&all[row]),
+            Some(Hit::Row(row)) => self.pick_recent(&all[row], true),
             Some(Hit::Forget(row)) => Self::forget(row),
-            Some(Hit::Clear) => clear(),
+            Some(Hit::Clear) => self.clear_picks(sure),
             None => return false,
         }
         true
@@ -667,6 +686,9 @@ mod tests {
             let forget = pane.screen_place().forget_at() + 1;
             click(&mut pane, forget, top);
             assert_eq!(names(), ["a"]);
+            // Clearing takes a second click.
+            click(&mut pane, 4, top + tall + 1);
+            assert_eq!(names(), ["a"]);
             click(&mut pane, 4, top + tall + 1);
             assert_eq!(names(), Vec::<String>::new());
             keep(&found("album", "c"));
@@ -782,6 +804,8 @@ mod tests {
         ));
         press(&mut pane, &["/"]);
         click_on(&mut pane, CLEAR, 2);
+        assert_ne!(names().len(), 0);
+        click_on(&mut pane, SURE, 2);
         assert_eq!((names().len(), pane.screen.dropdown), (0, Some(0)));
     }
 

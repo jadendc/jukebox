@@ -319,6 +319,9 @@ fn step(discord: &mut Discord, share: &Share) -> bool {
     let song = now_playing(&Report::load(), share, now);
     if share.file {
         write_files(song.as_ref(), share);
+    } else if fs::metadata(store::path("nowplaying.txt")).is_ok_and(|file| file.len() > 0) {
+        // Just turned off: what was written last would stay as the song that plays.
+        write_files(None, share);
     }
     let mut problem = None;
     if share.discord && share.app.is_empty() {
@@ -490,6 +493,22 @@ mod tests {
         assert!(!step(&mut connection, &share()));
         assert!(fake.borrow().sent[2].1["args"]["activity"].is_null());
         assert!(Status::load().running() && Status::load().problem.is_none());
+    }
+
+    #[test]
+    fn files_that_are_turned_off_are_emptied() {
+        let _fake = discord();
+        playing(true);
+        let written = || fs::read_to_string(store::path("nowplaying.txt")).unwrap_or_default();
+        let mut connection = Discord::default();
+        step(&mut connection, &share());
+        assert_ne!(written(), "");
+        let off = Share {
+            file: false,
+            ..share()
+        };
+        step(&mut connection, &off);
+        assert_eq!(written(), "");
     }
 
     #[test]

@@ -330,3 +330,50 @@ fn what_is_coming_is_numbered_and_what_plays_is_marked() {
         assert!(shown.iter().any(|one| one == says), "{says} {shown:?}");
     }
 }
+
+#[test]
+fn an_episode_s_release_has_a_column_of_its_own() {
+    let episode = crate::api::Found {
+        kind: "episode".to_owned(),
+        released: "2026-05-04".to_owned(),
+        year: Some(2026),
+        ..Default::default()
+    };
+    let plan = plan(100, false, std::iter::once(&episode));
+    let names: Vec<_> = heads(&plan, 0).iter().map(|head| head.1).collect();
+    assert!(
+        names.contains(&"Released") && !names.contains(&"Year"),
+        "{names:?}"
+    );
+}
+
+#[test]
+fn appears_on_shows_under_an_artist_s_header() {
+    assert!(settings::update(|set| {
+        set.layout = Layout::Spotify;
+        set.set_theme(crate::theme::Theme::Spotify);
+    })
+    .is_ok());
+    let mut pane = crate::testing::pane();
+    rexkit_block::RexBlock::on_resize(&mut pane, 160, 45);
+    pane.open(crate::api::Source::Artist {
+        uri: "spotify:artist:a".to_owned(),
+        name: "Ann".to_owned(),
+    });
+    let row = |kind: &str, name: &str, uri: &str| crate::api::Found {
+        kind: kind.to_owned(),
+        name: name.to_owned(),
+        uri: uri.to_owned(),
+        ..Default::default()
+    };
+    crate::state::Listing::update(|listing| {
+        listing.loading = false;
+        listing.rows = vec![
+            row("artist", "Ann", "spotify:artist:a"),
+            row("", "Appears on ›", ""),
+        ];
+    });
+    let shown = crate::testing::screen_of(&pane, 160, 45);
+    assert!(shown.contains("Appears on"), "{shown}");
+    assert!(shown.contains("0 releases"), "{shown}");
+}

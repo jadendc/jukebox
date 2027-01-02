@@ -182,6 +182,8 @@ fn fetch_with(uri: &str, asked: (bool, bool)) {
         let done = song(&mut info, &id);
         more::add(&mut info);
         done
+    } else if uri.starts_with("spotify:episode:") {
+        episode(&mut info, &id)
     } else {
         artist(&mut info, &id)
     };
@@ -493,6 +495,18 @@ fn told(value: &Value) -> Vec<String> {
         .collect()
 }
 
+/// What Spotify says of a podcast episode. No other host is asked.
+fn episode(info: &mut Info, id: &str) -> Result<(), String> {
+    let episode = spotify(&format!("episodes/{id}"))?;
+    info.title = text(&episode["name"]);
+    info.fact("Podcast", &text(&episode["show"]["name"]), "");
+    info.told("Released", &told(&episode["release_date"]));
+    let minutes = episode["duration_ms"].as_u64().unwrap_or_default() / 60_000;
+    info.fact("Length", &format!("{minutes} min"), "");
+    info.bio = text(&episode["description"]);
+    Ok(())
+}
+
 fn artist(info: &mut Info, id: &str) -> Result<(), String> {
     let artist = spotify(&format!("artists/{id}"))?;
     info.title = text(&artist["name"]);
@@ -638,6 +652,25 @@ mod tests {
 
     const TRACK: &str = "spotify:track:t";
     const ARTIST: &str = "spotify:artist:a1";
+
+    #[test]
+    fn an_episode_says_what_it_is_about() {
+        testing::login();
+        testing::reply(
+            200,
+            r#"{"name":"Pilot","show":{"name":"Talk"},"release_date":"2026-05-04",
+                "duration_ms":1800000,"description":"Where it began."}"#,
+        );
+        fetch("spotify:episode:e1");
+        let page = load("spotify:episode:e1").unwrap_or_default();
+        assert!(page.whole, "{}", page.problem);
+        assert_eq!(
+            (page.title.as_str(), page.bio.as_str()),
+            ("Pilot", "Where it began.")
+        );
+        assert_eq!(value(&page, "Released"), "2026-05-04");
+        assert_eq!(value(&page, "Length"), "30 min");
+    }
 
     fn value(info: &Info, label: &str) -> String {
         let fact = info.facts.iter().find(|fact| fact.label == label);

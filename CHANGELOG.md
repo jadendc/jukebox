@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### Fixed
+
+- Two panes with different drawers open no longer make each other ask Spotify again and again.
+- A drawer list that failed to load can be asked for again with a click, and so can the devices, on `Connect`.
+- Scrolling the drawer no longer leaves the panel of what is playing scrolled.
+- In a wide pane, Tab goes on to Queue and Recently played instead of opening and shutting the drawer.
+- The box under the search box says why it finds nothing for one letter, a link or while Spotify limits requests, instead of `Looking…` for good.
+- Text pasted into the search box goes into it on every screen, not only on lists.
+- An accent color of your own, such as white, stays readable on the light themes.
+- What was just done, such as setting the sleep timer, is said on lists that are empty, loading or failed too.
+- Turning `Now-playing files` off while Discord stays on empties the files, which kept naming the last song.
+- The sort menu no longer stays open on the next playlist.
+- The spans above your top artists no longer hide while something else is said there.
+
+### Added
+
+- `O` opens the sort menu of a playlist, and the arrows and Enter work in it. Its button shows which way the list is sorted.
+- Help and the tour say what right and double clicks do, and help lists the drawer's keys and how to forget a pick.
+- Backspace goes back wherever Esc does, and `j` and `k` scroll the help.
+- Your top songs can be of the last 4 weeks, 6 months or year, as your top artists can.
+- `New playlist…` and `c` in `Add to which playlist?` make a playlist with the songs in it.
+- Your top songs of the span that shows can be saved as a playlist, with `c` or the button beside the spans.
+- Podcast episodes show the day they came out, and `About it` tells what one is about.
+- Artist pages have `Appears on`, with the compilations and other albums that the artist is on.
+- Rex methods `like`, `shuffle`, `repeat_mode`, `volume_up` and `volume_down`.
+
+### Changed
+
+- Picking a song from the box under the search box leaves you on your page.
+- `Clear recent searches` and `Remove from stations` are asked about a second time, and unliking says that `f` takes it back.
+
+
 ## 0.3.2 - 2027-01-02
 
 ### Changed

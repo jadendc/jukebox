@@ -12,7 +12,6 @@ use crate::{
 use rexkit_block::{widgets::truncate, Frame, MouseEvent, MouseKind, Style};
 use serde::{Deserialize, Serialize};
 
-const FILE: &str = "drawer.json";
 /// The column that everything starts at, which leaves one empty beside the view.
 const LEFT: u16 = 2;
 /// Where a song's names start, after its cover.
@@ -29,7 +28,7 @@ const QUEUE: &str = "Queue";
 const RECENT: &str = "Recently played";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum Drawer {
+pub(crate) enum Drawer {
     Queue,
     Recent,
     Devices,
@@ -40,7 +39,6 @@ pub(super) enum Drawer {
 /// The songs played lately or the devices, as last asked for, shared by panes.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Kept {
-    of: Option<Drawer>,
     /// The song or device that it was asked at.
     after: String,
     loading: bool,
@@ -48,13 +46,16 @@ struct Kept {
     problem: Option<String>,
 }
 
-fn kept(of: Drawer) -> Kept {
-    let kept: Kept = store::load(FILE).unwrap_or_default();
-    if kept.of == Some(of) {
-        kept
-    } else {
-        Kept::default()
+/// One file for each list, or panes that show different ones would ask over and over.
+pub(crate) const fn file(of: Drawer) -> &'static str {
+    match of {
+        Drawer::Recent => "drawer-recent.json",
+        _ => "drawer-devices.json",
     }
+}
+
+fn kept(of: Drawer) -> Kept {
+    store::load(file(of)).unwrap_or_default()
 }
 
 /// Asks Spotify for what the drawer lists. Runs in the background.
@@ -65,7 +66,6 @@ pub(crate) fn fetch(of: &str) {
     };
     let answer = api::list(&source, 0);
     let mut kept = kept(of);
-    kept.of = Some(of);
     kept.loading = false;
     match answer {
         Ok(page) => {
@@ -74,7 +74,7 @@ pub(crate) fn fetch(of: &str) {
         }
         Err(err) => kept.problem = Some(err.to_string()),
     }
-    let _ = store::save(FILE, &kept);
+    let _ = store::save(file(of), &kept);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,12 +94,14 @@ enum Entry {
     Song(Box<Found>, bool, Option<Hit>),
     /// A name with a line under it, and whether it is where the music plays.
     Device(String, String, bool, Hit),
+    /// What went wrong, which a click asks again about.
+    Retry(String, Drawer),
 }
 
 impl Entry {
     const fn rows(&self, two: bool) -> u16 {
         match self {
-            Self::Gap | Self::Text(..) => 1,
+            Self::Gap | Self::Text(..) | Self::Retry(..) => 1,
             Self::Song(..) | Self::Device(..) => {
                 if two {
                     thumbs::ROWS
@@ -114,6 +116,7 @@ impl Entry {
         match self {
             Self::Song(_, _, hit) => *hit,
             Self::Device(.., hit) => Some(*hit),
+            Self::Retry(_, of) => Some(Hit::Tab(*of)),
             Self::Gap | Self::Text(..) => None,
         }
     }
@@ -157,13 +160,13 @@ impl Spotify {
 
     fn show_drawer(&mut self, which: Drawer) {
         self.screen.drawer = Some(which);
-        self.screen.panel_top = 0;
+        self.screen.drawer_top = 0;
         // Anew each time that it is opened, as it may be long since.
         if matches!(which, Drawer::Recent | Drawer::Devices) {
             let mut kept = kept(which);
             kept.after.clear();
             kept.loading = false;
-            let _ = store::save(FILE, &kept);
+            let _ = store::save(file(which), &kept);
         }
         self.want_drawer();
     }
@@ -186,10 +189,10 @@ impl Spotify {
         if !self.logged_in || waits || kept.after == after {
             return;
         }
-        kept.of = Some(of);
         kept.after = after;
         kept.loading = true;
-        if store::save(FILE, &kept).is_ok() {
+        kept.problem = None;
+        if store::save(file(of), &kept).is_ok() {
             self.start(&["drawer", name]);
         }
     }
@@ -235,13 +238,15 @@ impl Spotify {
                     let plays = now == Some(found.uri.as_str());
                     Entry::Song(Box::new(found), plays, Some(Hit::Recent(nth)))
                 }));
-                if all.is_empty() {
+                if let Some(problem) = kept.problem {
+                    all.insert(0, Entry::Retry(problem, of));
+                } else if all.is_empty() {
                     let says = if kept.loading {
                         "Looking…"
                     } else {
                         "Nothing yet."
                     };
-                    all.push(note(kept.problem.as_deref().unwrap_or(says)));
+                    all.push(note(says));
                 }
             }
             Drawer::Devices => self.device_entries(&mut all),
@@ -287,7 +292,7 @@ impl Spotify {
             }
         }
         if let Some(problem) = kept.problem {
-            all.push(Entry::Text(problem, dim));
+            all.push(Entry::Retry(problem, Drawer::Devices));
         } else if kept.rows.is_empty() {
             let says = if kept.loading {
                 "Looking…"
@@ -344,7 +349,7 @@ impl Spotify {
         let all = self.entries(of);
         let two = two();
         let count = all.len();
-        let skip = usize::from(self.screen.panel_top).min(count.saturating_sub(1));
+        let skip = usize::from(self.screen.drawer_top).min(count.saturating_sub(1));
         let mut y = ROWS_FROM;
         let mut shown = Vec::new();
         for entry in all.into_iter().skip(skip) {
@@ -376,7 +381,11 @@ impl Spotify {
                     x += cells(label) + 2;
                 }
             }
-            Drawer::Devices => head.push((LEFT, "Connect".to_owned(), bold.clone(), None)),
+            Drawer::Devices => {
+                // A click looks again, for a speaker that has just been turned on.
+                let again = Some(Hit::Tab(Drawer::Devices));
+                head.push((LEFT, "Connect".to_owned(), bold.clone(), again));
+            }
             Drawer::Quality => {
                 let back = Some(Hit::Tab(Drawer::Devices));
                 head.push((LEFT, "‹ Connect".to_owned(), bold.clone(), back));
@@ -403,6 +412,10 @@ impl Spotify {
         for (y, entry) in shown {
             match entry {
                 Entry::Gap => {}
+                Entry::Retry(problem, _) => {
+                    let says = format!("↻ {problem}");
+                    frame.print_styled(LEFT, y, truncate(&says, room(LEFT)), dim.clone());
+                }
                 Entry::Text(says, style) => {
                     frame.print_styled(LEFT, y, truncate(&says, room(LEFT)), style);
                 }
@@ -468,12 +481,12 @@ impl Spotify {
             MouseKind::ScrollDown => {
                 let (shown, skip, count) = self.laid_drawer(of, self.body().1);
                 if skip + shown.len() < count {
-                    self.screen.panel_top = u16::try_from(skip + 1).unwrap_or(u16::MAX);
+                    self.screen.drawer_top = u16::try_from(skip + 1).unwrap_or(u16::MAX);
                 }
                 return;
             }
             MouseKind::ScrollUp => {
-                self.screen.panel_top = self.screen.panel_top.saturating_sub(1);
+                self.screen.drawer_top = self.screen.drawer_top.saturating_sub(1);
                 return;
             }
             MouseKind::Down => {}
@@ -547,7 +560,7 @@ impl Spotify {
                 one.by.clear();
             }
             "playing here".clone_into(&mut kept.rows[nth].by);
-            let _ = store::save(FILE, &kept);
+            let _ = store::save(file(Drawer::Devices), &kept);
         }
     }
 }

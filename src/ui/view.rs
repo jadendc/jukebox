@@ -92,7 +92,7 @@ pub(super) fn visible(listing: &Listing, screen: &Screen) -> Vec<usize> {
     let headed = headed(listing);
     let chosen = |&at: &usize| {
         let row = &listing.rows[at];
-        !(headed && pinned(listing, row))
+        !(headed && row.kind == "artist" && pinned(listing, row))
             && (!(library && screen.playlists_only) || row.kind == "playlist")
     };
     if !screen.reordered() {

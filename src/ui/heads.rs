@@ -55,8 +55,17 @@ impl Spotify {
             }
             return heads;
         }
-        let dated = listing.rows.iter().any(|row| !row.added.is_empty());
-        let mut heads = columns::heads(pane, self.row_height() > 1, dated);
+        let added = listing.rows.iter().any(|row| !row.added.is_empty());
+        let released = listing.rows.iter().any(|row| !row.released.is_empty());
+        // The tall rows say when an episode came out under its title.
+        let tall = self.row_height() > 1;
+        let dated = added || released && !tall;
+        let mut heads = columns::heads(pane, tall, dated);
+        if !added {
+            for head in heads.iter_mut().filter(|head| head.2 == Sort::Added) {
+                (head.1, head.2) = ("Released", Sort::List);
+            }
+        }
         without_album(listing, &mut heads);
         heads
     }

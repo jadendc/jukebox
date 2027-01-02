@@ -550,7 +550,7 @@ impl Spotify {
         let dim = Style::plain().dim();
         let room = usize::from(columns.saturating_sub(6)).max(1);
         let big = settings::get().big_targets;
-        let accented = Style::plain().fg(settings::get().accent());
+        let accented = Style::plain().fg(super::accent());
         // What there is to know is said before any of it is chosen.
         let all_notes = self.screen.section == Section::Unofficial;
         let mut lines = Vec::new();

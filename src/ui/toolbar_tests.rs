@@ -90,7 +90,7 @@ fn its_menu_sorts_and_turns_around() {
     click(&mut pane, " Title");
     assert_eq!(names(&pane), ["Alpha", "Beta"]);
     assert!(!pane.screen.sort_menu);
-    click(&mut pane, "Title ≡");
+    click(&mut pane, "Title ↑ ≡");
     click(&mut pane, " Title");
     assert_eq!(names(&pane), ["Beta", "Alpha"]);
 }
@@ -172,4 +172,30 @@ fn the_headers_color_reaches_the_top_of_its_panel() {
     };
     let first = pane.areas_for(pane.size).top + 1;
     assert!((first..first + 4).all(washed));
+}
+
+#[test]
+fn its_menu_works_by_keys_and_shuts_on_the_way_out() {
+    let mut pane = pane();
+    pane.on_key(testing::key("O"));
+    assert!(pane.screen.sort_menu);
+    pane.on_key(testing::key("Esc"));
+    assert!(!pane.screen.sort_menu);
+    assert_eq!(pane.screen.trail.len(), 1);
+    for key in ["O", "Down", "Up", "Up", "Down", "Down", "Enter"] {
+        pane.on_key(testing::key(key));
+    }
+    assert!(!pane.screen.sort_menu);
+    assert_eq!(names(&pane), ["Alpha", "Beta"]);
+    click(&mut pane, "Title ↑ ≡");
+    click(&mut pane, " Title");
+    assert!(drawn(&pane)
+        .ops
+        .iter()
+        .any(|op| testing::text_of(op).contains("Title ↓")));
+    pane.on_key(testing::key("O"));
+    pane.tracked(super::super::travel::Move::Other, |pane| {
+        pane.open(Source::Liked);
+    });
+    assert!(!pane.screen.sort_menu);
 }

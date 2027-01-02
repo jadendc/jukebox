@@ -279,9 +279,18 @@ struct Screen {
     /// What is open right of the view, in place of what is playing.
     #[serde(default)]
     drawer: Option<drawer::Drawer>,
+    /// How many rows the drawer is scrolled down. Apart from the panel's, which keeps its place.
+    #[serde(default)]
+    drawer_top: u16,
     /// The menu that sorts a playlist is open.
     #[serde(default)]
     sort_menu: bool,
+    /// `Clear recent searches` was clicked once.
+    #[serde(default)]
+    clearing: bool,
+    /// The line of that menu that the keys are on, counting those that can be picked.
+    #[serde(default)]
+    sort_at: Option<usize>,
     /// The recent search that is selected.
     #[serde(default)]
     recent_at: usize,
@@ -1029,6 +1038,11 @@ impl RexBlock for Spotify {
                 method("previous", "Go back one."),
                 method("device", "Move to the next device."),
                 method("dj", "Start DJ."),
+                method("like", "Save or unsave what plays."),
+                method("shuffle", "Turn shuffle on or off."),
+                method("repeat_mode", "Change the repeat mode."),
+                method("volume_up", "Turn the volume up a step."),
+                method("volume_down", "Turn the volume down a step."),
             ],
         }
     }
@@ -1204,6 +1218,17 @@ impl RexBlock for Spotify {
             "toggle" => self.toggle(),
             "next" | "previous" | "device" => self.command(name),
             "dj" => self.dj_button(),
+            "like" => {
+                let uri = self.uri().to_owned();
+                if uri.is_empty() {
+                    return Err("nothing plays".to_owned());
+                }
+                self.like(&uri);
+            }
+            "shuffle" => self.toggle_shuffle(),
+            "repeat_mode" => self.change_repeat(),
+            "volume_up" => self.change_volume(volume::step()),
+            "volume_down" => self.change_volume(-volume::step()),
             _ => return Err(format!("unknown method: {name}")),
         }
         Ok(json!({ "ok": true }))
@@ -1218,6 +1243,10 @@ impl Spotify {
         self.screen.scrub = None;
         self.screen.click = None;
         self.screen.drag = None;
+        // One click was made on clearing the picks, and a key takes it back.
+        if self.screen.dropdown.is_none() {
+            self.screen.clearing = false;
+        }
         if !self.logged_in {
             return;
         }
@@ -1254,6 +1283,9 @@ impl Spotify {
         if self.screen.menu.is_some() {
             return self.menu_key(&event.key);
         }
+        if self.sort_menu_key(event) {
+            return;
+        }
         if self.overlay_key(event)
             || self.top_tab_key(event)
             || self.travel_key(event)
@@ -1278,17 +1310,18 @@ impl Spotify {
         if self.view_hidden() {
             return;
         }
-        if self.screen.view == View::Settings && !self.screen.help {
-            return self.type_color(text.trim());
-        }
-        if self.screen.view != View::List || self.screen.help {
-            return;
-        }
         let line = text.replace(['\r', '\n'], " ");
+        // The box under the search box is over any view.
         if self.screen.dropdown.is_some() {
             self.screen.input.insert(&line);
             self.screen.typed_ms = now_ms();
             self.screen.dropdown = Some(0);
+            return;
+        }
+        if self.screen.view == View::Settings && !self.screen.help {
+            return self.type_color(text.trim());
+        }
+        if self.screen.view != View::List || self.screen.help {
             return;
         }
         let search = matches!(self.screen.trail.last(), None | Some(Source::Search { .. }));

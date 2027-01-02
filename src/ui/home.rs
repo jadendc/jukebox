@@ -426,7 +426,7 @@ impl Spotify {
             "Down" | "j" => self.scroll_home(Self::step()),
             "Pageup" => self.scroll_home(-page),
             "Pagedown" => self.scroll_home(page),
-            "Esc" => self.show(View::Player),
+            "Esc" | "Backspace" => self.show(View::Player),
             // Nothing is selected.
             "Enter" => {}
             _ => self.player_key(key),

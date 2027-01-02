@@ -461,6 +461,8 @@ pub(crate) fn forget() {
         "asked.json",
         "me.json",
         "screen.json",
+        crate::ui::drawer::file(crate::ui::drawer::Drawer::Recent),
+        crate::ui::drawer::file(crate::ui::drawer::Drawer::Devices),
         "popped.json",
         "hearts.json",
         "releases.json",

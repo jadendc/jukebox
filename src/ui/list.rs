@@ -308,6 +308,10 @@ impl Spotify {
             return;
         };
         self.screen.list = List::default();
+        // Past the row that makes a playlist, to the first that there is.
+        if matches!(source, Source::AddTo { .. }) {
+            self.screen.list.selected = 1;
+        }
         self.screen.added.clear();
         self.screen.marked.clear();
         self.screen.shelf = None;
@@ -472,14 +476,14 @@ impl Spotify {
                     None if search => {
                         frame.print(tabs::COLUMN, tabs::ROW, self.tab_bar(cells));
                     }
-                    None if heads && self.header_rows() == 0 => {}
-                    None => {
-                        if let Some(bar) = self.range_bar() {
-                            frame.print(3, 4, bar);
-                        }
-                    }
+                    None => {}
                 }
             }
+        }
+        let said = listing.note.as_ref().or(listing.problem.as_ref());
+        let wraps = said.is_some_and(|said| width(said) > cells);
+        if let Some(bar) = self.range_bar().filter(|_| !wraps) {
+            frame.print(3, super::range::ROW, bar);
         }
         if rows_from > ROWS_FROM {
             self.draw_header(frame, &listing, ROWS_FROM);
@@ -699,6 +703,8 @@ impl Spotify {
                 Source::Liked
                     | Source::Playlist { .. }
                     | Source::TopSongs
+                    | Source::TopSongsMonth
+                    | Source::TopSongsYear
                     | Source::Recent
                     | Source::Queue
             )
@@ -723,7 +729,7 @@ impl Spotify {
             (_, None) => "enter search · x forget · ? help",
             (Mode::Filter, _) => "enter keeps · esc clears",
             (_, Some(Source::Devices)) => "enter play here · ? help",
-            (_, Some(Source::AddTo { .. })) => "enter add · ? help",
+            (_, Some(Source::AddTo { .. })) => "enter add · c new · ? help",
             (_, Some(Source::Library)) => "enter open · c new · ? help",
             (_, Some(Source::Playlist { .. })) => "enter play · x remove · ? help",
             _ => "enter play · ? help",
@@ -754,6 +760,10 @@ impl Spotify {
             return Some(spans);
         }
         match listing {
+            // What was just done is said, whatever the list is doing.
+            Listing {
+                note: Some(note), ..
+            } => text(note),
             Listing { source: None, .. } => None,
             Listing {
                 loading: true,
@@ -765,9 +775,6 @@ impl Spotify {
                 ..
             } => text(problem),
             Listing { rows, .. } if rows.is_empty() => None,
-            Listing {
-                note: Some(note), ..
-            } => text(note),
             Listing { loading: true, .. } => text(&waiting("updating")),
             _ if self.screen.reordered() => text(&self.summary(listing, shown)),
             _ => None,
@@ -784,7 +791,9 @@ impl Spotify {
             Some(Source::SavedAlbums) => "Saved albums",
             Some(Source::FollowedArtists) => "Followed artists",
             Some(Source::Recent) => "Recently played",
-            Some(Source::TopSongs) => "Your top songs",
+            Some(Source::TopSongs | Source::TopSongsMonth | Source::TopSongsYear) => {
+                "Your top songs"
+            }
             Some(Source::TopArtists | Source::TopMonth | Source::TopYear) => "Your top artists",
             Some(Source::Releases) => "New releases",
             Some(Source::Episodes) => "Saved episodes",
@@ -795,6 +804,7 @@ impl Spotify {
             Some(Source::Devices) => "Devices",
             Some(Source::Stations) => "DJ and stations",
             Some(Source::Recap | Source::RecapOf { .. }) => "Your recap",
+            Some(Source::AppearsOn { .. }) => "Appears on",
             Some(
                 Source::Playlist { name, .. }
                 | Source::Album { name, .. }
@@ -880,6 +890,7 @@ impl Spotify {
         let searching = matches!(self.screen.mode, Mode::Search);
         match event.key.as_str() {
             "Esc" => self.back(),
+            "Backspace" if !searching => self.back(),
             "Enter" if searching => self.submit_search(),
             "Down" if searching => self.leave_box(),
             _ if searching => {
@@ -1324,6 +1335,13 @@ mod tests {
         open_with(&mut pane, Source::Liked, &["a"]);
         Listing::update(|listing| listing.note = Some("Saved.".to_owned()));
         assert!(testing::screen(&pane).contains("Saved."));
+        // Over an empty, loading or failed list too.
+        open_with(&mut pane, Source::Liked, &[]);
+        Listing::update(|listing| {
+            listing.problem = Some("broken".to_owned());
+            listing.note = Some("Pausing.".to_owned());
+        });
+        assert!(testing::screen(&pane).contains("Pausing."));
     }
 
     /// The library's menu of nine, and playlists under it.

@@ -164,7 +164,7 @@ impl Spotify {
         if !self.screen.lyrics_open || self.typing() {
             return false;
         }
-        if event.key == "Esc" {
+        if matches!(event.key.as_str(), "Esc" | "Backspace") {
             self.leave_lyrics();
             return true;
         }

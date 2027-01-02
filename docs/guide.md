@@ -121,6 +121,8 @@ In the Spotify-like and Compact layouts, a click selects a song and a double cli
 | `'` and a letter | Jump to the next row that starts with it |
 | `c`, `m` | In your library: new playlist, edit playlist. `m` also edits the open playlist |
 | `x` | In a playlist: remove the song (press twice). Every copy of it goes |
+| `O` | In a playlist or Liked Songs: the sort and view menu, then arrows and `Enter` |
+| `c` | Where a song is added to a playlist: a new one that starts with it. In your top songs: save them as a playlist |
 | `[`, `]` | In a playlist: move the song up or down, when it isn't sorted or filtered |
 | `z` | Sleep timer |
 | `r` | Try again, when a list failed to load (or click the message) |
@@ -155,10 +157,11 @@ The screens of the tabs (Now, Search, Library, Queue, History) have the tabs on 
 
 - Liked songs have a `♥` in lists. From 60 columns, lists have column names: a click sorts, the next reverses, the third goes back. From 100 columns, lists that know it show the date added.
 - Albums show their year, song count and total time. A song's page lists more by its artist.
-- Your top artists over 4 weeks, 6 months or a year (`tab`, left, right or a click).
+- `Appears on`, under an artist's name, lists the compilations and other albums that they are on. Podcast episodes show the day they came out, and `About it` in their menu tells what one is about.
+- Your top songs and top artists over 4 weeks, 6 months or a year (`tab`, left, right or a click).
 - New releases of the artists you follow. Spotify has no list of them, so opening it asks each artist: at most 25 artists (about 60 requests) and once a day; the others come first the next time.
 - Search for songs, albums, artists, playlists, podcasts, episodes and audiobooks.
-- Results show as you type, from three letters, with the closest match on top. Paste a Spotify link or URI into the search to open it (a song opens its page; nothing starts to play).
+- Results show as you type, from two letters, with the closest match on top. Paste a Spotify link or URI into the search to open it (a song opens its page; nothing starts to play).
 - A History tab (`h`): the songs played last, as Spotify keeps them, which leaves out those skipped early and shows each once.
 - Your library: liked songs, saved albums, followed artists, recently played, top songs and artists, saved episodes, podcasts, audiobooks and playlists. More rows load as you reach the bottom. Sort and filter cover up to the first 500, and in Liked Songs up to the first 2,000.
 - The chips above your library ([Playlists] [Albums] [Artists]) show one type. `s` in the library sorts by name, owner or recently played, and it stays sorted so. The playlists, albums and artists played last are on a line above it: click one, or press up from the top row.
@@ -279,7 +282,7 @@ One background process does both. It ends when sharing is turned off, or after t
 
 Both are off until you turn them on, under settings, Unofficial.
 
-`D` starts Spotify's DJ, as do the DJ row under Liked Songs in the sidebar, the ring button in the tall bottom bar, `rexkit-jukebox dj` and the Rex method `dj`. While it plays on this computer with Soloist, the row, the button, `D` and the method skip to its next set; on another device they ask for the DJ again. Spotify doesn't document this, so it can stop working.
+`D` starts Spotify's DJ, as do the DJ row under Liked Songs in the sidebar, the ring button in the tall bottom bar, `rexkit-jukebox dj` and the Rex method `dj`. The other Rex methods are `toggle`, `next`, `previous`, `device`, `like`, `shuffle`, `repeat_mode`, `volume_up` and `volume_down`, called with `rex block call`. While it plays on this computer with Soloist, the row, the button, `D` and the method skip to its next set; on another device they ask for the DJ again. Spotify doesn't document this, so it can stop working.
 
 Mixes, the daylist and radio can be played but not looked into. Paste the link in the search, then choose **Save as a station** in its actions (`.`), or run `rexkit-jukebox station add NAME LINK`. Saved ones are under **DJ and stations** in the library.
 

@@ -48,6 +48,9 @@ pub(super) struct Form {
     was_public: Option<bool>,
     /// Why it wasn't saved.
     problem: Option<String>,
+    /// The songs that a new playlist is made with, with commas between.
+    #[serde(default)]
+    adds: Option<String>,
 }
 
 impl Form {
@@ -159,6 +162,14 @@ impl Spotify {
         form.description.set(form.was_description.clone());
         self.screen.input.set(name);
         self.screen.mode = Mode::Edit(form);
+    }
+
+    /// Shows the form of a new playlist that starts with the songs of `uris`.
+    pub(super) fn new_with(&mut self, name: String, uris: String) {
+        self.edit_form(String::new(), name, None);
+        if let Mode::Edit(form) = &mut self.screen.mode {
+            form.adds = Some(uris);
+        }
     }
 
     pub(super) fn draw_edit(&self, frame: &mut Frame) {
@@ -289,8 +300,12 @@ impl Spotify {
         let name = self.screen.input.text().trim().to_owned();
         if form.uri.is_empty() {
             if !name.is_empty() {
+                let adds = form.adds.take();
                 self.screen.mode = Mode::Browse;
-                self.start(&["create", &name]);
+                match adds {
+                    Some(uris) => self.start(&["create", &name, &uris]),
+                    None => self.start(&["create", &name]),
+                }
             }
             return;
         }
@@ -339,6 +354,33 @@ mod tests {
     const URI: &str = "spotify:playlist:p";
 
     /// A pane on the playlist "Old", with its form open.
+    #[test]
+    fn a_new_playlist_from_the_picker_takes_the_songs() {
+        for keys in [&["c"][..], &["Up", "Enter"][..]] {
+            let mut pane = testing::pane();
+            let uri = "spotify:track:1,spotify:track:2".to_owned();
+            pane.open(Source::AddTo { uri: uri.clone() });
+            assert_eq!(pane.screen.list.selected, 1);
+            crate::state::Listing::update(|listing| {
+                let row = |name: &str, uri: &str| crate::api::Found {
+                    name: name.to_owned(),
+                    uri: uri.to_owned(),
+                    ..Default::default()
+                };
+                listing.loading = false;
+                listing.rows = vec![row("New playlist…", ""), row("Mix", "spotify:playlist:m")];
+            });
+            let _ = testing::started();
+            for key in keys.iter().chain(&["M", "Enter"]) {
+                pane.on_key(testing::key(key));
+            }
+            assert_eq!(
+                testing::started().last(),
+                Some(&vec!["create".into(), "M".into(), uri])
+            );
+        }
+    }
+
     fn editing(description: &str, public: Option<bool>) -> Spotify {
         let mut pane = testing::pane();
         pane.open(Source::Playlist {

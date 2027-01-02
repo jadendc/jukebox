@@ -136,3 +136,19 @@ fn what_is_fetched_is_dropped_once_more_is_typed() {
     fetch("more");
     assert!(found("more").is_some_and(|listing| !listing.loading));
 }
+
+#[test]
+fn says_why_nothing_is_looked_for() {
+    let mut pane = pane();
+    type_in(&mut pane, "a");
+    assert!(says(&pane).contains("Type one more letter."));
+    pane.screen.typed_ms = 1;
+    pane.want_suggest();
+    assert_eq!(testing::started(), Vec::<Vec<String>>::new());
+    pane.screen.input.set("");
+    pane.on_paste("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC");
+    assert!(says(&pane).contains("open the link"));
+    pane.screen.input.set("hi");
+    pane.report.wait_until_ms = crate::store::now_ms() + 600_000;
+    assert!(says(&pane).contains("limits requests"));
+}

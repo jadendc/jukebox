@@ -261,7 +261,11 @@ impl Spotify {
                 (Act::Add, "Add to a playlist", sounds),
                 (Act::Album, "Go to album", !item.album_uri.is_empty()),
                 (Act::Artist, "Go to artist", !item.artist_uri.is_empty()),
-                (Act::Info, "About it", kind == "song" || kind == "artist"),
+                (
+                    Act::Info,
+                    "About it",
+                    matches!(kind, "song" | "artist" | "episode"),
+                ),
                 (Act::Cover, "Show the cover", image),
                 (Act::Open, "Open in Spotify", link),
                 (Act::Copy, "Copy link", link),
@@ -309,8 +313,9 @@ impl Spotify {
             return;
         };
         let item = menu.item.clone();
-        // Taking out, and unfollowing a playlist, which may be how it is deleted.
+        // Taking out, and unfollowing a playlist, which may be how it is deleted. A station too.
         let twice = act == Act::Remove
+            || act == Act::Station && stations::known(&item.uri)
             || act == Act::Like && matches!(item.kind.as_str(), "artist" | "playlist");
         if twice && self.screen.view == View::List && self.waits_for_fresh() {
             return;

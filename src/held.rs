@@ -32,7 +32,7 @@ struct Held {
 /// The name of a list that is held. `None` for those that Spotify can tell the order of.
 const fn name(source: &Source) -> Option<&'static str> {
     match source {
-        Source::TopSongs => Some("Your top songs"),
+        Source::TopSongs | Source::TopSongsMonth | Source::TopSongsYear => Some("Your top songs"),
         Source::Recent => Some("Recently played"),
         Source::Episodes => Some("Saved episodes"),
         _ => None,

@@ -263,6 +263,12 @@ fn layout(uri: &str, kept: Option<Page>, (columns, height): (u16, u16)) -> Layou
         facts.link(0, "try again (r)", "retry:", "");
     }
     if !artist {
+        // Only an episode has words of its own here.
+        if !page.bio.is_empty() {
+            facts.at += 1;
+            facts.text(0, &page.bio, &plain, None);
+            facts.at += 1;
+        }
         facts.spotify("On Spotify:", uri);
         return layout;
     }
@@ -312,7 +318,9 @@ impl Spotify {
 
     /// Opens the page of a song or an artist, and asks for what is not kept of it.
     pub(super) fn open_info(&mut self, uri: &str) {
-        let known = uri.starts_with("spotify:track:") || uri.starts_with("spotify:artist:");
+        let known = ["spotify:track:", "spotify:artist:", "spotify:episode:"]
+            .iter()
+            .any(|kind| uri.starts_with(kind));
         if !known || self.screen.view == View::Info && self.page_uri() == uri {
             return;
         }

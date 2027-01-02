@@ -60,7 +60,7 @@ pub(super) fn draw_rail(frame: &mut Frame, on: Section) {
             style,
         );
         if chosen {
-            let accent = Style::plain().fg(settings::get().accent());
+            let accent = Style::plain().fg(crate::ui::accent());
             frame.print_styled(RAIL - 2, y, "▌", accent);
         }
     }
@@ -83,7 +83,7 @@ impl Spotify {
     pub(super) fn page_lines(&self, columns: u16) -> (Vec<Line>, (usize, usize)) {
         let dim = Style::plain().dim();
         let width = columns.saturating_sub(LEFT + 1).min(WIDEST);
-        let accented = Style::plain().fg(settings::get().accent());
+        let accented = Style::plain().fg(crate::ui::accent());
         let mut lines: Vec<Line> = Vec::new();
         let mut chosen = (0, 0);
         for (at, one) in self.setting_rows().into_iter().enumerate() {
@@ -94,7 +94,7 @@ impl Spotify {
                 let typing = picked && matches!(key, Key::Lyric(_)) && !typed.is_empty();
                 let (shown, style) = control(key, if typing { typed } else { &one.value });
                 let name = if picked {
-                    Style::plain().fg(settings::get().accent()).bold()
+                    Style::plain().fg(crate::ui::accent()).bold()
                 } else {
                     Style::plain().bold()
                 };

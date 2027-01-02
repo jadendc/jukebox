@@ -41,12 +41,11 @@ fn row(name: &str, uri: &str, by: &str) -> Found {
 
 fn keep(of: Drawer, rows: Vec<Found>) {
     let kept = Kept {
-        of: Some(of),
         after: "at spotify:track:now".to_owned(),
         rows,
         ..Kept::default()
     };
-    assert!(store::save(FILE, &kept).is_ok());
+    assert!(store::save(file(of), &kept).is_ok());
 }
 
 fn shown(pane: &Spotify) -> String {
@@ -182,10 +181,10 @@ fn the_wheel_scrolls_a_long_list() {
     let wheel = |pane: &mut Spotify, kind| pane.panel_mouse(&testing::mouse(kind, 5, 8));
     wheel(&mut pane, MouseKind::ScrollDown);
     wheel(&mut pane, MouseKind::ScrollDown);
-    assert_eq!(pane.screen.panel_top, 2);
+    assert_eq!(pane.screen.drawer_top, 2);
     assert!(!shown(&pane).contains("Song 0\n"));
     wheel(&mut pane, MouseKind::ScrollUp);
-    assert_eq!(pane.screen.panel_top, 1);
+    assert_eq!(pane.screen.drawer_top, 1);
     assert_ne!(pane.drawer_thumbs().len(), 0);
 }
 
@@ -197,5 +196,49 @@ fn what_is_fetched_is_kept_for_the_drawer() {
     fetch("recent");
     let kept = kept(Drawer::Recent);
     assert!(!kept.loading);
-    assert_eq!(kept.of, Some(Drawer::Recent));
+    assert!(kept.problem.is_some());
+}
+
+#[test]
+fn panes_that_show_different_lists_ask_for_each_once() {
+    let mut pane = pane(180);
+    pane.player_key("h");
+    pane.screen.drawer = Some(Drawer::Devices);
+    pane.want_drawer();
+    pane.screen.drawer = Some(Drawer::Recent);
+    pane.want_drawer();
+    pane.screen.drawer = Some(Drawer::Devices);
+    pane.want_drawer();
+    let asked = testing::started();
+    let recent = asked.iter().filter(|run| run.ends_with(&["recent".into()]));
+    assert_eq!(recent.count(), 1, "{asked:?}");
+}
+
+#[test]
+fn a_list_that_failed_is_asked_for_again_by_a_click() {
+    let mut pane = pane(180);
+    pane.player_key("h");
+    let kept = Kept {
+        after: "at spotify:track:now".to_owned(),
+        problem: Some("Spotify is down.".to_owned()),
+        ..Kept::default()
+    };
+    assert!(store::save(file(Drawer::Recent), &kept).is_ok());
+    let before = testing::started().len();
+    pane.want_drawer();
+    assert_eq!(testing::started().len(), before);
+    click(&mut pane, "Spotify is down.");
+    assert_eq!(testing::started().len(), before + 1);
+    assert!(super::kept(Drawer::Recent).problem.is_none());
+}
+
+#[test]
+fn the_panel_keeps_its_place_under_the_drawer() {
+    let mut pane = pane(180);
+    pane.screen.panel_top = 3;
+    pane.player_key("h");
+    let rows = (0..40).map(|at| row(&format!("Song {at}"), "spotify:track:x", "A"));
+    keep(Drawer::Recent, rows.collect());
+    pane.panel_mouse(&testing::mouse(MouseKind::ScrollDown, 5, 8));
+    assert_eq!((pane.screen.drawer_top, pane.screen.panel_top), (1, 3));
 }

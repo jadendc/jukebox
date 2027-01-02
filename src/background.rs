@@ -103,7 +103,8 @@ pub(crate) fn run(words: &[&str]) -> bool {
         ["save", uri] => save(uri),
         ["add", playlist, uri] => edited(api::add(playlist, uri), "Added.", false),
         ["remove", playlist, uri] => edited(api::remove(playlist, uri), "Removed.", true),
-        ["create", name] => edited(api::create(name), "Playlist created.", true),
+        ["create", name] => edited(api::create(name).map(drop), "Playlist created.", true),
+        ["create", name, uris] => create_with(name, uris),
         ["rename", playlist, name] => edited(api::rename(playlist, name), "Renamed.", true),
         ["move", playlist, from, before] => {
             if let (Ok(from), Ok(before)) = (from.parse(), before.parse()) {
@@ -662,7 +663,7 @@ fn save(uri: &str) {
             (Some(row), true) => format!("Following {}.", row.name),
             (Some(row), false) => format!("Unfollowed {}.", row.name),
             (None, true) => "Saved to your library.".to_owned(),
-            (None, false) => "Removed from your library.".to_owned(),
+            (None, false) => "Removed from your library. f takes that back.".to_owned(),
         },
         Err(err) => err.to_string(),
     };
@@ -704,6 +705,28 @@ const fn in_library(source: &Source) -> bool {
             | Source::Podcasts
             | Source::Audiobooks
     )
+}
+
+/// Makes a playlist and puts the songs of `uris` in it.
+fn create_with(name: &str, uris: &str) {
+    let playlist = match api::create(name) {
+        Ok(playlist) => playlist,
+        Err(err) => return edited(Err(err), "", false),
+    };
+    let added = if playlist.is_empty() {
+        Err(Error::Other("Spotify didn't say which it is.".to_owned()))
+    } else {
+        api::add(&playlist, uris)
+    };
+    library::stale();
+    match added {
+        Ok(()) => edited(Ok(()), &format!("Added to {name}."), false),
+        // The playlist stays. Loaded anew, the list of them has it, to try again.
+        Err(err) => {
+            let says = format!("Made the playlist, but not added: {err}");
+            edited(Err(Error::Other(says)), "", true);
+        }
+    }
 }
 
 /// Says how a change to a playlist went, and `reload_it` if it changed the list.

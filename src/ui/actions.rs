@@ -30,6 +30,9 @@ fn shift(rows: &mut [Found], from: usize, to: usize) -> Option<(u32, u32)> {
     Some((at, if to > from { other + 1 } else { other }))
 }
 
+/// The most songs that Spotify takes into a playlist at once.
+const MOST_ADDED: usize = 100;
+
 impl Spotify {
     fn selected(&self) -> Option<Found> {
         let listing = self.listing();
@@ -48,6 +51,9 @@ impl Spotify {
         }
         if let Some(Source::AddTo { uri }) = self.screen.trail.last() {
             let uri = uri.clone();
+            if found.uri.is_empty() {
+                return self.new_with(String::new(), uri);
+            }
             if !self.screen.added.contains(&found.uri) {
                 self.screen.added.push(found.uri.clone());
                 self.start(&["add", &found.uri, &uri]);
@@ -118,6 +124,8 @@ impl Spotify {
             Source::Liked
             | Source::Recent
             | Source::TopSongs
+            | Source::TopSongsMonth
+            | Source::TopSongsYear
             | Source::Episodes
             | Source::Podcast { .. }
             | Source::Queue,
@@ -135,7 +143,13 @@ impl Spotify {
             // Sent without their albums, so those are not what plays. Nothing does, of a held list.
             if matches!(
                 listing.source,
-                Some(Source::TopSongs | Source::Recent | Source::Episodes)
+                Some(
+                    Source::TopSongs
+                        | Source::TopSongsMonth
+                        | Source::TopSongsYear
+                        | Source::Recent
+                        | Source::Episodes
+                )
             ) {
                 self.show_picked(&Found {
                     context: Some(String::new()),
@@ -374,6 +388,13 @@ impl Spotify {
     /// Shows the form for a new playlist, for the selected one, or for the one on screen.
     fn edit_playlist(&mut self, new: bool) {
         match self.screen.trail.last() {
+            Some(Source::AddTo { uri }) if new => {
+                let uri = uri.clone();
+                self.new_with(String::new(), uri);
+            }
+            Some(Source::TopSongs | Source::TopSongsMonth | Source::TopSongsYear) if new => {
+                self.save_top();
+            }
             Some(Source::Library) if new => self.edit_form(String::new(), String::new(), None),
             Some(Source::Library) => {
                 if let Some(found) = self.selected().filter(|found| found.kind == "playlist") {
@@ -386,6 +407,23 @@ impl Spotify {
                 self.edit_form(uri, name, self.listing().about.clone());
             }
             _ => {}
+        }
+    }
+
+    /// Shows the form of a playlist of the top songs that are listed, as many as one request adds.
+    pub(super) fn save_top(&mut self) {
+        let Some(span) = self.top_songs_span() else {
+            return;
+        };
+        let listing = self.listing();
+        let uris: Vec<&str> = visible(&listing, &self.screen)
+            .into_iter()
+            .map(|at| listing.rows[at].uri.as_str())
+            .filter(|uri| !uri.is_empty())
+            .take(MOST_ADDED)
+            .collect();
+        if !uris.is_empty() {
+            self.new_with(format!("Top songs · {span}"), uris.join(","));
         }
     }
 
@@ -503,6 +541,28 @@ mod tests {
     }
 
     #[test]
+    fn rex_can_like_shuffle_repeat_and_set_the_volume() {
+        crate::testing::allow();
+        let mut pane = testing::pane();
+        pane.logged_in = true;
+        pane.report.playback = Some(crate::api::Playback {
+            uri: "spotify:track:now".to_owned(),
+            volume: Some(50),
+            ..Default::default()
+        });
+        for name in ["like", "shuffle", "repeat_mode", "volume_up", "volume_down"] {
+            assert!(
+                pane.on_method(name, serde_json::Value::Null).is_ok(),
+                "{name}"
+            );
+        }
+        let asked = testing::started();
+        assert!(asked.iter().any(|words| words[0] == "save"), "{asked:?}");
+        pane.report.playback = None;
+        assert!(pane.on_method("like", serde_json::Value::Null).is_err());
+    }
+
+    #[test]
     fn the_menu_saves_a_playlist_as_a_station_and_takes_it_out() {
         crate::testing::allow();
         let mut pane = showing(Source::Library, vec![row("playlist", "p")]);
@@ -514,6 +574,8 @@ mod tests {
         choose(&mut pane, &found, "Save as a station");
         assert!(crate::stations::known(&found.uri));
         choose(&mut pane, &found, "Remove from stations");
+        assert!(crate::stations::known(&found.uri));
+        pane.choose_saying("Remove from stations: choose again to confirm");
         assert!(!crate::stations::known(&found.uri));
         crate::stations::add("Mix", "spotify:playlist:m").unwrap_or_default();
         let mix = Found {
@@ -523,6 +585,7 @@ mod tests {
         };
         let mut pane = showing(Source::Stations, vec![mix.clone()]);
         choose(&mut pane, &mix, "Remove from stations");
+        pane.choose_saying("Remove from stations: choose again to confirm");
         assert!(!crate::stations::known(&mix.uri));
     }
 

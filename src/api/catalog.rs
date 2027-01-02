@@ -31,8 +31,10 @@ pub(crate) enum Source {
     SavedAlbums,
     FollowedArtists,
     Recent,
+    /// Of the last six months, as are the top artists; the ones named for another span are not.
     TopSongs,
-    /// Of the last six months; the two below are of other spans.
+    TopSongsMonth,
+    TopSongsYear,
     TopArtists,
     TopMonth,
     TopYear,
@@ -79,12 +81,20 @@ pub(crate) enum Source {
         uri: String,
         name: String,
     },
+    /// The compilations and others' albums that an artist is on.
+    AppearsOn {
+        uri: String,
+        name: String,
+    },
     /// Their albums and singles.
     Artist {
         uri: String,
         name: String,
     },
 }
+
+/// The row that makes a playlist, atop those to add a song to.
+pub(crate) const NEW_PLAYLIST: &str = "New playlist…";
 
 /// Which type of search result to ask for.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,6 +183,9 @@ pub(crate) struct Found {
     /// The day that it was saved or added to the list, such as `2024-05-01`.
     #[serde(default)]
     pub(crate) added: String,
+    /// The day that an episode came out.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) released: String,
 }
 
 /// The rows above the playlists.
@@ -307,6 +320,11 @@ fn row(item: &Value) -> Option<Found> {
             &item["images"]
         }),
         added: String::new(),
+        released: if kind == "episode" {
+            text(&item["release_date"])
+        } else {
+            String::new()
+        },
     })
 }
 
@@ -863,16 +881,24 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             let path = format!("me/player/recently-played?limit={LIBRARY_PAGE}{before}");
             Ok(recent_page(&get(path)?))
         }
-        Source::TopSongs => paged("me/top/tracks", None),
-        Source::TopArtists | Source::TopMonth | Source::TopYear => {
+        Source::TopSongs
+        | Source::TopSongsMonth
+        | Source::TopSongsYear
+        | Source::TopArtists
+        | Source::TopMonth
+        | Source::TopYear => {
+            let of = match source {
+                Source::TopArtists | Source::TopMonth | Source::TopYear => "artists",
+                _ => "tracks",
+            };
             // Spotify's usual span is six months.
             let range = match source {
-                Source::TopMonth => "&time_range=short_term",
-                Source::TopYear => "&time_range=long_term",
+                Source::TopMonth | Source::TopSongsMonth => "&time_range=short_term",
+                Source::TopYear | Source::TopSongsYear => "&time_range=long_term",
                 _ => "",
             };
             let body = get(format!(
-                "me/top/artists?limit={LIBRARY_PAGE}&offset={offset}{range}"
+                "me/top/{of}?limit={LIBRARY_PAGE}&offset={offset}{range}"
             ))?;
             Ok(library_page(&body, None, offset, LIBRARY_PAGE))
         }
@@ -894,7 +920,18 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             play_within(&mut page.rows, uri);
             Ok(page)
         }
-        Source::AddTo { .. } => paged("me/playlists", None),
+        Source::AddTo { .. } => {
+            let mut page = paged("me/playlists", None)?;
+            // A row of its own, which names nothing of Spotify's.
+            if offset == 0 {
+                let new = Found {
+                    name: NEW_PLAYLIST.to_owned(),
+                    ..Found::default()
+                };
+                page.rows.insert(0, new);
+            }
+            Ok(page)
+        }
         Source::Liked => paged("me/tracks", Some("track")),
         Source::Playlist { uri, .. } => {
             let mut page = paged(&format!("playlists/{}/items", id(uri)), Some("item"))?;
@@ -914,6 +951,14 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             page.about = (offset == 0).then(|| about(source)).flatten();
             Ok(page)
         }
+        Source::AppearsOn { uri, .. } => {
+            let path = format!("artists/{}/albums", id(uri));
+            let query = format!(
+                "include_groups=appears_on,compilation&limit={ARTIST_PAGE}&offset={offset}"
+            );
+            let body = get(format!("{path}?{query}"))?;
+            Ok(library_page(&body, None, offset, ARTIST_PAGE))
+        }
         Source::Artist { uri, name } => {
             let path = format!("artists/{}/albums", id(uri));
             let query = format!("include_groups=album,single&limit={ARTIST_PAGE}&offset={offset}");
@@ -929,7 +974,16 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
                     album: "About ›".to_owned(),
                     ..Found::default()
                 };
+                let appears = Found {
+                    name: "Appears on ›".to_owned(),
+                    opens: Some(Source::AppearsOn {
+                        uri: uri.clone(),
+                        name: name.clone(),
+                    }),
+                    ..Found::default()
+                };
                 page.rows.insert(0, artist);
+                page.rows.insert(1, appears);
                 page.about = about(source);
             }
             Ok(page)
@@ -1129,7 +1183,22 @@ mod tests {
         let uri = || "spotify:x:i".to_owned();
         let lists = [
             (Source::SavedAlbums, "/me/albums?limit=50&offset=5"),
+            (
+                Source::AppearsOn {
+                    uri: "spotify:artist:a".to_owned(),
+                    name: "A".to_owned(),
+                },
+                "/artists/a/albums?include_groups=appears_on,compilation&limit=10&offset=5",
+            ),
             (Source::TopSongs, "/me/top/tracks?limit=50&offset=5"),
+            (
+                Source::TopSongsMonth,
+                "/me/top/tracks?limit=50&offset=5&time_range=short_term",
+            ),
+            (
+                Source::TopSongsYear,
+                "/me/top/tracks?limit=50&offset=5&time_range=long_term",
+            ),
             (Source::TopArtists, "/me/top/artists?limit=50&offset=5"),
             (Source::Episodes, "/me/episodes?limit=50&offset=5"),
             (Source::Podcasts, "/me/shows?limit=50&offset=5"),

@@ -59,8 +59,9 @@ pub(super) struct Head<'a> {
 /// row is here.
 pub(super) fn amount(listing: &Listing) -> String {
     if matches!(listing.source, Some(Source::Artist { .. })) {
-        // The artist's own row is no release of theirs.
-        let releases = listing.rows.iter().filter(|row| row.kind != "artist");
+        // The artist's own row is no release of theirs, nor is the way to what they appear on.
+        let releases = listing.rows.iter();
+        let releases = releases.filter(|row| !matches!(row.kind.as_str(), "" | "artist"));
         let count = releases.count();
         let more = if listing.next.is_some() { "+" } else { "" };
         let s = if count == 1 { "" } else { "s" };

@@ -52,6 +52,8 @@ const KEYS: &[(&str, &str)] = &[
     ("click ♪", "mute, or back to the volume before"),
     ("click end time", "show the time left, or the length"),
     ("click ? ⚙", "help, settings: top right"),
+    ("right click", "actions for what is under it"),
+    ("double click", "play a row, outside the classic layout"),
     ("", "List"),
     ("enter  esc", "open or play, go back"),
     ("<  >", "back, forward through screens; anywhere"),
@@ -66,8 +68,11 @@ const KEYS: &[(&str, &str)] = &[
     ("a  t", "album, first artist of the row"),
     ("P", "pin or unpin a playlist in your library"),
     ("down  x", "recent searches: choose one, forget it"),
+    ("delete", "in the box under the search box, forget one"),
+    ("q  h  d", "in a wide pane: a drawer, again to shut it"),
     ("o  y", "open in Spotify, copy the link"),
     ("s  S", "sort, reverse"),
+    ("O", "sort and view menu of a playlist"),
     ("v", "filter: enter keeps it, esc clears it"),
     ("' letter", "jump to the next row that starts with it"),
     ("left  right", "type of search result, or of your library"),
@@ -121,7 +126,7 @@ fn card(title: &str, keys: &[(&str, &str)], wide: u16) -> Vec<Row> {
         Style::plain().fg(accent())
     };
     let room = usize::from(wide.saturating_sub(4)).max(1);
-    let heading = Style::plain().fg(set.accent()).bold();
+    let heading = Style::plain().fg(accent()).bold();
     let mut rows = vec![Row::new(), Row::new(), Row::new()];
     rows[1].push((2, truncate(title, room), on_card(heading)));
     for &(key, about) in keys {
@@ -230,9 +235,9 @@ impl Spotify {
         let page = isize::try_from(Self::help_rows(self.body().1)).unwrap_or(1);
         let step = isize::try_from(STEP).unwrap_or(1);
         match event.key.as_str() {
-            "?" | "Esc" => self.screen.help = false,
-            "Up" => self.scroll_help(-step),
-            "Down" => self.scroll_help(step),
+            "?" | "Esc" | "Backspace" => self.screen.help = false,
+            "Up" | "k" => self.scroll_help(-step),
+            "Down" | "j" => self.scroll_help(step),
             "Pageup" => self.scroll_help(-page),
             "Pagedown" => self.scroll_help(page),
             _ => {}

@@ -43,14 +43,24 @@ pub(super) fn forget() {
 /// The accent color to draw in.
 pub(super) fn accent(settings: &Settings) -> String {
     if !settings.accent_from_cover {
-        return settings.accent();
+        return chosen(settings);
     }
     let background = settings.palette().background.unwrap_or(DARK);
     let tint = TINT.with_borrow_mut(|tint| {
         let read = || color_of(&Cover::load().rgb()).map(|color| readable(color, background));
         tint.get_or_insert_with(|| Read(read())).0.clone()
     });
-    tint.unwrap_or_else(|| settings.accent())
+    tint.unwrap_or_else(|| chosen(settings))
+}
+
+/// The theme's accent, or the user's own, shifted where it can't be read on the theme's
+/// background. A theme without one shows on the terminal's, which isn't known.
+fn chosen(settings: &Settings) -> String {
+    let background = settings.palette().background;
+    background.filter(|_| settings.chose_accent()).map_or_else(
+        || settings.accent(),
+        |background| readable(channels(&settings.accent()), background),
+    )
 }
 
 fn channels(color: &str) -> [u8; 3] {
@@ -380,6 +390,19 @@ mod tests {
         let cover = serde_json::json!({ "url": "url", "pixels": pixels });
         assert!(store::save("cover.json", &cover).is_ok());
         forget();
+    }
+
+    #[test]
+    fn a_chosen_color_stays_readable_on_a_light_theme() {
+        let mut settings = Settings::default();
+        settings.set_theme(Theme::Paper);
+        settings.set_accent("#ffffff");
+        let background = settings.palette().background.unwrap_or(DARK);
+        let shown = accent(&settings);
+        assert!(contrast(lightness(&shown), lightness(background)) >= CONTRAST);
+        settings.set_theme(Theme::Spotify);
+        settings.set_accent("#ffffff");
+        assert_eq!(accent(&settings), "#ffffff");
     }
 
     #[test]
