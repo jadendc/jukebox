@@ -6,7 +6,8 @@
     python scripts/replay.py --program path/to/rexkit-jukebox --runs 100
 
 It works in a folder of its own, made of made-up songs, and needs neither Rex nor an account.
-Nothing is sent anywhere: work for the background is handed back to Rex, which isn't there.
+Nothing is sent anywhere: no work for the background is started. Build the program from this
+version or later, as an older one starts it on Linux and macOS.
 """
 
 import argparse
@@ -37,6 +38,7 @@ class Pane:
         os.makedirs(self.folder)
         self.env = {**os.environ, "APPDATA": self.home, "XDG_CONFIG_HOME": self.home}
         self.env.pop("JUKEBOX_LOG", None)
+        self.env["JUKEBOX_NO_BACKGROUND"] = "1"
         self.state = None
         # Not real ones: with `starts`, nothing here asks Spotify.
         self.write("tokens.json", {"client_id": "x", "access_token": "x", "refresh_token": "x",
