@@ -134,6 +134,35 @@ impl Cover {
         draw_pixels(frame, x, y, &shrunk(&rgb, usize::from(columns)));
     }
 
+    /// As `draw_sized`, with `says` written on the picture. `false`, having drawn nothing, where
+    /// there is no picture to write it on.
+    pub(crate) fn draw_titled(
+        &self,
+        frame: &mut Frame,
+        (x, y, columns): (u16, u16, u16),
+        says: &str,
+        shows_pictures: bool,
+    ) -> bool {
+        let rgb = self.rgb();
+        let rows = columns / 2;
+        let shows = shows_pictures && self.png && pictures() && y + rows <= frame.height;
+        if !shows || rgb.len() != BYTES || columns == 0 {
+            return false;
+        }
+        let from = store::path(&format!("{}.png", name((self.photo, self.top))));
+        let Some(path) = crate::art::titled(&from, &self.url, says, rows) else {
+            return false;
+        };
+        let marker = format!(
+            "{MARKER} {rows} {columns} {rows} {}t{rows} {}",
+            key(&self.url),
+            path.display()
+        );
+        frame.print(x, y, vec![Span::raw(marker)]);
+        draw_pixels(frame, x, y, &shrunk(&rgb, usize::from(columns)));
+        true
+    }
+
     /// Draws the cover `TINY` cells wide, always with characters.
     pub(crate) fn draw_tiny(&self, frame: &mut Frame, x: u16, y: u16) {
         self.draw_sized(frame, x, y, TINY, false);

@@ -1,5 +1,45 @@
 # Changelog
 
+## Unreleased
+
+## 0.3.2 - 2027-01-01
+
+### Changed
+
+- The shuffle button on a page only turns shuffle on or off, and play then starts in that order.
+- Playing a playlist, album or Liked Songs leaves you on its page.
+- Shuffle stays on when another song or list is started.
+- Scrolling runs the program far less often, and 1000 small covers are kept, not 200, so a long
+  list no longer gets the same ones again and again.
+- The amber theme paints the pane and has the bottom bar, as the others do. "Terminal colors" keeps
+  your terminal's own.
+- Playlists and Liked Songs no longer have a column for the year a song came out.
+- The queue under the player numbers what is coming, marks what plays, says which list comes next
+  and rules off the names of its columns.
+- The library's filters and the button back are round, as in the app. The sidebar no longer has one
+  for artists.
+- Liked Songs has a header with its cover, buttons to play and shuffle, a search box and an order
+  menu, as a playlist does.
+- Ten more themes: Midnight (pure black), Catppuccin Mocha, Tokyo Night, Rosé Pine, Everforest, deep ocean, synthwave, vinyl, matrix and a light sakura one.
+- "About the artist" is written on the artist's photo in the card beside the view.
+- Pictures in the card beside the view are cut off as they scroll out of it, as in the app, and no
+  longer turn into blocks.
+- The search box keeps its shape while words are typed in it.
+- A click on `All`, `Songs` and the other tabs of a search shows that type.
+- A click on a line of timed lyrics, over the view or on the card beside it, goes to where it is
+  sung. The card's two icons still open the lyrics.
+- Typing in the search box keeps what shows and lists what is found under the box. `Enter` or
+  `View all results` goes on to the search screen.
+- A playlist's header has a search box and a `Custom order` menu, as in the app: sort by title,
+  artist, album, date added or duration, and view it as a list or compact.
+- In a wide pane the queue, Recently played and the devices open right of the view, as in the app.
+  Clicking the device that plays shows its playing quality, which only Soloist tells.
+- Songs in playlists, Liked Songs and the Now page are numbered beside their covers, and say how
+  long ago they were added.
+- **Recent searches** drop from the search box over what shows, as in Spotify, and list what you picked from searches: the song, album, artist or playlist with its cover, each with a button to forget it. The words that were kept before are dropped.
+- The top bar of a tall pane has a row of space over it.
+- The back and forward arrows at the top have no circle around them.
+
 ## 0.3.1 - 2027-01-01
 
 ### New

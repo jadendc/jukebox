@@ -305,7 +305,7 @@ impl Spotify {
         vec![
             heading("Appearance"),
             row(Key::Layout, "Layout", now.layout.name(), &["Classic is one column, as before."]),
-            row(Key::Theme, "Theme", now.theme().name(), &["All but amber paint the whole pane."]),
+            row(Key::Theme, "Theme", now.theme().name(), &["Each paints the whole pane."]),
             row(Key::Accent, "Accent color", color, &[]),
             row(Key::Custom, "Custom color", custom.as_str(), &["Type six hex digits."]),
             row(Key::FromCover, "Color from cover", switch(now.accent_from_cover), &["The accent color follows what plays."]),
@@ -1068,7 +1068,10 @@ mod tests {
     #[test]
     fn counts_the_searches_that_are_on_disk_while_they_are_off() {
         let pane = pane();
-        recent::keep("abc");
+        recent::keep(&crate::api::Found {
+            uri: "spotify:album:abc".to_owned(),
+            ..Default::default()
+        });
         assert!(settings::update(|now| now.recent_off = true).is_ok());
         let rows = pane.rows_of(Section::More);
         let row = rows.iter().find(|row| row.label == "Clear searches");

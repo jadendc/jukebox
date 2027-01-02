@@ -12,7 +12,7 @@ use super::{
     accent,
     chrome::{accent_fill, clicked, quiet_fill},
     columns, line,
-    list::TEXT_X,
+    list::{counted, NUMBER, TEXT_X},
     scrollbar, table, Spotify, View,
 };
 use crate::{
@@ -89,6 +89,8 @@ pub(super) struct Section {
     rows: (u16, u16),
     /// The columns, where songs have them.
     plan: Option<table::Plan>,
+    /// The columns that songs move right by for their numbers.
+    indent: u16,
 }
 
 impl Section {
@@ -99,6 +101,20 @@ impl Section {
             format!("Earlier in {}", self.name)
         } else {
             "Queue".to_owned()
+        }
+    }
+
+    /// What goes in front of the song at `at`: its turn among those that are coming, and a note
+    /// for the one that plays. Those before have none.
+    fn number(&self, at: usize) -> String {
+        let coming = |item: &Item| matches!(item, Item::Song(Place::Next | Place::Beyond, _));
+        match &self.items[at] {
+            Item::Song(Place::Now, _) => "♪".to_owned(),
+            item if coming(item) => {
+                let so_far = self.items[..=at].iter().filter(|item| coming(item));
+                so_far.count().to_string()
+            }
+            _ => String::new(),
         }
     }
 
@@ -340,14 +356,18 @@ impl Spotify {
             arrange(&mut items, self.screen.earlier, roomy_rows);
         }
         let head = roomy_rows && width >= columns::NARROW;
-        let below = top + 1 + u16::from(head);
-        let lines = lines - u16::from(head);
+        // Their names, and a rule that parts them from the songs.
+        let named = 2 * u16::from(head);
+        let below = top + 1 + named;
+        let lines = lines - named;
         // As many songs with covers as the fewest without.
         let roomy = width >= COVERS_FROM_WIDTH && lines >= FEWEST * thumbs::ROWS;
         let now = crate::settings::get();
         let two = roomy && !now.one_line() && !now.low_power;
+        let paneled = super::surface::canvas(&now).is_some();
+        let indent = if paneled && two { NUMBER } else { 0 };
         let plan = modern.then(|| {
-            let room = width.saturating_sub(if two { TEXT_X } else { 3 } + 1);
+            let room = width.saturating_sub(if two { TEXT_X } else { 3 } + indent + 1);
             let songs = items.iter().filter_map(|item| match item {
                 Item::Song(_, found) => Some(&**found),
                 _ => None,
@@ -368,6 +388,7 @@ impl Spotify {
             away: false,
             rows: (below, lines),
             plan,
+            indent,
         };
         let songs: Vec<usize> = (0..section.items.len())
             .filter(|&at| matches!(section.items[at], Item::Song(..)))
@@ -589,7 +610,8 @@ impl Spotify {
     fn draw_section(&self, frame: &mut Frame, section: &Section) {
         let accent = Style::plain().fg(accent());
         let dim = Style::plain().dim();
-        line(frame, 3, section.top, &section.heading(), accent.clone());
+        let title = Style::plain().bold();
+        line(frame, 3, section.top, &section.heading(), title);
         if let Some((x, label, ())) = section.jump(frame.width) {
             frame.print_styled(x, section.top, label, quiet_fill());
         }
@@ -597,11 +619,16 @@ impl Spotify {
             frame.print_styled(x, section.top, label, accent.clone());
         }
         let thumbs = section.two.then(|| self.thumbs());
-        let x = if section.two { TEXT_X } else { 3 };
+        let x = if section.two { TEXT_X } else { 3 } + section.indent;
         if let (true, Some(plan)) = (section.head(), &section.plan) {
+            if section.indent > 0 {
+                frame.print_styled(5, section.top + 1, "#", dim.clone());
+            }
             for (at, name, _) in table::heads(plan, x) {
                 frame.print_styled(at, section.top + 1, name, dim.clone());
             }
+            let rule = "─".repeat(usize::from(frame.width.saturating_sub(4)));
+            frame.print_styled(3, section.top + 2, rule, dim.clone());
         }
         let (all, page) = (section.items.len(), section.shown.len());
         let total = (section.furthest + page).min(all);
@@ -637,7 +664,16 @@ impl Spotify {
                     let says = format!("{mark} Earlier{of} · {songs} song{s}");
                     Err((says, accent.clone()))
                 }
-                Item::Heading(says) => Err(((*says).to_owned(), bold.clone())),
+                Item::Heading(says) => {
+                    // As the app says it, where the list has a name.
+                    let named = *says == "Next up" && !section.name.is_empty();
+                    let says = if named {
+                        format!("Next from: {}", section.name)
+                    } else {
+                        (*says).to_owned()
+                    };
+                    Err((says, bold.clone()))
+                }
                 Item::Gap => continue,
             };
             let (place, found) = match marker {
@@ -649,7 +685,10 @@ impl Spotify {
             };
             let style = match place {
                 Place::Now => {
-                    frame.print_styled(1, y, "▸", accent.clone());
+                    // Where songs are numbered, it is marked in the numbers' place.
+                    if section.indent == 0 {
+                        frame.print_styled(1, y, "▸", accent.clone());
+                    }
                     Some(accent.clone())
                 }
                 Place::Next => None,
@@ -660,8 +699,29 @@ impl Spotify {
                 if let Some(plan) = &section.plan {
                     let room = usize::from(frame.width.saturating_sub(TEXT_X + 1));
                     let who = truncate(&table::who(found), plan[0].2.min(room));
-                    let lines = (table::text(plan, found), who);
-                    Self::draw_covered(frame, y, found, covers, lines, (style, None));
+                    if section.indent > 0 {
+                        // The number that is in front of its name has a column of its own here.
+                        let mut found = (**found).clone();
+                        let plain = self.unnumbered(&found).name;
+                        let number = found.name.strip_suffix(plain.as_str());
+                        let number = number.and_then(|front| front.strip_suffix(". "));
+                        if number.is_some() {
+                            found.name = plain;
+                        }
+                        let number = section.number(at);
+                        let lines = (table::text(plan, &found), who);
+                        let ink = if place == Place::Now {
+                            accent.clone()
+                        } else {
+                            dim.clone()
+                        };
+                        counted(frame, y, (number, ink), |part| {
+                            Self::draw_covered(part, y, &found, covers, lines, (style, None));
+                        });
+                    } else {
+                        let lines = (table::text(plan, found), who);
+                        Self::draw_covered(frame, y, found, covers, lines, (style, None));
+                    }
                 } else {
                     Self::draw_song(frame, y, found, covers, style, None);
                 }
@@ -672,16 +732,17 @@ impl Spotify {
                 );
                 line(frame, 3, y, &text, style.unwrap_or_default());
             }
+            let art = section.two.then_some(3 + section.indent);
             let selected = self.screen.click.as_ref();
             if selected.is_some_and(|(song, _)| *song == clicked_song(at, found)) {
                 let fill = accent_fill();
                 for y in y..y + section.height(at) {
-                    table::bar(frame, y, &fill, true, section.two, end);
+                    table::bar(frame, y, &fill, true, art, end);
                 }
             } else if section.plan.is_some() && place == Place::Now {
                 let fill = quiet_fill().fg(crate::ui::accent());
                 for y in y..y + section.height(at) {
-                    table::bar(frame, y, &fill, false, section.two, end);
+                    table::bar(frame, y, &fill, false, art, end);
                 }
             }
         }

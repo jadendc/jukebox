@@ -6,7 +6,12 @@ local function show_cover(block, frame, path, key, at)
     block.cache.covers[path] = key
     -- Each cover is written to the same file, so forget the last one's and look again now.
     local kept = block.cache.rexkit_images and block.cache.rexkit_images[path]
-    if kept then kept.lines, kept.width, kept.key, kept.error = nil, nil, nil, nil end
+    -- One that is cut as it scrolls shows the last cut meanwhile, rather than its characters.
+    if kept and path:find("cut%-[%a]+%.png$") then
+      kept.width, kept.key, kept.error = nil, nil, nil
+    elseif kept then
+      kept.lines, kept.width, kept.key, kept.error = nil, nil, nil, nil
+    end
   end
   -- A smaller picture in a small pane, not a cut one.
   at.width = math.min(at.width, frame.width - at.x + 1)

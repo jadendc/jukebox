@@ -1,5 +1,23 @@
 local exchange
 
+-- A turn of the wheel comes as many events, and each run of the program costs a process. So those
+-- that come close together are sent to one run.
+local function scrolled(block, event)
+  local turns = block.cache.wheel or {}
+  block.cache.wheel = turns
+  turns[#turns + 1] = rex.json.encode({ op = "mouse", event = event })
+  if #turns > 1 then return end
+  block:after(0.03, function(self)
+    local all = self.cache.wheel or {}
+    self.cache.wheel = nil
+    local last = table.remove(all)
+    if last then
+      exchange(self, rex.json.decode(last), all)
+      self:redraw()
+    end
+  end)
+end
+
 -- Whether there may be something new: the time the last frame asked for has come, or a
 -- background process has changed a file since it was made.
 local function fresh(block)

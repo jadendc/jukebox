@@ -219,7 +219,10 @@ fn a_click_on_the_panel_does_what_it_names() {
         click(&mut pane, at);
         pane
     };
-    assert!(on("words three").screen.lyrics_open);
+    // A line goes to where it is sung, and leaves the view as it was.
+    assert!(!on("words three").screen.lyrics_open);
+    let asked = sent().join("\n");
+    assert!(asked.contains("seek "), "{asked}");
     on(" follow ");
     assert_eq!(sent().last(), Some(&format!("save {ARTIST}")));
     assert_eq!(on("Ann sings.").page_uri(), ARTIST);

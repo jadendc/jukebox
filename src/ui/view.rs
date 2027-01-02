@@ -21,6 +21,7 @@ pub(super) enum Sort {
     Year,
     /// The day that it was added.
     Added,
+    Album,
     /// The library only: what was played last first.
     Recent,
 }
@@ -30,7 +31,7 @@ impl Sort {
         match self {
             Self::List => Self::Title,
             Self::Title => Self::By,
-            Self::By => Self::Time,
+            Self::By | Self::Album => Self::Time,
             Self::Time => Self::Year,
             Self::Year => Self::Added,
             Self::Added | Self::Recent => Self::List,
@@ -43,7 +44,7 @@ impl Sort {
             Self::List => Self::Title,
             Self::Title => Self::By,
             Self::By => Self::Recent,
-            Self::Time | Self::Year | Self::Added | Self::Recent => Self::List,
+            Self::Time | Self::Year | Self::Added | Self::Album | Self::Recent => Self::List,
         }
     }
 
@@ -58,6 +59,7 @@ impl Sort {
             Self::Time => "time",
             Self::Year => "year",
             Self::Added => "added",
+            Self::Album => "album",
         }
     }
 }
@@ -115,6 +117,7 @@ pub(super) fn visible(listing: &Listing, screen: &Screen) -> Vec<usize> {
         Sort::List => {}
         Sort::Title => rest.sort_by_cached_key(|&at| rows[at].name.to_lowercase()),
         Sort::By => rest.sort_by_cached_key(|&at| rows[at].by.to_lowercase()),
+        Sort::Album => rest.sort_by_cached_key(|&at| rows[at].album.to_lowercase()),
         Sort::Time => rest.sort_by_key(|&at| rows[at].duration_ms),
         Sort::Year => rest.sort_by_key(|&at| rows[at].year),
         Sort::Added => rest.sort_by(|&a, &b| rows[a].added.cmp(&rows[b].added)),
@@ -165,6 +168,16 @@ impl Spotify {
                     self.screen.sort = self.screen.sort.next_in_library();
                 } else {
                     self.screen.sort = self.screen.sort.next();
+                    // A playlist doesn't say when its songs came out.
+                    let listing = self.listing();
+                    if self.screen.sort == Sort::Year
+                        && matches!(
+                            listing.source,
+                            Some(Source::Playlist { .. } | Source::Liked)
+                        )
+                    {
+                        self.screen.sort = self.screen.sort.next();
+                    }
                     // Only where some row says when it was added.
                     let rows = &self.listing().rows;
                     if self.screen.sort == Sort::Added
@@ -310,12 +323,7 @@ mod tests {
     #[test]
     fn sorts_by_each_column_and_back() {
         let mut pane = opened(Source::Liked, songs(), None);
-        for (head, order) in [
-            ("Title ↑", "abC"),
-            ("Artist ↑", "Cab"),
-            ("↑Time", "Cba"),
-            ("Year ↑", "baC"),
-        ] {
+        for (head, order) in [("Title ↑", "abC"), ("Artist ↑", "Cab"), ("↑Time", "Cba")] {
             press(&mut pane, &["s"]);
             assert_eq!(names(&pane), order);
             assert!(testing::screen(&pane).contains(head), "{head}");

@@ -28,8 +28,9 @@ use std::{
 /// Covers got at the same time. A screen has about a dozen, and each is small. Tests fake the
 /// network and the folder per thread, so there all is done on the caller's.
 pub(crate) const AT_ONCE: usize = if cfg!(test) { 1 } else { 4 };
-/// The most kept, far more than any pane shows at once.
-const KEPT: usize = 200;
+/// The most kept, some 80 MB. A long list such as Liked Songs has hundreds of covers, and with
+/// fewer, scrolling through it would get and write them over and over.
+const KEPT: usize = 1000;
 pub(crate) const COLUMNS: u16 = 4;
 pub(crate) const ROWS: u16 = 2;
 /// Pixels along a side: one for each column, and two for each row.

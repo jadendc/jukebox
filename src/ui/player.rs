@@ -23,6 +23,7 @@ use super::{
         accent_fill, clicked, credits_on_tabs, draw_transport, print_to, progress_spans,
         quiet_fill, transport,
     },
+    drawer::Drawer,
     line,
     menu::after,
     now::{modern, Spread},
@@ -570,7 +571,7 @@ impl Spotify {
             "Down" | "-" => self.change_volume(-volume::step()),
             "s" => self.toggle_shuffle(),
             "x" => self.change_repeat(),
-            "d" => self.open_anew(Source::Devices),
+            "d" if !self.toggle_drawer(Drawer::Devices) => self.open_anew(Source::Devices),
             "r" => {
                 self.retry_playing();
                 // It may have been installed since the last look.
@@ -601,8 +602,8 @@ impl Spotify {
                 self.screen.trail.clear();
                 self.add_to_playlist(uri.unwrap_or_default());
             }
-            "q" => self.open_anew(Source::Queue),
-            "h" => self.open_anew(Source::Recent),
+            "q" if !self.toggle_drawer(Drawer::Queue) => self.open_anew(Source::Queue),
+            "h" if !self.toggle_drawer(Drawer::Recent) => self.open_anew(Source::Recent),
             "a" => self.open_album(),
             "t" => self.open_artist(),
             "l" => self.toggle_overlay(),
@@ -724,14 +725,27 @@ impl Spotify {
         self.change(&["seek", &to.to_string()], |now| now.progress_ms = to);
     }
 
-    fn toggle_shuffle(&mut self) {
+    /// Whether shuffle is on, or will be for what is put on next.
+    pub(super) fn shuffle_on(&self) -> bool {
+        let read = self.report.playback.as_ref().or(self.report.last.as_ref());
+        self.report
+            .shuffle
+            .unwrap_or_else(|| read.is_some_and(|now| now.shuffle))
+    }
+
+    pub(super) fn toggle_shuffle(&mut self) {
         if self.disallowed("toggling_shuffle") {
             return;
         }
-        if let Some(on) = self.report.playback.as_ref().map(|now| !now.shuffle) {
+        let on = !self.shuffle_on();
+        if self.report.playback.is_some() {
             self.change(&["shuffle", &on.to_string()], |now| now.shuffle = on);
-            self.say(if on { "Shuffle on." } else { "Shuffle off." });
+        } else {
+            // Spotify takes no change with nothing on, so this waits for the next start.
+            self.report.shuffle = Some(on);
+            Report::update(|report| report.shuffle = Some(on));
         }
+        self.say(if on { "Shuffle on." } else { "Shuffle off." });
     }
 
     fn change_repeat(&mut self) {

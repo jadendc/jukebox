@@ -29,7 +29,16 @@ const INIT: [(&str, &str); 1] = [(
 )];
 
 /// The same for `block.lua`.
-const BLOCK: [(&str, &str); 12] = [
+const BLOCK: [(&str, &str); 14] = [
+    // The turns of the wheel that wait go before the last of them.
+    (
+        "  if before then lines[#lines + 1] = before end\n",
+        "  for _, line in ipairs(type(before) == \"table\" and before or { before }) do lines[#lines + 1] = line end\n",
+    ),
+    (
+        "      if event then exchange(block, { op = \"mouse\", event = event }) end\n",
+        "      if event and ev.kind == \"wheel\" then\n        scrolled(block, event)\n      elseif event then\n        exchange(block, { op = \"mouse\", event = event })\n      end\n",
+    ),
     // What the background processes write shows at the next tick, up to a second later. So after
     // an event that started one, look a few times sooner: as ticks, which also ask for what the
     // answer brings, such as covers. A poll is only sent when it is due, so no request is added.

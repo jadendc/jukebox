@@ -261,7 +261,7 @@ fn earlier_songs_fold_into_a_line_that_a_click_opens() {
         let next = if shuffle {
             "Up next · shuffled"
         } else {
-            "Next up"
+            "Next from: Mix"
         };
         assert!(find(&pane, next).is_some(), "{next}");
         assert!(find(&pane, "Song 19").is_none());
@@ -304,4 +304,29 @@ fn up_next_has_a_scrollbar_and_a_bar_under_what_plays() {
     assert!(find(&pane, "Song 39").is_some() && find(&pane, "Song 20  ").is_none());
     pane.on_mouse(testing::mouse(MouseKind::Drag, 90, top));
     assert!(find(&pane, "▸ Earlier").is_some());
+}
+
+#[test]
+fn says_how_long_ago_a_song_was_added() {
+    // Noon of the first of 2027.
+    let now = 1_798_804_800_000;
+    let says = |added| super::ago(added, now);
+    assert_eq!(says("2027-01-01"), "Today");
+    assert_eq!(says("2026-12-31"), "1 day ago");
+    assert_eq!(says("2026-12-28"), "4 days ago");
+    assert_eq!(says("2026-12-11"), "3 weeks ago");
+    assert_eq!(says("2025-11-24"), "Nov 24, 2025");
+    assert_eq!(says("soon"), "soon");
+    assert_eq!(says("2025-13-01"), "2025-13-01");
+}
+
+#[test]
+fn what_is_coming_is_numbered_and_what_plays_is_marked() {
+    // Where there are panels, songs have a column for their numbers.
+    assert!(crate::settings::update(|set| set.set_theme(crate::theme::Theme::Spotify)).is_ok());
+    let pane = timeline(160, 50, false);
+    let shown: Vec<_> = frame(&pane).ops.iter().map(testing::text_of).collect();
+    for says in ["  ♪", "  1", "  2", "Next from: Mix"] {
+        assert!(shown.iter().any(|one| one == says), "{says} {shown:?}");
+    }
 }

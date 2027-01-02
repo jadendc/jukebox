@@ -187,6 +187,26 @@ impl Spotify {
         }
     }
 
+    /// When the line on row `y` of `area` is sung. `None` off the lines, and for words that have
+    /// no times.
+    pub(super) fn lyric_time(&self, area: Rect, y: u16) -> Option<u64> {
+        let page = self.lyric_page(area)?;
+        let lyrics = self.lyrics();
+        let current = lyrics.current(self.lyrics_ms());
+        let first = page.around(current.unwrap_or(0));
+        let spacing = u16::from(settings::get().lyric_look.spacing());
+        let mut row = words_row(area);
+        let shown = page.blocks.iter().zip(&lyrics.lines).skip(first);
+        for (block, &(at, _)) in shown.take(page.shown(first)) {
+            let rows = u16::try_from(block.len()).unwrap_or(u16::MAX);
+            if (row..row.saturating_add(rows)).contains(&y) {
+                return at;
+            }
+            row = row.saturating_add(rows + spacing);
+        }
+        None
+    }
+
     pub(super) fn draw_overlay(&self, frame: &mut Frame, area: Rect) {
         let look = settings::get().lyric_look.clone();
         let panel = look.background();
@@ -432,6 +452,38 @@ mod tests {
 
     fn same(one: &Style, other: &Style) -> bool {
         format!("{one:?}") == format!("{other:?}")
+    }
+
+    #[test]
+    fn a_click_on_a_line_goes_to_where_it_is_sung() {
+        assert!(lyrics::set_enabled(true).is_ok());
+        playing("spotify:track:1");
+        words(
+            "spotify:track:1",
+            &[(Some(0), "First line"), (Some(42_000), "Second line")],
+            None,
+        );
+        let mut pane = open();
+        look(|look| look.mode = LyricMode::Full);
+        pane.on_resize(80, 24);
+        let Some(area) = pane.areas_for(pane.size).overlay else {
+            panic!("no lyrics");
+        };
+        let mut shown = Frame::new(80, 24);
+        pane.draw_overlay(&mut shown, area);
+        let line = shown
+            .ops
+            .iter()
+            .find(|op| testing::text_of(op) == "Second line");
+        let (x, y) = line.map(|op| (op.x, op.y)).unwrap_or_default();
+        assert!(y > 0, "the line is not shown");
+        while crate::state::Queue::pop().is_some() {}
+        // Between the lines there is nothing to go to.
+        pane.on_mouse(testing::mouse(rexkit_block::MouseKind::Down, x, y + 10));
+        assert_eq!(crate::state::Queue::pop(), None);
+        pane.on_mouse(testing::mouse(rexkit_block::MouseKind::Down, x, y));
+        let asked = crate::state::Queue::pop().unwrap_or_default();
+        assert_eq!(asked, ["seek", "42000"]);
     }
 
     #[test]

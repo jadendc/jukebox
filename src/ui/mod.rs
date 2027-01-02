@@ -12,6 +12,7 @@ mod browse_tests;
 mod chrome;
 mod columns;
 mod deck;
+pub(crate) mod drawer;
 mod edges;
 mod edit;
 mod extras;
@@ -58,10 +59,12 @@ mod settings;
 mod shelf;
 mod sidebar;
 mod start;
+pub(crate) mod suggest;
 mod surface;
 mod table;
 mod tabs;
 mod tint;
+mod toolbar;
 mod topbar;
 mod tour;
 mod travel;
@@ -69,6 +72,7 @@ mod up_next;
 mod view;
 mod volume;
 mod wake;
+pub(crate) use header::LIKED_SONGS;
 #[cfg(test)]
 pub(crate) use wake::LATER;
 
@@ -269,9 +273,18 @@ struct Screen {
     /// How many rows the panel is scrolled down, under its names.
     #[serde(default)]
     panel_top: u16,
+    /// What is open right of the view, in place of what is playing.
+    #[serde(default)]
+    drawer: Option<drawer::Drawer>,
+    /// The menu that sorts a playlist is open.
+    #[serde(default)]
+    sort_menu: bool,
     /// The recent search that is selected.
     #[serde(default)]
     recent_at: usize,
+    /// The box under the search box, where it is open: the chosen row counted from one, or 0.
+    #[serde(default)]
+    dropdown: Option<usize>,
     /// The screens to go back and forward to.
     #[serde(default)]
     history: travel::History,
@@ -504,6 +517,7 @@ impl Spotify {
         let listing;
         let next;
         let home;
+        let recent;
         let side = self.side_thumbs();
         let (list, mut urls) = match self.screen.view {
             View::Home if !self.screen.help && !self.view_hidden() && !self.is_mini(self.size) => {
@@ -513,7 +527,10 @@ impl Spotify {
             View::List if !self.screen.help && !matches!(self.screen.mode, Mode::Edit(_)) => {
                 listing = self.listing();
                 let list = format!("list {}", listing.generation);
-                (list, self.list_thumbs(&listing))
+                recent = self.recent_thumbs();
+                let mut urls = self.list_thumbs(&listing);
+                urls.extend(recent.iter().map(String::as_str));
+                (list, urls)
             }
             View::Player
                 if !self.screen.help && !self.view_hidden() && !self.is_mini(self.size) =>
@@ -526,7 +543,14 @@ impl Spotify {
         };
         // The one in the bar shows whatever is above it.
         urls.extend(self.bar_thumb());
+        let dropped;
+        if self.screen.dropdown.is_some() {
+            dropped = self.recent_thumbs();
+            urls.extend(dropped.iter().map(String::as_str));
+        }
         urls.extend(side.iter().map(String::as_str));
+        let drawn = self.drawer_thumbs();
+        urls.extend(drawn.iter().map(String::as_str));
         if urls.iter().all(|url| url.is_empty()) {
             return;
         }
@@ -691,7 +715,7 @@ impl Spotify {
     }
 
     /// Shows the row that is being played as the song, before Spotify says so.
-    fn show_picked(&mut self, row: &Found) {
+    pub(super) fn show_picked(&mut self, row: &Found) {
         if row.uri.is_empty() {
             return;
         }
@@ -890,6 +914,10 @@ impl Spotify {
             let part = (left + width + 1, areas.panel);
             self.draw_part(frame, part, Self::draw_panel);
         }
+        // Before the cards are painted, which color what shows around the buttons.
+        if self.marks_pictures() && surface::canvas(&crate::settings::get()).is_some() {
+            chrome::round_back(frame);
+        }
         Self::draw_surfaces(frame, &areas);
         if let Some(rect) = areas.overlay {
             self.draw_overlay(frame, rect);
@@ -900,6 +928,7 @@ impl Spotify {
         self.draw_now_bar(frame);
         Self::place_hints(frame, areas.view.1 + areas.top);
         self.draw_popup(frame);
+        self.draw_dropdown(frame);
     }
 
     /// Moves the key hints to row `y`, under the view, where they are wanted.
@@ -1071,6 +1100,7 @@ impl RexBlock for Spotify {
             return;
         }
         self.want_shelves();
+        self.want_suggest();
         match self.screen.view {
             View::Player if !self.view_hidden() => {
                 self.want_app();
@@ -1111,6 +1141,9 @@ impl RexBlock for Spotify {
         }
         if self.popup() {
             return self.tracked(travel::Move::Other, |pane| pane.popup_mouse(&event));
+        }
+        if self.screen.dropdown.is_some() {
+            return self.tracked(travel::Move::Other, |pane| pane.dropdown_mouse(&event));
         }
         if self.edge_mouse(&event) || self.topbar_mouse(&event) {
             return;
@@ -1202,6 +1235,9 @@ impl Spotify {
         if std::mem::take(&mut self.screen.jumping) && listed && !covered {
             return self.jump_letter(event);
         }
+        if self.screen.dropdown.is_some() {
+            return self.dropdown_key(event);
+        }
         // On every screen, those over the view too.
         if self.lyrics_toggle_key(event) {
             return;
@@ -1246,6 +1282,12 @@ impl Spotify {
             return;
         }
         let line = text.replace(['\r', '\n'], " ");
+        if self.screen.dropdown.is_some() {
+            self.screen.input.insert(&line);
+            self.screen.typed_ms = now_ms();
+            self.screen.dropdown = Some(0);
+            return;
+        }
         let search = matches!(self.screen.trail.last(), None | Some(Source::Search { .. }));
         match self.screen.mode {
             Mode::Browse if search => {
