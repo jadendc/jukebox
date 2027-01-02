@@ -748,7 +748,7 @@ impl Spotify {
         self.say(if on { "Shuffle on." } else { "Shuffle off." });
     }
 
-    fn change_repeat(&mut self) {
+    pub(super) fn change_repeat(&mut self) {
         if let Some(state) = self.report.playback.as_ref().and_then(next_repeat) {
             self.change(&["repeat", state], |now| state.clone_into(&mut now.repeat));
             self.say(match state {

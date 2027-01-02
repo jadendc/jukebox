@@ -157,6 +157,7 @@ The screens of the tabs (Now, Search, Library, Queue, History) have the tabs on 
 
 - Liked songs have a `♥` in lists. From 60 columns, lists have column names: a click sorts, the next reverses, the third goes back. From 100 columns, lists that know it show the date added.
 - Albums show their year, song count and total time. A song's page lists more by its artist.
+- `Appears on`, under an artist's name, lists the compilations and other albums that they are on. Podcast episodes show the day they came out, and `About it` in their menu tells what one is about.
 - Your top songs and top artists over 4 weeks, 6 months or a year (`tab`, left, right or a click).
 - New releases of the artists you follow. Spotify has no list of them, so opening it asks each artist: at most 25 artists (about 60 requests) and once a day; the others come first the next time.
 - Search for songs, albums, artists, playlists, podcasts, episodes and audiobooks.
@@ -281,7 +282,7 @@ One background process does both. It ends when sharing is turned off, or after t
 
 Both are off until you turn them on, under settings, Unofficial.
 
-`D` starts Spotify's DJ, as do the DJ row under Liked Songs in the sidebar, the ring button in the tall bottom bar, `rexkit-jukebox dj` and the Rex method `dj`. While it plays on this computer with Soloist, the row, the button, `D` and the method skip to its next set; on another device they ask for the DJ again. Spotify doesn't document this, so it can stop working.
+`D` starts Spotify's DJ, as do the DJ row under Liked Songs in the sidebar, the ring button in the tall bottom bar, `rexkit-jukebox dj` and the Rex method `dj`. The other Rex methods are `toggle`, `next`, `previous`, `device`, `like`, `shuffle`, `repeat`, `volume_up` and `volume_down`, called with `rex block call`. While it plays on this computer with Soloist, the row, the button, `D` and the method skip to its next set; on another device they ask for the DJ again. Spotify doesn't document this, so it can stop working.
 
 Mixes, the daylist and radio can be played but not looked into. Paste the link in the search, then choose **Save as a station** in its actions (`.`), or run `rexkit-jukebox station add NAME LINK`. Saved ones are under **DJ and stations** in the library.
 

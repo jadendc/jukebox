@@ -802,6 +802,7 @@ impl Spotify {
             Some(Source::Devices) => "Devices",
             Some(Source::Stations) => "DJ and stations",
             Some(Source::Recap | Source::RecapOf { .. }) => "Your recap",
+            Some(Source::AppearsOn { .. }) => "Appears on",
             Some(
                 Source::Playlist { name, .. }
                 | Source::Album { name, .. }

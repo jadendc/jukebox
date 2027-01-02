@@ -261,7 +261,11 @@ impl Spotify {
                 (Act::Add, "Add to a playlist", sounds),
                 (Act::Album, "Go to album", !item.album_uri.is_empty()),
                 (Act::Artist, "Go to artist", !item.artist_uri.is_empty()),
-                (Act::Info, "About it", kind == "song" || kind == "artist"),
+                (
+                    Act::Info,
+                    "About it",
+                    matches!(kind, "song" | "artist" | "episode"),
+                ),
                 (Act::Cover, "Show the cover", image),
                 (Act::Open, "Open in Spotify", link),
                 (Act::Copy, "Copy link", link),

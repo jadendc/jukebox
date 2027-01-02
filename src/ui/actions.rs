@@ -542,6 +542,28 @@ mod tests {
     }
 
     #[test]
+    fn rex_can_like_shuffle_repeat_and_set_the_volume() {
+        crate::testing::allow();
+        let mut pane = testing::pane();
+        pane.logged_in = true;
+        pane.report.playback = Some(crate::api::Playback {
+            uri: "spotify:track:now".to_owned(),
+            volume: Some(50),
+            ..Default::default()
+        });
+        for name in ["like", "shuffle", "repeat", "volume_up", "volume_down"] {
+            assert!(
+                pane.on_method(name, serde_json::Value::Null).is_ok(),
+                "{name}"
+            );
+        }
+        let asked = testing::started();
+        assert!(asked.iter().any(|words| words[0] == "save"), "{asked:?}");
+        pane.report.playback = None;
+        assert!(pane.on_method("like", serde_json::Value::Null).is_err());
+    }
+
+    #[test]
     fn the_menu_saves_a_playlist_as_a_station_and_takes_it_out() {
         crate::testing::allow();
         let mut pane = showing(Source::Library, vec![row("playlist", "p")]);

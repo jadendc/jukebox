@@ -81,6 +81,11 @@ pub(crate) enum Source {
         uri: String,
         name: String,
     },
+    /// The compilations and others' albums that an artist is on.
+    AppearsOn {
+        uri: String,
+        name: String,
+    },
     /// Their albums and singles.
     Artist {
         uri: String,
@@ -178,6 +183,9 @@ pub(crate) struct Found {
     /// The day that it was saved or added to the list, such as `2024-05-01`.
     #[serde(default)]
     pub(crate) added: String,
+    /// The day that an episode came out.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) released: String,
 }
 
 /// The rows above the playlists.
@@ -312,6 +320,11 @@ fn row(item: &Value) -> Option<Found> {
             &item["images"]
         }),
         added: String::new(),
+        released: if kind == "episode" {
+            text(&item["release_date"])
+        } else {
+            String::new()
+        },
     })
 }
 
@@ -938,6 +951,14 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             page.about = (offset == 0).then(|| about(source)).flatten();
             Ok(page)
         }
+        Source::AppearsOn { uri, .. } => {
+            let path = format!("artists/{}/albums", id(uri));
+            let query = format!(
+                "include_groups=appears_on,compilation&limit={ARTIST_PAGE}&offset={offset}"
+            );
+            let body = get(format!("{path}?{query}"))?;
+            Ok(library_page(&body, None, offset, ARTIST_PAGE))
+        }
         Source::Artist { uri, name } => {
             let path = format!("artists/{}/albums", id(uri));
             let query = format!("include_groups=album,single&limit={ARTIST_PAGE}&offset={offset}");
@@ -953,7 +974,16 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
                     album: "About ›".to_owned(),
                     ..Found::default()
                 };
+                let appears = Found {
+                    name: "Appears on ›".to_owned(),
+                    opens: Some(Source::AppearsOn {
+                        uri: uri.clone(),
+                        name: name.clone(),
+                    }),
+                    ..Found::default()
+                };
                 page.rows.insert(0, artist);
+                page.rows.insert(1, appears);
                 page.about = about(source);
             }
             Ok(page)
@@ -1153,6 +1183,13 @@ mod tests {
         let uri = || "spotify:x:i".to_owned();
         let lists = [
             (Source::SavedAlbums, "/me/albums?limit=50&offset=5"),
+            (
+                Source::AppearsOn {
+                    uri: "spotify:artist:a".to_owned(),
+                    name: "A".to_owned(),
+                },
+                "/artists/a/albums?include_groups=appears_on,compilation&limit=10&offset=5",
+            ),
             (Source::TopSongs, "/me/top/tracks?limit=50&offset=5"),
             (
                 Source::TopSongsMonth,

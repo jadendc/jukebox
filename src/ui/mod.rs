@@ -1038,6 +1038,11 @@ impl RexBlock for Spotify {
                 method("previous", "Go back one."),
                 method("device", "Move to the next device."),
                 method("dj", "Start DJ."),
+                method("like", "Save or unsave what plays."),
+                method("shuffle", "Turn shuffle on or off."),
+                method("repeat", "Change the repeat mode."),
+                method("volume_up", "Turn the volume up a step."),
+                method("volume_down", "Turn the volume down a step."),
             ],
         }
     }
@@ -1213,6 +1218,17 @@ impl RexBlock for Spotify {
             "toggle" => self.toggle(),
             "next" | "previous" | "device" => self.command(name),
             "dj" => self.dj_button(),
+            "like" => {
+                let uri = self.uri().to_owned();
+                if uri.is_empty() {
+                    return Err("nothing plays".to_owned());
+                }
+                self.like(&uri);
+            }
+            "shuffle" => self.toggle_shuffle(),
+            "repeat" => self.change_repeat(),
+            "volume_up" => self.change_volume(volume::step()),
+            "volume_down" => self.change_volume(-volume::step()),
             _ => return Err(format!("unknown method: {name}")),
         }
         Ok(json!({ "ok": true }))

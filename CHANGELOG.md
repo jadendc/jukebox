@@ -24,6 +24,9 @@
 - Your top songs can be of the last 4 weeks, 6 months or year, as your top artists can.
 - `New playlist…` and `c` in `Add to which playlist?` make a playlist with the songs in it.
 - Your top songs of the span that shows can be saved as a playlist, with `c` or the button beside the spans.
+- Podcast episodes show the day they came out, and `About it` tells what one is about.
+- Artist pages have `Appears on`, with the compilations and other albums that the artist is on.
+- Rex methods `like`, `shuffle`, `repeat`, `volume_up` and `volume_down`.
 
 ### Changed
 
