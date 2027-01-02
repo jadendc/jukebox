@@ -754,6 +754,10 @@ impl Spotify {
             return Some(spans);
         }
         match listing {
+            // What was just done is said, whatever the list is doing.
+            Listing {
+                note: Some(note), ..
+            } => text(note),
             Listing { source: None, .. } => None,
             Listing {
                 loading: true,
@@ -765,9 +769,6 @@ impl Spotify {
                 ..
             } => text(problem),
             Listing { rows, .. } if rows.is_empty() => None,
-            Listing {
-                note: Some(note), ..
-            } => text(note),
             Listing { loading: true, .. } => text(&waiting("updating")),
             _ if self.screen.reordered() => text(&self.summary(listing, shown)),
             _ => None,
@@ -1324,6 +1325,13 @@ mod tests {
         open_with(&mut pane, Source::Liked, &["a"]);
         Listing::update(|listing| listing.note = Some("Saved.".to_owned()));
         assert!(testing::screen(&pane).contains("Saved."));
+        // Over an empty, loading or failed list too.
+        open_with(&mut pane, Source::Liked, &[]);
+        Listing::update(|listing| {
+            listing.problem = Some("broken".to_owned());
+            listing.note = Some("Pausing.".to_owned());
+        });
+        assert!(testing::screen(&pane).contains("Pausing."));
     }
 
     /// The library's menu of nine, and playlists under it.

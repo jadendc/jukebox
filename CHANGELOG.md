@@ -11,6 +11,8 @@
 - The box under the search box says why it finds nothing for one letter, a link or while Spotify limits requests, instead of `Looking…` for good.
 - Text pasted into the search box goes into it on every screen, not only on lists.
 - An accent color of your own, such as white, stays readable on the light themes.
+- What was just done, such as setting the sleep timer, is said on lists that are empty, loading or failed too.
+
 
 
 
