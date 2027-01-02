@@ -253,7 +253,7 @@ With Soloist chosen, playing starts it if it isn't running, and plays on this co
 
 `rexkit-jukebox normalize off|quiet|normal|loud|auto` sets its volume normalization, from the next time Jukebox starts it.
 
-`rexkit-jukebox output` lists the computer's outputs on Windows, `rexkit-jukebox output 2` takes the second, and `rexkit-jukebox output default` goes back. The settings also have exclusive output and a limit for Soloist's cache. All apply from its next start.
+`rexkit-jukebox output` lists the computer's outputs on Windows, `rexkit-jukebox output 2` takes the second, and `rexkit-jukebox output default` goes back. The settings also have exclusive output and a limit for Soloist's cache, which is 1000 MB unless another or none is chosen; `rexkit-jukebox doctor` says how much it holds. All apply from its next start. `Stop Soloist when paused` stops it after 2 minutes or 1 without music instead of 10, which frees its memory sooner.
 
 ## Lyrics
 

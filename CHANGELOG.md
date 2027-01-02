@@ -19,6 +19,8 @@
 - In low power mode, Soloist's covers are taken at 300 pixels, as the Web API's are, not 640.
 - A drag, such as on the volume or a scrollbar, runs the program at most every 50 ms with where it has got to, not once for each movement.
 - Saved lists leave out what a row doesn't say, which makes a long one over a third smaller and quicker to read for each key.
+- Soloist's cache is kept to 1000 MB unless a size or `no limit` is chosen in the settings; it had none. `doctor` says how much it holds.
+
 
 ## 0.3.3 - 2027-01-02
 
