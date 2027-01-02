@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Two panes with different drawers open no longer make each other ask Spotify again and again.
+
 ## 0.3.2 - 2027-01-02
 
 ### Changed

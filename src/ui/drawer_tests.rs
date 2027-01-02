@@ -41,12 +41,11 @@ fn row(name: &str, uri: &str, by: &str) -> Found {
 
 fn keep(of: Drawer, rows: Vec<Found>) {
     let kept = Kept {
-        of: Some(of),
         after: "at spotify:track:now".to_owned(),
         rows,
         ..Kept::default()
     };
-    assert!(store::save(FILE, &kept).is_ok());
+    assert!(store::save(file(of), &kept).is_ok());
 }
 
 fn shown(pane: &Spotify) -> String {
@@ -197,5 +196,20 @@ fn what_is_fetched_is_kept_for_the_drawer() {
     fetch("recent");
     let kept = kept(Drawer::Recent);
     assert!(!kept.loading);
-    assert_eq!(kept.of, Some(Drawer::Recent));
+    assert!(kept.problem.is_some());
+}
+
+#[test]
+fn panes_that_show_different_lists_ask_for_each_once() {
+    let mut pane = pane(180);
+    pane.player_key("h");
+    pane.screen.drawer = Some(Drawer::Devices);
+    pane.want_drawer();
+    pane.screen.drawer = Some(Drawer::Recent);
+    pane.want_drawer();
+    pane.screen.drawer = Some(Drawer::Devices);
+    pane.want_drawer();
+    let asked = testing::started();
+    let recent = asked.iter().filter(|run| run.ends_with(&["recent".into()]));
+    assert_eq!(recent.count(), 1, "{asked:?}");
 }

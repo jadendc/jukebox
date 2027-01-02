@@ -12,7 +12,6 @@ use crate::{
 use rexkit_block::{widgets::truncate, Frame, MouseEvent, MouseKind, Style};
 use serde::{Deserialize, Serialize};
 
-const FILE: &str = "drawer.json";
 /// The column that everything starts at, which leaves one empty beside the view.
 const LEFT: u16 = 2;
 /// Where a song's names start, after its cover.
@@ -29,7 +28,7 @@ const QUEUE: &str = "Queue";
 const RECENT: &str = "Recently played";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum Drawer {
+pub(crate) enum Drawer {
     Queue,
     Recent,
     Devices,
@@ -40,7 +39,6 @@ pub(super) enum Drawer {
 /// The songs played lately or the devices, as last asked for, shared by panes.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Kept {
-    of: Option<Drawer>,
     /// The song or device that it was asked at.
     after: String,
     loading: bool,
@@ -48,13 +46,16 @@ struct Kept {
     problem: Option<String>,
 }
 
-fn kept(of: Drawer) -> Kept {
-    let kept: Kept = store::load(FILE).unwrap_or_default();
-    if kept.of == Some(of) {
-        kept
-    } else {
-        Kept::default()
+/// One file for each list, or panes that show different ones would ask over and over.
+pub(crate) const fn file(of: Drawer) -> &'static str {
+    match of {
+        Drawer::Recent => "drawer-recent.json",
+        _ => "drawer-devices.json",
     }
+}
+
+fn kept(of: Drawer) -> Kept {
+    store::load(file(of)).unwrap_or_default()
 }
 
 /// Asks Spotify for what the drawer lists. Runs in the background.
@@ -65,7 +66,6 @@ pub(crate) fn fetch(of: &str) {
     };
     let answer = api::list(&source, 0);
     let mut kept = kept(of);
-    kept.of = Some(of);
     kept.loading = false;
     match answer {
         Ok(page) => {
@@ -74,7 +74,7 @@ pub(crate) fn fetch(of: &str) {
         }
         Err(err) => kept.problem = Some(err.to_string()),
     }
-    let _ = store::save(FILE, &kept);
+    let _ = store::save(file(of), &kept);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,7 +163,7 @@ impl Spotify {
             let mut kept = kept(which);
             kept.after.clear();
             kept.loading = false;
-            let _ = store::save(FILE, &kept);
+            let _ = store::save(file(which), &kept);
         }
         self.want_drawer();
     }
@@ -186,10 +186,9 @@ impl Spotify {
         if !self.logged_in || waits || kept.after == after {
             return;
         }
-        kept.of = Some(of);
         kept.after = after;
         kept.loading = true;
-        if store::save(FILE, &kept).is_ok() {
+        if store::save(file(of), &kept).is_ok() {
             self.start(&["drawer", name]);
         }
     }
@@ -547,7 +546,7 @@ impl Spotify {
                 one.by.clear();
             }
             "playing here".clone_into(&mut kept.rows[nth].by);
-            let _ = store::save(FILE, &kept);
+            let _ = store::save(file(Drawer::Devices), &kept);
         }
     }
 }
