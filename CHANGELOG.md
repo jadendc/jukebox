@@ -7,6 +7,8 @@
 - Two panes with different drawers open no longer make each other ask Spotify again and again.
 - A drawer list that failed to load can be asked for again with a click, and so can the devices, on `Connect`.
 - Scrolling the drawer no longer leaves the panel of what is playing scrolled.
+- In a wide pane, Tab goes on to Queue and Recently played instead of opening and shutting the drawer.
+
 
 
 

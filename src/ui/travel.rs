@@ -218,9 +218,17 @@ impl Spotify {
                 self.screen.trail.clear();
                 self.show(View::Player);
             }
+            // Their keys open the drawer in a wide pane, and Tab would stay where it was.
+            "q" => self.tab_to(Source::Queue),
+            "h" => self.tab_to(Source::Recent),
             key => self.player_key(key),
         }
         true
+    }
+
+    fn tab_to(&mut self, source: Source) {
+        self.forget_note();
+        self.open_anew(source);
     }
 
     /// For a pane that was just opened: the screen that the last one was on. Nothing is loaded yet,
@@ -297,6 +305,22 @@ mod tests {
             uri: "spotify:album:1".to_owned(),
             name: "First".to_owned(),
         }
+    }
+
+    #[test]
+    fn tab_reaches_the_queue_and_history_in_a_wide_pane() {
+        assert!(settings::update(|set| set.layout = settings::Layout::Spotify).is_ok());
+        let mut pane = testing::pane();
+        pane.on_resize(180, 40);
+        press(&mut pane, &["b", "Tab"]);
+        assert_eq!(at(&pane), Some(&Source::Queue));
+        press(&mut pane, &["Tab"]);
+        assert_eq!(at(&pane), Some(&Source::Recent));
+        press(&mut pane, &["Tab"]);
+        assert_eq!(pane.screen.view, View::Player);
+        press(&mut pane, &["BackTab"]);
+        assert_eq!(at(&pane), Some(&Source::Recent));
+        assert!(pane.screen.drawer.is_none());
     }
 
     #[test]
