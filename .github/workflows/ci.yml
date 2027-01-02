@@ -8,12 +8,19 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request makes the run for the older one of no use.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
+  # Nothing here is debugged, and without it there is less to build and to cache.
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
   lint:
-    name: Format and lints
+    name: Format, lints and docs
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -21,8 +28,13 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo doc --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
 
   test:
     name: Test (${{ matrix.os }})
@@ -33,10 +45,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: llvm-tools-preview
+      # The runner's own stable, which saves installing one, most of a minute on Windows.
+      - run: rustup component add llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov
@@ -59,28 +72,19 @@ jobs:
         with:
           toolchain: "1.88.0"
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo check --all-targets
-
-  docs:
-    name: Rustdoc
-    runs-on: ubuntu-latest
-    env:
-      RUSTDOCFLAGS: -D warnings
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo doc --no-deps
 
   deny:
     name: Dependency audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: taiki-e/install-action@v2
         with:
-          command: check
-          command-arguments: advisories licenses bans sources
+          tool: cargo-deny
+      - run: cargo deny check advisories licenses bans sources
 
   typos:
     name: Spell check
@@ -96,6 +100,15 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --channel preview --tarball
-      - run: cargo install rexkit-cli
+      # The released program, so that it isn't built, pinned with its checksum.
+      - run: |
+          curl -fsSLO "https://github.com/ZBGC/rexkit/releases/download/v$REXKIT/rexkit-linux-x86_64.tar.gz"
+          echo "$SHA256  rexkit-linux-x86_64.tar.gz" | sha256sum -c
+          tar -xzf rexkit-linux-x86_64.tar.gz -C "$HOME/.cargo/bin" rexkit
+        env:
+          REXKIT: "0.2.13"
+          SHA256: 240859def48793e60ffa044a736f004537f5254262a055317cf0d948a7a57568
       - run: rexkit check
