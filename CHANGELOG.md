@@ -12,6 +12,8 @@
 - Text pasted into the search box goes into it on every screen, not only on lists.
 - An accent color of your own, such as white, stays readable on the light themes.
 - What was just done, such as setting the sleep timer, is said on lists that are empty, loading or failed too.
+- Turning `Now-playing files` off while Discord stays on empties the files, which kept naming the last song.
+
 
 
 
