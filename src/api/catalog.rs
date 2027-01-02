@@ -140,7 +140,13 @@ pub(crate) struct About {
     pub(crate) by: String,
 }
 
-/// A row of a list.
+/// Whether a number says nothing, and needn't be written.
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+/// A row of a list. Lists can be thousands long, and are read anew for each key, so what a row
+/// doesn't say is left out.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Found {
     /// `song`, `episode`, `album`, `artist`, `playlist`, `podcast`, `book`,
@@ -151,37 +157,38 @@ pub(crate) struct Found {
     pub(crate) by: String,
     pub(crate) uri: String,
     /// What a song plays within, so that music goes on after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) context: Option<String>,
     /// The list that this row stands for.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) opens: Option<Source>,
     /// Where an episode was left.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     pub(crate) resume_ms: u64,
     /// Where it is in its list, counting the rows that aren't shown.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     pub(crate) at: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     pub(crate) duration_ms: u64,
     /// When it came out.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) year: Option<u16>,
     /// The album of a song, or the show of an episode.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) album: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) album_uri: String,
     /// The first artist.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) artist_uri: String,
     /// Their name, which may have a comma in it, so it can't be cut out of `by`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) artist_name: String,
     /// The smallest picture: of the album, show or artist.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) image: String,
     /// The day that it was saved or added to the list, such as `2024-05-01`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) added: String,
     /// The day that an episode came out.
     #[serde(default, skip_serializing_if = "String::is_empty")]

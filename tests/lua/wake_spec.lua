@@ -2,7 +2,7 @@
 
 local function setup()
   local w = fake()
-  local wake = source("wake.lua", [[return { turn = turn, panel_of = panel_of, turned = turned, scrolled = scrolled,
+  local wake = source("wake.lua", [[return { turn = turn, panel_of = panel_of, turned = turned, scrolled = scrolled, dragged = dragged,
     fresh = fresh, note_wake = note_wake, look_soon = look_soon, set_exchange = function(f) exchange = f end }]])()
   local runs = {}
   wake.set_exchange(function(block, request, before)
@@ -140,4 +140,32 @@ test("looks again soon after an event, three more times at most", function()
   -- Only the looks after the newest event count.
   w.advance(1)
   eq(#runs, 6)
+end)
+
+test("a drag goes to the program as it is by then, and before what follows it", function()
+  local w, wake, block, runs = setup()
+  block.cache.turned = w.now
+  local function drag(x) return { x = x, y = 2, kind = "drag", button = "left" } end
+  wake.dragged(block, drag(3))
+  wake.dragged(block, drag(4))
+  wake.dragged(block, drag(5))
+  eq(#runs, 0)
+  eq(#block.cache.wheel, 1)
+  w.advance(0.05)
+  eq(#runs, 1)
+  eq(runs[1].request.event.x, 5)
+  eq(#runs[1].before, 0)
+  -- One that is late enough runs the program itself.
+  w.advance(0.1)
+  wake.dragged(block, drag(6))
+  eq(#runs, 2)
+  eq(block.cache.wheel, nil)
+end)
+
+test("a turn of the wheel sends a drag that waits before its own", function()
+  local w, wake, block, runs = setup()
+  block.cache.turned = w.now
+  wake.dragged(block, { x = 3, y = 2, kind = "drag", button = "left" })
+  wake.scrolled(block, wheel())
+  eq(runs[1].request.event.kind, "drag")
 end)

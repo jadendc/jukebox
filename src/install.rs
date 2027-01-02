@@ -42,7 +42,7 @@ const BLOCK: [(&str, &str); 15] = [
     ),
     (
         "      if event then exchange(block, { op = \"mouse\", event = event }) end\n",
-        "      if event and ev.kind == \"wheel\" then\n        scrolled(block, event)\n      elseif event then\n        turn(block)\n        exchange(block, { op = \"mouse\", event = event })\n      end\n",
+        "      if event and ev.kind == \"wheel\" then\n        scrolled(block, event)\n      elseif event and event.kind == \"drag\" then\n        dragged(block, event)\n      elseif event then\n        turn(block)\n        exchange(block, { op = \"mouse\", event = event })\n      end\n",
     ),
     // What the background processes write shows at the next tick, up to a second later. So after
     // an event that started one, look a few times sooner: as ticks, which also ask for what the
