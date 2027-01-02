@@ -18,6 +18,8 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 
 `./coverage.sh` (Windows: `./coverage.ps1`) fails when tests cover less than 90% of the lines. It needs [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov).
 
+`cargo test` also runs the tests of `lua/draw.lua` and `lua/wake.lua` (`tests/lua/`), and fails when they run less than 95% of either file's lines. `cargo test --test lua -- --nocapture` shows which. `lua/rexkit.lua` is RexKit's, so it isn't tested here.
+
 ## What to keep in mind
 
 - Little CPU and memory: the block runs a program for each event.

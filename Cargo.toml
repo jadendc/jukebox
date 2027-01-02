@@ -27,9 +27,10 @@ png = "0.18"
 zune-jpeg = "0.5"
 ab_glyph = "0.2.33"
 
-# The tests check the pictures against `image`.
+# The tests check the pictures against `image`, and run the block's Lua in Lua 5.1, as Rex's is.
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+mlua = { version = "0.12.3", features = ["lua51", "vendored"] }
 
 [lints.rust]
 unsafe_code = "forbid"
