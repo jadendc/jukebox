@@ -811,10 +811,15 @@ fn list(source: &Source, offset: u32, generation: u64) {
         Some(offset)
     };
     let asked = kept_lists::stamp();
+    // The last row loaded, which some lists go on from. Kept, as reading a long list takes time.
+    let mut last = None;
+    let mut first = true;
     while let Some(offset) = from.take() {
-        let last = Listing::load().rows.pop();
+        if std::mem::take(&mut first) {
+            last = Listing::load().rows.pop();
+        }
         let (answer, none) = next_page(source, offset, last.as_ref());
-        Listing::update(|listing| {
+        let listing = Listing::update(|listing| {
             if asked_for(listing, source, generation) {
                 // Later pages are no younger than the first.
                 if offset == 0 {
@@ -829,6 +834,7 @@ fn list(source: &Source, offset: u32, generation: u64) {
                 }
             }
         });
+        last = listing.rows.last().cloned();
         // A long load goes slower, to stay within Spotify's limits.
         if from.is_some_and(|next| next as usize >= ALL) {
             sys::sleep(PAGE_REST);

@@ -20,8 +20,11 @@ use std::{
     collections::HashSet,
     fmt::Write,
     fs,
-    path::PathBuf,
-    sync::atomic::{AtomicUsize, Ordering},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex, PoisonError,
+    },
     thread,
 };
 
@@ -69,6 +72,15 @@ fn png_path(key: &str) -> PathBuf {
 
 fn card_path(key: &str) -> PathBuf {
     store::path("thumbs").join(format!("{key}.card.png"))
+}
+
+/// The card's picture again, as the Lua keeps one size for each file.
+fn bar_path(key: &str) -> PathBuf {
+    store::path("thumbs").join(format!("{key}.bar.png"))
+}
+
+fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::copy(from, to).map(drop)
 }
 
 impl Thumbs {
@@ -187,16 +199,16 @@ impl Thumbs {
         let from = frame.ops.len();
         let drawn = self.draw_card(frame, at, columns, url, pictures);
         let key = cover::key(url);
-        let (card, bar) = (
-            card_path(&key),
-            store::path("thumbs").join(format!("{key}.bar.png")),
-        );
+        let (card, bar) = (card_path(&key), bar_path(&key));
         let marked = frame.ops[from..]
             .iter_mut()
             .filter_map(|op| op.spans.first_mut())
             .find(|span| span.text.starts_with(MARKER));
         if let Some(span) = marked {
-            if bar.exists() || std::fs::copy(&card, &bar).is_ok() {
+            // The same bytes under a second name, so that they take the room only once. A copy
+            // where the disk can't do that.
+            let second = || std::fs::hard_link(&card, &bar).or_else(|_| copy(&card, &bar));
+            if bar.exists() || second().is_ok() {
                 span.text = span
                     .text
                     .replace(&*card.to_string_lossy(), &bar.to_string_lossy());
@@ -252,16 +264,29 @@ impl Thumbs {
 /// Gets each of `urls` that isn't kept. This is the background process's work.
 pub(crate) fn fetch(urls: &[&str]) {
     let pictures = cover::pictures();
+    // The index is long, so it is written for several covers at once. Few enough that they still
+    // show as they come.
+    let made = Mutex::new(Vec::new());
     each_at_once(urls, AT_ONCE, |url| {
         let key = cover::key(url);
+        // Read anew for each, as another process may have got it since.
         let got = (!Thumbs::load().complete(&key, pictures))
             .then(|| cover::download(url))
             .flatten()
             .and_then(|jpeg| Picture::decode(&jpeg));
         if let Some(picture) = got {
-            keep(key, &picture, pictures);
+            let thumb = make(key, &picture, pictures);
+            let mut made = made.lock().unwrap_or_else(PoisonError::into_inner);
+            made.push(thumb);
+            if made.len() >= AT_ONCE {
+                add(std::mem::take(&mut *made), pictures);
+            }
         }
     });
+    add(
+        made.into_inner().unwrap_or_else(PoisonError::into_inner),
+        pictures,
+    );
 }
 
 /// Does `work` for each of `items`, `workers` at a time, the caller being one of them. They are
@@ -282,7 +307,13 @@ fn each_at_once<T: Sync>(items: &[T], workers: usize, work: impl Fn(&T) + Sync) 
     });
 }
 
+#[cfg(test)]
 fn keep(key: String, picture: &Picture, pictures: bool) {
+    add(vec![make(key, picture, pictures)], pictures);
+}
+
+/// Writes the pictures of a cover. It is kept once it is in the index.
+fn make(key: String, picture: &Picture, pictures: bool) -> Thumb {
     let mut colors = String::with_capacity(COLORS);
     for byte in picture.resized(SIDE, SIDE) {
         let _ = write!(colors, "{byte:02x}");
@@ -295,17 +326,28 @@ fn keep(key: String, picture: &Picture, pictures: bool) {
             .is_some_and(|png| store::write_bytes(&path, &png).is_ok())
     };
     let png = pictures && write(png_path(&key), ROW_PIXELS) && write(card_path(&key), CARD_PIXELS);
+    Thumb { key, colors, png }
+}
+
+/// Puts `new` in the index, and takes out the oldest where there are too many.
+fn add(new: Vec<Thumb>, pictures: bool) {
+    if new.is_empty() {
+        return;
+    }
     Thumbs::update(|thumbs| {
-        thumbs.kept.retain(|thumb| thumb.key != key);
-        // What didn't get its picture stays asked for, or it would be got again and again.
-        if png || !pictures {
-            thumbs.asked.remove(&key);
+        for thumb in new {
+            thumbs.kept.retain(|old| old.key != thumb.key);
+            // What didn't get its picture stays asked for, or it would be got again and again.
+            if thumb.png || !pictures {
+                thumbs.asked.remove(&thumb.key);
+            }
+            thumbs.kept.push(thumb);
         }
-        thumbs.kept.push(Thumb { key, colors, png });
         let over = thumbs.kept.len().saturating_sub(KEPT);
         for old in thumbs.kept.drain(..over) {
             let _ = fs::remove_file(png_path(&old.key));
             let _ = fs::remove_file(card_path(&old.key));
+            let _ = fs::remove_file(bar_path(&old.key));
         }
     });
 }
@@ -422,11 +464,15 @@ pub(crate) mod tests {
     fn keeps_no_more_than_fit_the_oldest_going_first() {
         for number in 0..KEPT + 2 {
             kept(&url(number), number < 3);
+            if number == 0 {
+                assert!(std::fs::write(bar_path("ab120"), "png").is_ok());
+            }
         }
         let thumbs = Thumbs::load();
         assert_eq!(thumbs.kept.len(), KEPT);
         assert!(thumbs.get("ab120").is_none() && thumbs.get("ab122").is_some());
         assert!(!png_path("ab121").exists() && png_path("ab122").exists());
+        assert!(!bar_path("ab120").exists());
         forget();
         assert!(!png_path("ab122").exists() && Thumbs::load().kept.is_empty());
     }

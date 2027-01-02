@@ -446,6 +446,10 @@ pub(crate) fn forget() {
     for name in [
         "cover.json",
         "cover.png",
+        "top.json",
+        "top.png",
+        "about.json",
+        "about.png",
         "info.json",
         "photo.json",
         "photo.png",
@@ -472,6 +476,7 @@ pub(crate) fn forget() {
         let _ = fs::remove_file(store::path(name));
     }
     thumbs::forget();
+    crate::art::forget();
     kept_lists::forget();
     store::remove_partial();
 }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.3 - 2027-01-02
+
 ### Fixed
 
 - Two panes with different drawers open no longer make each other ask Spotify again and again.
@@ -15,6 +17,9 @@
 - Turning `Now-playing files` off while Discord stays on empties the files, which kept naming the last song.
 - The sort menu no longer stays open on the next playlist.
 - The spans above your top artists no longer hide while something else is said there.
+- With Discord or the now-playing files on, panes are no longer woken every 5 seconds while nothing changes.
+- The copy of a cover for the bar takes no room of its own, and goes when the cover does.
+- Drawn pictures that went unused for 30 days are removed, and logging out removes them all, with the covers of the top result and of `About the artist`.
 
 ### Added
 
@@ -32,7 +37,9 @@
 
 - Picking a song from the box under the search box leaves you on your page.
 - `Clear recent searches` and `Remove from stations` are asked about a second time, and unliking says that `f` takes it back.
-
+- With Soloist, the song shown is compared with the one it plays every 30 seconds, not 10, which starts a third as many processes. A wrong name can stay that much longer.
+- The index of covers is written once for every four that are got, not for each.
+- A long list is read once for each page that is loaded, not twice.
 
 ## 0.3.2 - 2027-01-02
 

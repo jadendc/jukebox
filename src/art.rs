@@ -10,7 +10,12 @@ use crate::store;
 use ab_glyph::{point, Font, FontVec, PxScale, ScaleFont};
 use rexkit_block::{Frame, Span, Style};
 use sha2::{Digest, Sha256};
-use std::{fmt::Write as _, fs, path::PathBuf};
+use std::{
+    fmt::Write as _,
+    fs,
+    path::PathBuf,
+    time::{Duration, SystemTime},
+};
 
 /// How the marker starts. No text from Spotify has control characters.
 pub(crate) const MARKER: &str = "\u{1}art";
@@ -328,8 +333,44 @@ fn kept(what: &str) -> (PathBuf, bool) {
         all
     });
     let path = store::path("art").join(format!("{name}.png"));
-    let there = path.exists();
-    (path, there)
+    let used = fs::metadata(&path).and_then(|file| file.modified()).ok();
+    match used {
+        // Marked as used, at most once a day, so that it isn't trimmed while it shows.
+        Some(used) if older(used, DAY) => touch(&path),
+        _ => {}
+    }
+    (path, used.is_some())
+}
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// A picture that no pane has drawn for this long is removed.
+const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+fn older(time: SystemTime, age: Duration) -> bool {
+    time.elapsed().is_ok_and(|since| since > age)
+}
+
+fn touch(path: &PathBuf) {
+    // If this fails, the picture is only made again some day.
+    if let Ok(file) = fs::File::options().write(true).open(path) {
+        let _ = file.set_modified(SystemTime::now());
+    }
+}
+
+/// Removes the pictures that have gone unused, and what was left of one that was never finished.
+fn trim() {
+    let files = fs::read_dir(store::path("art")).into_iter().flatten();
+    for file in files.flatten() {
+        let used = file.metadata().and_then(|data| data.modified());
+        if used.is_ok_and(|used| older(used, UNUSED)) {
+            let _ = fs::remove_file(file.path());
+        }
+    }
+}
+
+/// Removes all that is kept, as some of it names what the account listens to.
+pub(crate) fn forget() {
+    let _ = fs::remove_dir_all(store::path("art"));
 }
 
 /// How many pixels wide the kept picture at `path` is.
@@ -343,6 +384,9 @@ fn width_of(path: &PathBuf) -> Option<usize> {
 /// may be reading.
 pub(crate) fn save(path: &PathBuf, (width, height): (usize, usize), pixels: &[u8]) -> Option<()> {
     fs::create_dir_all(path.parent()?).ok()?;
+    // A picture is being made, which is the time to make room. Not where one is only looked for,
+    // as some can't be drawn and are looked for on every run.
+    trim();
     let part = path.with_extension(format!("{}.part", std::process::id()));
     let file = fs::File::create(&part).ok()?;
     let size = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
@@ -862,6 +906,30 @@ mod tests {
 
     use super::*;
     use crate::testing;
+
+    #[test]
+    fn pictures_that_go_unused_are_removed() {
+        let (used, unused) = (kept("one").0, kept("two").0);
+        let part = used.with_extension("7.part");
+        let aged = |path: &PathBuf, days: u32| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            if !path.exists() {
+                fs::write(path, "png").unwrap();
+            }
+            let file = fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(SystemTime::now() - DAY * days).unwrap();
+        };
+        aged(&used, 40);
+        aged(&unused, 40);
+        aged(&part, 40);
+        // Drawn again, so it counts as used from now.
+        assert!(kept("one").1);
+        // Another is made.
+        assert!(save(&kept("three").0, (1, 1), &[0; 4]).is_some());
+        assert!(used.exists() && !unused.exists() && !part.exists());
+        forget();
+        assert!(!used.exists());
+    }
 
     fn pixel(path: &PathBuf, x: usize, y: usize) -> [u8; 4] {
         let decoder = png::Decoder::new(std::io::BufReader::new(fs::File::open(path).unwrap()));

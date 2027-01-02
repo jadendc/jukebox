@@ -35,7 +35,7 @@ const GATHER: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 200 }
 const DRIFT_MS: u64 = 1000;
 
 /// How often the song shown is compared with the one Soloist plays.
-const CHECK: Duration = Duration::from_secs(10);
+const CHECK: Duration = Duration::from_secs(30);
 
 /// Says that someone listens, and whether this computer is the one that plays.
 fn beat(active: bool) {

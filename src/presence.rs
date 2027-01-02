@@ -184,8 +184,18 @@ fn write_files(song: Option<&(Playback, u64)>, share: &Share) {
             (format!("{} - {}", song.artist, song.title), data)
         },
     );
-    let _ = store::write_bytes(&store::path("nowplaying.txt"), text.as_bytes());
-    let _ = store::save("nowplaying.json", &data);
+    keep_file("nowplaying.txt", text.as_bytes());
+    if let Ok(data) = serde_json::to_vec(&data) {
+        keep_file("nowplaying.json", &data);
+    }
+}
+
+/// Writes only what differs, as this is looked at every few seconds.
+fn keep_file(name: &str, bytes: &[u8]) {
+    let path = store::path(name);
+    if fs::read(&path).ok().as_deref() != Some(bytes) {
+        let _ = store::write_bytes(&path, bytes);
+    }
 }
 
 trait Pipe: Read + Write {}
@@ -493,6 +503,24 @@ mod tests {
         assert!(!step(&mut connection, &share()));
         assert!(fake.borrow().sent[2].1["args"]["activity"].is_null());
         assert!(Status::load().running() && Status::load().problem.is_none());
+    }
+
+    #[test]
+    fn what_has_not_changed_is_not_written_again_and_wakes_no_pane() {
+        let _fake = discord();
+        playing(true);
+        let mut connection = Discord::default();
+        step(&mut connection, &share());
+        let changed = || fs::read_to_string(store::path(store::CHANGED)).unwrap_or_default();
+        let (before, data) = (changed(), store::path("nowplaying.json"));
+        let past = std::time::SystemTime::UNIX_EPOCH;
+        let file = fs::File::options().write(true).open(&data);
+        assert!(file.and_then(|file| file.set_modified(past)).is_ok());
+        step(&mut connection, &share());
+        assert_eq!(changed(), before);
+        let written = fs::metadata(&data).and_then(|data| data.modified());
+        assert_eq!(written.ok(), Some(past));
+        assert!(Status::load().running());
     }
 
     #[test]
