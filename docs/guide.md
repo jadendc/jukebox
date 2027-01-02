@@ -282,7 +282,7 @@ One background process does both. It ends when sharing is turned off, or after t
 
 Both are off until you turn them on, under settings, Unofficial.
 
-`D` starts Spotify's DJ, as do the DJ row under Liked Songs in the sidebar, the ring button in the tall bottom bar, `rexkit-jukebox dj` and the Rex method `dj`. The other Rex methods are `toggle`, `next`, `previous`, `device`, `like`, `shuffle`, `repeat`, `volume_up` and `volume_down`, called with `rex block call`. While it plays on this computer with Soloist, the row, the button, `D` and the method skip to its next set; on another device they ask for the DJ again. Spotify doesn't document this, so it can stop working.
+`D` starts Spotify's DJ, as do the DJ row under Liked Songs in the sidebar, the ring button in the tall bottom bar, `rexkit-jukebox dj` and the Rex method `dj`. The other Rex methods are `toggle`, `next`, `previous`, `device`, `like`, `shuffle`, `repeat_mode`, `volume_up` and `volume_down`, called with `rex block call`. While it plays on this computer with Soloist, the row, the button, `D` and the method skip to its next set; on another device they ask for the DJ again. Spotify doesn't document this, so it can stop working.
 
 Mixes, the daylist and radio can be played but not looked into. Paste the link in the search, then choose **Save as a station** in its actions (`.`), or run `rexkit-jukebox station add NAME LINK`. Saved ones are under **DJ and stations** in the library.
 

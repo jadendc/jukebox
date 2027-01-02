@@ -1040,7 +1040,7 @@ impl RexBlock for Spotify {
                 method("dj", "Start DJ."),
                 method("like", "Save or unsave what plays."),
                 method("shuffle", "Turn shuffle on or off."),
-                method("repeat", "Change the repeat mode."),
+                method("repeat_mode", "Change the repeat mode."),
                 method("volume_up", "Turn the volume up a step."),
                 method("volume_down", "Turn the volume down a step."),
             ],
@@ -1226,7 +1226,7 @@ impl RexBlock for Spotify {
                 self.like(&uri);
             }
             "shuffle" => self.toggle_shuffle(),
-            "repeat" => self.change_repeat(),
+            "repeat_mode" => self.change_repeat(),
             "volume_up" => self.change_volume(volume::step()),
             "volume_down" => self.change_volume(-volume::step()),
             _ => return Err(format!("unknown method: {name}")),
