@@ -78,8 +78,8 @@ fn options() -> Vec<String> {
     if !chosen.output_id.is_empty() {
         with("--audio-device", chosen.output_id.clone());
     }
-    if chosen.cache_mb > 0 {
-        with("--cache-size", chosen.cache_mb.to_string());
+    if chosen.cache_limit() > 0 {
+        with("--cache-size", chosen.cache_limit().to_string());
     }
     if chosen.exclusive {
         options.push("--exclusive".to_owned());
@@ -188,6 +188,45 @@ fn ctl_words<'a>(words: &[&'a str]) -> Option<Vec<&'a str>> {
     })
 }
 
+/// A folder as Soloist's help writes it, which may start with `%NAME%`, `$NAME` or `~`.
+fn expanded(written: &str) -> Option<PathBuf> {
+    let (name, rest) = if let Some(after) = written.strip_prefix('%') {
+        after.split_once('%')?
+    } else if let Some(after) = written.strip_prefix('$') {
+        after.split_once('/')?
+    } else if let Some(after) = written.strip_prefix("~/") {
+        ("HOME", after)
+    } else {
+        return Some(PathBuf::from(written));
+    };
+    let start = PathBuf::from(std::env::var_os(name)?);
+    Some(start.join(rest.trim_start_matches('/')))
+}
+
+fn folder_bytes(folder: &Path) -> u64 {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    entries
+        .filter_map(|entry| Some((entry.path(), entry.metadata().ok()?)))
+        .map(|(path, data)| {
+            if data.is_dir() {
+                folder_bytes(&path)
+            } else {
+                data.len()
+            }
+        })
+        .sum()
+}
+
+/// The bytes that Soloist keeps of what it has played, in the folder that its help names.
+pub(crate) fn cache_bytes() -> Option<u64> {
+    let (_, help) = sys::output(&program().ok()?, &["--help"]).ok()?;
+    let help = String::from_utf8_lossy(&help);
+    let line = help.lines().find(|line| line.contains("--cache-dir"))?;
+    let (_, folder) = line.split_once("(default: ")?;
+    let folder = expanded(folder.trim_end().strip_suffix(')')?)?;
+    folder.is_dir().then(|| folder_bytes(&folder))
+}
+
 /// Tells Soloist directly. `false` if it can't, so that Spotify has to be asked.
 pub(crate) fn ctl(words: &[&str]) -> bool {
     let (Some(words), Ok(program)) = (ctl_words(words), program()) else {
@@ -269,6 +308,33 @@ pub(crate) fn device() -> Result<(String, Option<Process>), Error> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn says_how_much_the_cache_holds() {
+        let folder = super::store::path("cache");
+        assert!(std::fs::create_dir_all(folder.join("deeper")).is_ok());
+        assert!(std::fs::write(folder.join("one"), [0; 3]).is_ok());
+        assert!(std::fs::write(folder.join("deeper").join("two"), [0; 4]).is_ok());
+        assert!(super::store::save("soloist.json", &"soloist").is_ok());
+        let help = format!(
+            "  -C, --cache-dir <path>  Cache (default: {})\n",
+            folder.display()
+        );
+        crate::testing::program_says(true, &help);
+        assert_eq!(super::cache_bytes(), Some(7));
+        crate::testing::program_says(true, "no such line");
+        assert_eq!(super::cache_bytes(), None);
+    }
+
+    #[test]
+    fn a_folder_may_start_with_a_variable() {
+        let path = std::env::var_os("PATH").map(std::path::PathBuf::from);
+        let under = path.map(|path| path.join("a"));
+        assert_eq!(super::expanded("%PATH%/a"), under);
+        assert_eq!(super::expanded("$PATH/a"), under);
+        assert_eq!(super::expanded("plain"), Some("plain".into()));
+        assert_eq!(super::expanded("%JUKEBOX_UNSET%/a"), None);
+    }
+
     use super::*;
     use crate::testing;
 
@@ -288,7 +354,8 @@ mod tests {
         let found = device().map(|(id, child)| (id, child.is_some()));
         assert_eq!(found, Ok(("d".to_owned(), true)));
         assert_eq!(testing::ran()[1][1], "--device-name");
-        assert_eq!(testing::ran()[1].len(), 5);
+        // The five, and the cache's usual limit.
+        assert_eq!(testing::ran()[1][5..], ["--cache-size", "1000"]);
     }
 
     #[test]
@@ -299,7 +366,7 @@ mod tests {
         testing::program_says(false, "not running");
         testing::next_process(Some(1), "");
         assert!(device().is_err());
-        assert_eq!(testing::ran()[1][5..], ["--volume-normalization", "loud"]);
+        assert_eq!(testing::ran()[1][5..7], ["--volume-normalization", "loud"]);
     }
 
     #[test]

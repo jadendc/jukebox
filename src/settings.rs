@@ -76,8 +76,11 @@ pub(crate) struct Settings {
     pub(crate) true_shuffle: bool,
     /// Soloist takes the output for itself.
     pub(crate) exclusive: bool,
-    /// The most megabytes that Soloist keeps. Zero for no limit.
+    /// The most megabytes that Soloist keeps, as chosen. Zero where none was: see `cache_limit`.
     pub(crate) cache_mb: u32,
+    /// Chosen to keep all that Soloist plays. Apart from `cache_mb`, whose zero older files have
+    /// without anything having been chosen.
+    pub(crate) cache_unlimited: bool,
     /// Minutes without music before Soloist is stopped. Zero for the usual ten.
     pub(crate) soloist_stop_min: u32,
     pub(crate) lyric_look: LyricLook,
@@ -336,6 +339,20 @@ pub(crate) fn get() -> Rc<Settings> {
 /// As chosen by now, for a process that runs for long: [`get`] reads them once.
 pub(crate) fn fresh() -> Settings {
     read()
+}
+
+/// What Soloist keeps at most where nothing was chosen, in megabytes. Itself, it has no limit.
+const CACHE_MB: u32 = 1000;
+
+impl Settings {
+    /// The most megabytes that Soloist is to keep, or zero for no limit.
+    pub(crate) const fn cache_limit(&self) -> u32 {
+        match (self.cache_unlimited, self.cache_mb) {
+            (true, _) => 0,
+            (false, 0) => CACHE_MB,
+            (false, chosen) => chosen,
+        }
+    }
 }
 
 pub(crate) fn update(change: impl FnOnce(&mut Settings)) -> io::Result<()> {

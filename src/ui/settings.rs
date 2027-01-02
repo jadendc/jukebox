@@ -107,7 +107,8 @@ pub(super) const COLORS: [(&str, &str); 7] = [
 ];
 const STEPS: [i8; 4] = [1, 2, 5, 10];
 const LOUDNESS: [&str; 5] = ["auto", "off", "quiet", "normal", "loud"];
-const CACHES: [u32; 5] = [0, 500, 1000, 5000, 10_000];
+/// Zero for no limit.
+const CACHES: [u32; 5] = [500, 1000, 5000, 10_000, 0];
 /// Minutes without music before Soloist is stopped. Zero for the usual ten.
 const STOPS: [u32; 3] = [0, 2, 1];
 
@@ -248,7 +249,10 @@ fn change(settings: &mut Settings, key: Key, by: isize) {
         Key::Exclusive => flip(&mut settings.exclusive),
         Key::TrueShuffle => flip(&mut settings.true_shuffle),
         Key::History => flip(&mut settings.history),
-        Key::CacheSize => settings.cache_mb = turn(&CACHES, settings.cache_mb, by),
+        Key::CacheSize => {
+            settings.cache_mb = turn(&CACHES, settings.cache_limit(), by);
+            settings.cache_unlimited = settings.cache_mb == 0;
+        }
         Key::SoloistStop => {
             settings.soloist_stop_min = turn(&STOPS, settings.soloist_stop_min, by);
         }
@@ -383,10 +387,10 @@ impl Spotify {
             row(
                 Key::CacheSize,
                 "Soloist cache",
-                if now.cache_mb == 0 {
+                if now.cache_limit() == 0 {
                     "no limit".to_owned()
                 } else {
-                    format!("{} MB", now.cache_mb)
+                    format!("{} MB", now.cache_limit())
                 },
                 &["From the next Soloist start."],
             ),
@@ -1198,10 +1202,14 @@ mod tests {
     fn soloists_output_and_cache_are_chosen_in_the_settings() {
         let mut chosen = Settings::default();
         change(&mut chosen, Key::Exclusive, 1);
+        assert_eq!(chosen.cache_limit(), 1000);
         change(&mut chosen, Key::CacheSize, 1);
-        assert_eq!((chosen.exclusive, chosen.cache_mb), (true, 500));
+        assert_eq!((chosen.exclusive, chosen.cache_limit()), (true, 5000));
         change(&mut chosen, Key::CacheSize, -1);
-        assert_eq!(chosen.cache_mb, 0);
+        change(&mut chosen, Key::CacheSize, -1);
+        change(&mut chosen, Key::CacheSize, -1);
+        assert_eq!(chosen.cache_limit(), 0);
+        assert!(chosen.cache_unlimited);
     }
 
     #[test]

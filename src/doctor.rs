@@ -54,24 +54,40 @@ fn rex(config_dir: Option<&Path>) -> String {
     }
 }
 
+/// How much Soloist keeps, and may.
+fn cache_line() -> Option<String> {
+    soloist::installed().filter(|&there| there)?;
+    let limit = match settings::get().cache_limit() {
+        0 => "with no limit".to_owned(),
+        most => format!("kept to {most} MB"),
+    };
+    let size = soloist::cache_bytes().map(|bytes| format!("{} MB now, ", bytes / (1 << 20)));
+    Some(format!("{}{limit}", size.unwrap_or_default()))
+}
+
 /// A line for each thing that Jukebox needs, `config_dir` being Rex's.
 pub(crate) fn report(config_dir: Option<&Path>) -> String {
-    let login = login();
+    let login = self::login();
     let (program, key) = soloist_lines();
     let plays = match settings::get().player {
         soloist::Player::App => "the Spotify app",
         soloist::Player::Soloist => "Soloist",
     };
+    let rex = rex(config_dir);
+    let cache = cache_line().map(|says| ("Cache", says));
     [
-        ("Login", login.as_str()),
-        ("Plays on", plays),
-        ("Soloist", &program),
-        ("Soloist key", key),
-        ("Rex", &rex(config_dir)),
-        // Last, as it may take several lines, and after the login, which asks Spotify.
-        ("Rate limits", &api::limits()),
+        ("Login", login),
+        ("Plays on", plays.to_owned()),
+        ("Soloist", program),
+        ("Soloist key", key.to_owned()),
+        ("Rex", rex),
     ]
+    .into_iter()
+    .chain(cache)
+    // Last, as it may take several lines, and after the login, which asks Spotify.
+    .chain([("Rate limits", api::limits())])
     .map(|(what, says)| format!("{what:<12} {says}"))
+    .collect::<Vec<_>>()
     .join("\n")
 }
 
