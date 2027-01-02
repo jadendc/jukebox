@@ -80,6 +80,9 @@ local function settle(block)
 end
 
 local function scrolled(block, event)
+  -- A drag that waits is not one of these turns, and the panel's replace what waits.
+  local waiting = block.cache.wheel
+  if waiting and waiting[#waiting] == block.cache.dragged then turn(block) end
   if turned(block, event) then
     block.cache.turns = (block.cache.turns or 0) + 1
     -- A wait that is long overdue was lost, and is started again.

@@ -20,8 +20,6 @@
 - A drag, such as on the volume or a scrollbar, runs the program at most every 50 ms with where it has got to, not once for each movement.
 - Saved lists leave out what a row doesn't say, which makes a long one over a third smaller and quicker to read for each key.
 
-
-
 ## 0.3.3 - 2027-01-02
 
 ### Fixed

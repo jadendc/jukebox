@@ -161,3 +161,11 @@ test("a drag goes to the program as it is by then, and before what follows it", 
   eq(#runs, 2)
   eq(block.cache.wheel, nil)
 end)
+
+test("a turn of the wheel sends a drag that waits before its own", function()
+  local w, wake, block, runs = setup()
+  block.cache.turned = w.now
+  wake.dragged(block, { x = 3, y = 2, kind = "drag", button = "left" })
+  wake.scrolled(block, wheel())
+  eq(runs[1].request.event.kind, "drag")
+end)
