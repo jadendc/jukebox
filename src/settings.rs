@@ -333,6 +333,11 @@ pub(crate) fn get() -> Rc<Settings> {
     NOW.with_borrow_mut(|now| Rc::clone(now.get_or_insert_with(|| Rc::new(read()))))
 }
 
+/// As chosen by now, for a process that runs for long: [`get`] reads them once.
+pub(crate) fn fresh() -> Settings {
+    read()
+}
+
 pub(crate) fn update(change: impl FnOnce(&mut Settings)) -> io::Result<()> {
     let _lock = Lock::brief("settings.lock");
     let mut settings = read();

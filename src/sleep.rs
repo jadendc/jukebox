@@ -6,7 +6,6 @@
 use crate::{
     api::{self, Playback, Source},
     background, live, settings, soloist,
-    state::Report,
     store::{self, now_ms},
     sys,
 };
@@ -117,14 +116,9 @@ fn wait(timer: Timer, until_ms: u64) -> bool {
 
 /// What plays. Where this computer plays, the listener has it already, and Spotify isn't asked.
 fn heard() -> Result<Option<Playback>, api::Error> {
-    if live::active() {
-        let report = Report::load();
-        let progress_ms = report.progress_ms(now_ms());
-        if let Some(now) = report.playback {
-            return Ok(Some(Playback { progress_ms, ..now }));
-        }
-    }
-    api::playback()
+    // The song and the queue from the same place, or the one could be a song behind the other.
+    let local = live::active().then(live::now).flatten();
+    local.map_or_else(api::playback, |now| Ok(Some(now)))
 }
 
 /// Whether the song after `now` is of another album.
@@ -375,22 +369,13 @@ mod tests {
     #[test]
     fn where_this_computer_plays_spotify_is_not_asked_what() {
         testing::login();
-        let now = now_ms();
-        assert!(store::save("live.json", &(now, true)).is_ok());
-        let report = Report {
-            playback: api::Playback {
-                playing: true,
-                duration_ms: 100_000,
-                progress_ms: 99_990,
-                uri: "spotify:track:a".to_owned(),
-                ..Default::default()
-            }
-            .into(),
-            fetched_at_ms: now,
-            ..Report::default()
-        };
-        assert!(store::save("report.json", &report).is_ok());
-        set(now + GIVE_UP_MS, Some(End::Song));
+        assert!(store::save("soloist.json", &std::path::PathBuf::from("soloist")).is_ok());
+        assert!(store::save("live.json", &(now_ms(), true)).is_ok());
+        let said = r#"{"status":"playing","position":{"position_ms":99990},
+            "item":{"uri":"spotify:track:a","decorations":{"playback":{"duration_ms":100000}}}}"#;
+        testing::program_says(true, said);
+        testing::program_says(true, said);
+        set(now_ms() + GIVE_UP_MS, Some(End::Song));
         testing::reply(204, "");
         run();
         // The first thing asked of Spotify is to pause: what plays was already known.

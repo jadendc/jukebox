@@ -148,6 +148,13 @@ fn coming_of(event: &Value) -> Coming {
     }
 }
 
+/// What Soloist plays, asked now. The report can be a moment behind, as the cover and such are got
+/// before a new song is written down.
+pub(crate) fn now() -> Option<Playback> {
+    let device = Report::load().playback.map(|now| now.device_id);
+    snapshot(&soloist::state()?, &device.unwrap_or_default(), now_ms())
+}
+
 /// The queue from Soloist, while it is what plays. Explicit ones can't be told apart in it, so
 /// where they are hidden Spotify is asked.
 pub(crate) fn coming() -> Option<Coming> {
@@ -413,7 +420,9 @@ fn listen(events: &Receiver<Value>, mut child: Option<&mut Process>, device_id: 
         if active && playing {
             last_music = now_ms();
         }
-        if now_ms() > last_music + idle_ms(settings::get().soloist_stop_min) {
+        // Read anew, as the choice can be made while this runs. Only once it could matter.
+        let idle = now_ms().saturating_sub(last_music);
+        if idle > IDLE_MS.min(60_000) && idle > idle_ms(settings::fresh().soloist_stop_min) {
             if let Some(child) = &mut child {
                 child.kill();
                 break;
