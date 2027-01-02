@@ -29,6 +29,12 @@ pub(super) fn draw(
             false if paneled => continue,
             false => ("│", Style::plain().dim()),
         };
+        // On a tinted row it keeps the tint: Rex's padding takes the color of the last column, and
+        // would otherwise show a dark bar beside the panel.
+        let style = match super::chrome::washed(&frame.ops, (x, y)) {
+            Some(behind) => style.bg(behind),
+            None => style,
+        };
         frame.print_styled(x, y, mark, style);
     }
 }
@@ -80,6 +86,22 @@ mod tests {
             (testing::text_of(op), style.and_then(|style| style.fg))
         };
         frame.ops.iter().map(mark).collect()
+    }
+
+    #[test]
+    fn the_thumb_keeps_the_tint_of_its_row() {
+        let _pane = testing::pane();
+        assert!(settings::update(|set| set.set_theme(Theme::Spotify)).is_ok());
+        let mut frame = Frame::new(20, 10);
+        frame.print_styled(1, 1, " ".repeat(20), Style::plain().bg("#351013"));
+        draw(&mut frame, (1, 10), 0, 5, 20);
+        let behind = |row: u16| {
+            let thumb = frame.ops.iter().find(|op| (op.x, op.y) == (20, row));
+            let style = thumb.and_then(|op| op.spans.first()?.style.clone());
+            style.and_then(|style| style.bg)
+        };
+        assert_eq!(behind(1).as_deref(), Some("#351013"));
+        assert_eq!(behind(2), None);
     }
 
     #[test]

@@ -174,7 +174,7 @@ pub(super) fn round_back(frame: &mut Frame) {
 }
 
 /// The color of the blank line that lies under column `x` of row `y`.
-fn washed(ops: &[DrawOp], (x, y): (u16, u16)) -> Option<String> {
+pub(super) fn washed(ops: &[DrawOp], (x, y): (u16, u16)) -> Option<String> {
     ops.iter().rev().filter(|op| op.y == y).find_map(|op| {
         let [span] = op.spans.as_slice() else {
             return None;

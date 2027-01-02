@@ -46,6 +46,7 @@
   fast spin no longer freezes it.
 - A picture scrolled partly out of the side panel is no longer written anew at each step.
 - Liked Songs on Home has its own cover, as in the sidebar, not a plain green square.
+- The side panel's scrollbar no longer leaves a dark bar beside the cover's tint.
 - Writing words on a picture takes about 5 MB of memory, not about 20.
 
 ## 0.3.1 - 2027-01-01
