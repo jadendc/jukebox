@@ -10,7 +10,8 @@ permissions:
 
 # A newer push to a pull request makes the run for the older one of no use.
 concurrency:
-  group: ci-${{ github.ref }}
+  # Each push to `main` has a group of its own: a waiting run there would give way to a newer one.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -20,7 +21,7 @@ env:
 
 jobs:
   lint:
-    name: Format, lints and docs
+    name: Format and lints
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
