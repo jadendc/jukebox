@@ -17,6 +17,7 @@
 - The spans above your top artists no longer hide while something else is said there.
 - With Discord or the now-playing files on, panes are no longer woken every 5 seconds while nothing changes.
 - The copy of a cover for the bar takes no room of its own, and goes when the cover does.
+- Drawn pictures that went unused for 30 days are removed, and logging out removes them all, with the covers of the top result and of `About the artist`.
 
 ### Added
 
