@@ -156,7 +156,7 @@ The screens of the tabs (Now, Search, Library, Queue, History) have the tabs on 
 
 - Liked songs have a `♥` in lists. From 60 columns, lists have column names: a click sorts, the next reverses, the third goes back. From 100 columns, lists that know it show the date added.
 - Albums show their year, song count and total time. A song's page lists more by its artist.
-- Your top artists over 4 weeks, 6 months or a year (`tab`, left, right or a click).
+- Your top songs and top artists over 4 weeks, 6 months or a year (`tab`, left, right or a click).
 - New releases of the artists you follow. Spotify has no list of them, so opening it asks each artist: at most 25 artists (about 60 requests) and once a day; the others come first the next time.
 - Search for songs, albums, artists, playlists, podcasts, episodes and audiobooks.
 - Results show as you type, from two letters, with the closest match on top. Paste a Spotify link or URI into the search to open it (a song opens its page; nothing starts to play).

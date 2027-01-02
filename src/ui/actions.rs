@@ -118,6 +118,8 @@ impl Spotify {
             Source::Liked
             | Source::Recent
             | Source::TopSongs
+            | Source::TopSongsMonth
+            | Source::TopSongsYear
             | Source::Episodes
             | Source::Podcast { .. }
             | Source::Queue,
@@ -135,7 +137,13 @@ impl Spotify {
             // Sent without their albums, so those are not what plays. Nothing does, of a held list.
             if matches!(
                 listing.source,
-                Some(Source::TopSongs | Source::Recent | Source::Episodes)
+                Some(
+                    Source::TopSongs
+                        | Source::TopSongsMonth
+                        | Source::TopSongsYear
+                        | Source::Recent
+                        | Source::Episodes
+                )
             ) {
                 self.show_picked(&Found {
                     context: Some(String::new()),

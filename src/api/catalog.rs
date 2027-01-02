@@ -31,8 +31,10 @@ pub(crate) enum Source {
     SavedAlbums,
     FollowedArtists,
     Recent,
+    /// Of the last six months, as are the top artists; the ones named for another span are not.
     TopSongs,
-    /// Of the last six months; the two below are of other spans.
+    TopSongsMonth,
+    TopSongsYear,
     TopArtists,
     TopMonth,
     TopYear,
@@ -863,16 +865,24 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             let path = format!("me/player/recently-played?limit={LIBRARY_PAGE}{before}");
             Ok(recent_page(&get(path)?))
         }
-        Source::TopSongs => paged("me/top/tracks", None),
-        Source::TopArtists | Source::TopMonth | Source::TopYear => {
+        Source::TopSongs
+        | Source::TopSongsMonth
+        | Source::TopSongsYear
+        | Source::TopArtists
+        | Source::TopMonth
+        | Source::TopYear => {
+            let of = match source {
+                Source::TopArtists | Source::TopMonth | Source::TopYear => "artists",
+                _ => "tracks",
+            };
             // Spotify's usual span is six months.
             let range = match source {
-                Source::TopMonth => "&time_range=short_term",
-                Source::TopYear => "&time_range=long_term",
+                Source::TopMonth | Source::TopSongsMonth => "&time_range=short_term",
+                Source::TopYear | Source::TopSongsYear => "&time_range=long_term",
                 _ => "",
             };
             let body = get(format!(
-                "me/top/artists?limit={LIBRARY_PAGE}&offset={offset}{range}"
+                "me/top/{of}?limit={LIBRARY_PAGE}&offset={offset}{range}"
             ))?;
             Ok(library_page(&body, None, offset, LIBRARY_PAGE))
         }
@@ -1130,6 +1140,14 @@ mod tests {
         let lists = [
             (Source::SavedAlbums, "/me/albums?limit=50&offset=5"),
             (Source::TopSongs, "/me/top/tracks?limit=50&offset=5"),
+            (
+                Source::TopSongsMonth,
+                "/me/top/tracks?limit=50&offset=5&time_range=short_term",
+            ),
+            (
+                Source::TopSongsYear,
+                "/me/top/tracks?limit=50&offset=5&time_range=long_term",
+            ),
             (Source::TopArtists, "/me/top/artists?limit=50&offset=5"),
             (Source::Episodes, "/me/episodes?limit=50&offset=5"),
             (Source::Podcasts, "/me/shows?limit=50&offset=5"),

@@ -472,14 +472,12 @@ impl Spotify {
                     None if search => {
                         frame.print(tabs::COLUMN, tabs::ROW, self.tab_bar(cells));
                     }
-                    None if heads && self.header_rows() == 0 => {}
-                    None => {
-                        if let Some(bar) = self.range_bar() {
-                            frame.print(3, 4, bar);
-                        }
-                    }
+                    None => {}
                 }
             }
+        }
+        if let Some(bar) = self.range_bar() {
+            frame.print(3, super::range::ROW, bar);
         }
         if rows_from > ROWS_FROM {
             self.draw_header(frame, &listing, ROWS_FROM);
@@ -699,6 +697,8 @@ impl Spotify {
                 Source::Liked
                     | Source::Playlist { .. }
                     | Source::TopSongs
+                    | Source::TopSongsMonth
+                    | Source::TopSongsYear
                     | Source::Recent
                     | Source::Queue
             )
@@ -785,7 +785,9 @@ impl Spotify {
             Some(Source::SavedAlbums) => "Saved albums",
             Some(Source::FollowedArtists) => "Followed artists",
             Some(Source::Recent) => "Recently played",
-            Some(Source::TopSongs) => "Your top songs",
+            Some(Source::TopSongs | Source::TopSongsMonth | Source::TopSongsYear) => {
+                "Your top songs"
+            }
             Some(Source::TopArtists | Source::TopMonth | Source::TopYear) => "Your top artists",
             Some(Source::Releases) => "New releases",
             Some(Source::Episodes) => "Saved episodes",

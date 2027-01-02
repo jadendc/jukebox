@@ -14,12 +14,14 @@
 - What was just done, such as setting the sleep timer, is said on lists that are empty, loading or failed too.
 - Turning `Now-playing files` off while Discord stays on empties the files, which kept naming the last song.
 - The sort menu no longer stays open on the next playlist.
+- The spans above your top artists no longer hide while something else is said there.
 
 ### Added
 
 - `O` opens the sort menu of a playlist, and the arrows and Enter work in it. Its button shows which way the list is sorted.
 - Help and the tour say what right and double clicks do, and help lists the drawer's keys and how to forget a pick.
 - Backspace goes back wherever Esc does, and `j` and `k` scroll the help.
+- Your top songs can be of the last 4 weeks, 6 months or year, as your top artists can.
 
 ### Changed
 
