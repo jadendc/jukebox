@@ -22,6 +22,7 @@ this script can't press anything, so you click what the page says, when it says 
 """
 
 import argparse
+import atexit
 import ctypes as C
 import ctypes.wintypes as W
 import hashlib
@@ -213,7 +214,11 @@ def command_line(handle):
 def role(name, line):
     """What kind of run a process is. Only command words are kept, never what follows them."""
     rest = line.split('"', 2)[-1] if line.startswith('"') else line.partition(" ")[2]
-    words = rest.split()
+    # It ended before it could be asked.
+    if not line:
+        return f"{name.rsplit('.', 1)[0]} (unknown)"
+    # Rex starts the pane with this where it shows pictures.
+    words = [word for word in rest.split() if word != "--pictures"]
     if name.startswith("rexkit-jukebox"):
         taken = words[:2] if words[:1] == ["--soloist"] else words[:1]
         return " ".join(["jukebox", *(taken or ["pane"])])
@@ -286,6 +291,15 @@ def capture(block):
 def shown(block):
     """The pane's words above the player bar, without pictures and clocks, to see a change."""
     return re.sub(r"[^A-Za-z]+", " ", "\n".join(capture(block).rstrip().splitlines()[:-6]))
+
+
+def setting(name):
+    path = os.path.join(os.environ["APPDATA"], "rexkit-jukebox", "settings.json")
+    try:
+        with open(path, encoding="utf-8") as file:
+            return json.load(file).get(name)
+    except (OSError, ValueError):
+        return None
 
 
 def playback():
@@ -682,8 +696,10 @@ def main():
     if missing := [TITLES[app] for app in apps if not programs[app]]:
         sys.exit(f"not found: {', '.join(missing)}")
     say("WARNING: closing Rex, Soloist and Spotify")
+    pictures_were_off = setting("pictures_off")
     if args.pictures:
         subprocess.run(["rexkit-jukebox", "pictures", "off"], check=True)
+        atexit.register(lambda: pictures_were_off or subprocess.run(["rexkit-jukebox", "pictures", "on"]))
     for app in apps:
         try:
             show(state=f"{TITLES[app]}: restarting", start=None, end=None, next="",
@@ -701,9 +717,6 @@ def main():
         except SystemExit as error:  # keep what the other app gave
             wrong.append(f"{TITLES[app]}: {error}")
             say(wrong[-1])
-    if args.pictures:
-        # Back on, as it was before unless it was turned off by hand.
-        subprocess.run(["rexkit-jukebox", "pictures", "on"], check=True)
     if not figures:
         show(bad=True, state="stopped", now="; ".join(wrong), next="")
         time.sleep(2)

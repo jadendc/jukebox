@@ -67,7 +67,10 @@ pub fn run() -> ExitCode {
         let done = rexkit_block::run(pane, &install::options());
         done.map(|()| String::new()).map_err(|err| err.to_string())
     });
-    trace::write(words.first().map_or("pane", |&word| word), started);
+    let command = words.first().copied();
+    // Rex starts the pane with this where it shows pictures.
+    let command = command.filter(|&word| word != install::PICTURES);
+    trace::write(command.unwrap_or("pane"), started);
     report(done)
 }
 
