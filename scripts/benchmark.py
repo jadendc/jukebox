@@ -4,6 +4,11 @@
     python scripts/benchmark.py
     python scripts/benchmark.py --only rex
     python scripts/benchmark.py --compare bench-results/earlier.json
+    python scripts/benchmark.py --only jukebox --scenario paused --seconds 300
+    python scripts/benchmark.py --only jukebox --scenario lyrics --pictures off
+
+Scenarios other than `active` set Jukebox up, then leave it alone and measure only what follows:
+`lyrics` with them open, `paused` with the song stopped, `open` with it playing on Home.
 
 WARNING: it closes Rex, Soloist and Spotify completely, and every Rex session with them, so anything
 running in Rex is lost. Run it from a terminal outside Rex.
@@ -50,6 +55,10 @@ SESSION = [
     (45, "resume", "Play again"),
     (50, "skip", "Skip once"),
 ]
+# What sets each quiet scenario up. Measuring starts SETTLE after its first second.
+SCENARIOS = {"active": SESSION, "open": SESSION[:3], "lyrics": SESSION[:4],
+             "paused": SESSION[:3] + [(22, "pause", "Pause")]}
+SETTLE = 30
 
 PAGE = b"""<!doctype html>
 <meta charset="utf-8">
@@ -93,7 +102,7 @@ setInterval(tick, 250);
 """
 
 STATE = {"state": "getting ready", "now": "Keep your hands off until the timer ends.", "next": "",
-         "start": None, "end": None, "bad": False, "rows": None}
+         "length": SECONDS + COUNTDOWN, "start": None, "end": None, "bad": False, "rows": None}
 
 
 def show(**changes):
@@ -104,8 +113,8 @@ class Timer(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/state":
             start, end = STATE["start"], STATE["end"]
-            elapsed = 0 if start is None else min(SECONDS + COUNTDOWN, (end or time.perf_counter()) - start)
-            body = json.dumps({**STATE, "elapsed": elapsed, "seconds": SECONDS + COUNTDOWN}).encode()
+            elapsed = 0 if start is None else min(STATE["length"], (end or time.perf_counter()) - start)
+            body = json.dumps({**STATE, "elapsed": elapsed, "seconds": STATE["length"]}).encode()
             kind = "application/json"
         else:
             body, kind = PAGE, "text/html; charset=utf-8"
@@ -185,6 +194,36 @@ def cycles(handle):
     count = C.c_ulonglong()
     kernel.QueryProcessCycleTime(handle, C.byref(count))
     return count.value
+
+
+class UNICODE_STRING(C.Structure):
+    _fields_ = [("length", W.USHORT), ("maximum", W.USHORT), ("buffer", C.c_void_p)]
+
+
+def command_line(handle):
+    """What a process was started with, or nothing where Windows won't say."""
+    buffer, size = C.create_string_buffer(65536), W.ULONG()
+    # 60: ProcessCommandLineInformation.
+    if ntdll.NtQueryInformationProcess(handle, 60, buffer, len(buffer), C.byref(size)):
+        return ""
+    text = UNICODE_STRING.from_buffer(buffer)
+    return C.wstring_at(text.buffer, text.length // 2) if text.buffer else ""
+
+
+def role(name, line):
+    """What kind of run a process is. Only command words are kept, never what follows them."""
+    rest = line.split('"', 2)[-1] if line.startswith('"') else line.partition(" ")[2]
+    words = rest.split()
+    if name.startswith("rexkit-jukebox"):
+        taken = words[:2] if words[:1] == ["--soloist"] else words[:1]
+        return " ".join(["jukebox", *(taken or ["pane"])])
+    if name == "soloist.exe":
+        if "--type=" in rest:
+            return "soloist helper"
+        return " ".join(["soloist", *words[words.index("ctl"):][:2]]) if "ctl" in words else "soloist"
+    if name in ("rex.exe", "rexkit.exe") and words and words[0].replace("-", "").isalpha():
+        return f"{name[:-4]} {words[0]}"
+    return name.rsplit(".", 1)[0]
 
 
 def cycles_per_second():
@@ -447,6 +486,9 @@ class Meter(threading.Thread):
         self.per_second, self.done = per_second, threading.Event()
         self.parts = parts
         self.samples, self.names = [], set()
+        self.roles, self.by_role = {}, []
+        # Where what is measured starts, for what runs before it to be left out.
+        self.since = 0
 
     def run(self):
         seen, groups, me = {}, {}, os.getpid()
@@ -467,29 +509,50 @@ class Meter(threading.Thread):
                     groups[pid] = group
                     self.names.add(name)
                     seen[pid] = (group, handle, cycles(handle) if first else 0)
+                    self.roles[pid] = role(name, command_line(handle))
             first = False
             if time.perf_counter() >= due:
                 alive = {p for p, _, _ in found}
                 memory = dict.fromkeys(self.parts, 0.0)
+                each = {}
                 for pid, (group, handle, _) in seen.items():
                     one = MEMORY()
                     one.cb = C.sizeof(one)
                     if group in memory and pid in alive and kernel.K32GetProcessMemoryInfo(handle, C.byref(one), one.cb):
                         memory[group] += one.private_ws / 2**20
+                        each[pid] = one.private_ws / 2**20
                 used = {g: sum(cycles(h) - b for x, h, b in seen.values() if x == g) for g in self.parts}
                 self.samples.append((time.perf_counter() - start, memory, used))
+                self.by_role.append((each, {pid: cycles(h) - b for pid, (_, h, b) in seen.items()}))
                 due += 0.5
             time.sleep(0.002)
         for _, handle, _ in seen.values():
             kernel.CloseHandle(handle)
 
+    def processes(self):
+        """Each kind of process: how many started, and what they took."""
+        samples, by_role = self.samples[self.since:], self.by_role[self.since:]
+        wall = samples[-1][0] - samples[0][0]
+        before, after = by_role[0][1], by_role[-1][1]
+        out = {}
+        for pid, kind in self.roles.items():
+            used = after.get(pid, 0) - before.get(pid, 0)
+            memory = sum(each.get(pid, 0) for each, _ in by_role) / len(by_role)
+            one = out.setdefault(kind, {"started": 0, "cpu_pct": 0.0, "average_mb": 0.0})
+            one["started"] += pid not in before
+            one["cpu_pct"] += 100 * used / self.per_second / wall
+            one["average_mb"] += memory
+        return {kind: {key: round(value, 3) for key, value in one.items()}
+                for kind, one in sorted(out.items()) if any(one.values())}
+
     def figures(self):
         """Memory in MB and CPU as a share of one core, for each part and for all of them."""
-        wall = self.samples[-1][0] - self.samples[0][0]
+        samples = self.samples[self.since:]
+        wall = samples[-1][0] - samples[0][0]
         out = {}
         for name, parts in [(g, (g,)) for g in self.parts] + [("total", self.parts)]:
-            memory = [sum(m[g] for g in parts) for _, m, _ in self.samples]
-            used = sum(self.samples[-1][2][g] - self.samples[0][2][g] for g in parts)
+            memory = [sum(m[g] for g in parts) for _, m, _ in samples]
+            used = sum(samples[-1][2].get(g, 0) - samples[0][2].get(g, 0) for g in parts)
             out[name] = {"average_mb": round(sum(memory) / len(memory), 1),
                          "peak_mb": round(max(memory), 1),
                          "end_mb": round(sum(memory[-20:]) / len(memory[-20:]), 1),
@@ -497,8 +560,9 @@ class Meter(threading.Thread):
         return out
 
 
-def session(app, block):
-    """One minute of use while measuring. Returns the figures, what failed and what disturbed it."""
+def session(app, block, scenario, seconds):
+    """A time of use while measuring. Returns the figures, each kind of process's share, what failed
+    and what disturbed it."""
     per_second = cycles_per_second()
     zero = countdown(app) + COUNTDOWN
     meter, wrong, notes = Meter(per_second, PARTS[app]), [], set()
@@ -515,8 +579,10 @@ def session(app, block):
             time.sleep(0.2)
 
     idle = app == "rex"
+    steps = [] if idle else SCENARIOS[scenario]
+    quiet = scenario != "active" and not idle
     show(state=f"{TITLES[app]}: running", now="Nothing to do. Hands off." if idle else "Home", next="")
-    for number, (at, step, words) in enumerate([] if idle else SESSION):
+    for at, step, words in steps:
         coming = f"In {{}} s: {words}"
         while (left := at - (time.perf_counter() - zero)) > 0:
             show(next=coming.format(round(left)))
@@ -528,13 +594,16 @@ def session(app, block):
             wrong.append(f"step {step} came {late:.0f} s late")
         if app == "jukebox" and (failed := do(block, step)):
             wrong.append(f"at {at} s, {failed}")
-    wait(SECONDS)
+    if quiet:
+        wait(steps[-1][0] + SETTLE)
+        meter.since = len(meter.samples)
+    wait(time.perf_counter() - zero + seconds if quiet else seconds)
     show(end=time.perf_counter())
     meter.done.set()
     meter.join()
     if WINDOWS[app] not in meter.names:
         wrong.append(f"{WINDOWS[app]} was not measured")
-    return meter.figures(), wrong, sorted(notes)
+    return meter.figures(), meter.processes(), wrong, sorted(notes)
 
 
 def build():
@@ -577,11 +646,17 @@ def main():
     parser.add_argument("--out", help="where to write the result (default: bench-results/<time>.json)")
     parser.add_argument("--compare", help="an earlier result, to show the change from it")
     parser.add_argument("--no-page", action="store_true", help="don't open the timer page")
+    parser.add_argument("--scenario", choices=SCENARIOS, default="active")
+    parser.add_argument("--seconds", type=int, default=SECONDS, help="how long to measure")
+    parser.add_argument("--pictures", choices=("off",), help="measure with pictures turned off")
     args = parser.parse_args()
     if sys.platform != "win32":
         sys.exit("this measures with Windows' own counters, so it runs on Windows only")
-    global kernel, user
+    global kernel, user, ntdll
     kernel, user = windows()
+    ntdll = C.WinDLL("ntdll")
+    ntdll.NtQueryInformationProcess.argtypes = [W.HANDLE, C.c_int, C.c_void_p, W.ULONG,
+                                                C.POINTER(W.ULONG)]
     kernel.GetCurrentThread.restype = W.HANDLE
     kernel.QueryThreadCycleTime.argtypes = [W.HANDLE, C.POINTER(C.c_ulonglong)]
     if inside_rex():
@@ -592,7 +667,9 @@ def main():
             earlier = json.load(file)
     if not args.no_page:
         open_timer()
-    figures, wrong, notes = {}, [], []
+    quiet = SCENARIOS[args.scenario][-1][0] + SETTLE if args.scenario != "active" else 0
+    show(length=quiet + args.seconds + COUNTDOWN)
+    figures, shares, wrong, notes = {}, {}, [], []
     apps = [args.only] if args.only else ["jukebox", "rex", "spotify"]
     # Found before anything is closed, so that a missing program is said at once.
     rexapp = program_path("rexapp.exe", r"%ProgramFiles%\Superlogical\Rex\rexapp.exe")
@@ -605,6 +682,8 @@ def main():
     if missing := [TITLES[app] for app in apps if not programs[app]]:
         sys.exit(f"not found: {', '.join(missing)}")
     say("WARNING: closing Rex, Soloist and Spotify")
+    if args.pictures:
+        subprocess.run(["rexkit-jukebox", "pictures", "off"], check=True)
     for app in apps:
         try:
             show(state=f"{TITLES[app]}: restarting", start=None, end=None, next="",
@@ -615,17 +694,23 @@ def main():
             else:
                 (start_rex if app == "rex" else start_spotify)(programs[app])
                 block = None
-            figures[app], failed, disturbed = session(app, block)
+            figures[app], shares[app], failed, disturbed = session(app, block, args.scenario,
+                                                                  args.seconds)
             wrong += [f"{TITLES[app]}: {one}" for one in failed]
             notes += [f"{TITLES[app]}: {one}" for one in disturbed]
         except SystemExit as error:  # keep what the other app gave
             wrong.append(f"{TITLES[app]}: {error}")
             say(wrong[-1])
+    if args.pictures:
+        # Back on, as it was before unless it was turned off by hand.
+        subprocess.run(["rexkit-jukebox", "pictures", "on"], check=True)
     if not figures:
         show(bad=True, state="stopped", now="; ".join(wrong), next="")
         time.sleep(2)
         sys.exit(1)
-    result = {"build": build(), "seconds": SECONDS, "invalid": wrong, "notes": notes, "figures": figures}
+    result = {"build": build(), "seconds": args.seconds, "scenario": args.scenario,
+              "pictures": args.pictures or "on", "invalid": wrong, "notes": notes,
+              "figures": figures, "processes": shares}
     out = args.out or os.path.join("bench-results", time.strftime("%Y%m%d-%H%M%S") + ".json")
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     with open(out, "w", encoding="utf-8") as file:
@@ -636,6 +721,11 @@ def main():
         print("| " + " | ".join(row) + " |")
         if not number:
             print("| --- " * len(row) + "|")
+    for app, kinds in shares.items():
+        print(f"\n{TITLES[app]}, by process:\n\n| Process | Started | CPU | Average MB |")
+        print("| --- | --- | --- | --- |")
+        for kind, one in kinds.items():
+            print(f"| {kind} | {one['started']:.0f} | {one['cpu_pct']:.2f}% | {one['average_mb']:.1f} |")
     print()
     for note in notes:
         say("note:", note)
