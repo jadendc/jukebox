@@ -36,6 +36,10 @@
 - Picking a song from the box under the search box leaves you on your page.
 - `Clear recent searches` and `Remove from stations` are asked about a second time, and unliking says that `f` takes it back.
 - With Soloist, the song shown is compared with the one it plays every 30 seconds, not 10, which starts a third as many processes. A wrong name can stay that much longer.
+- The index of covers is written once for every four that are got, not for each.
+- A long list is read once for each page that is loaded, not twice.
+
+
 
 
 
