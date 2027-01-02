@@ -35,11 +35,23 @@ end
 
 -- The same for a small cover, which has a file of its own that never changes.
 local function show_thumb(block, frame, path, at)
+  local cell = block.cache.rexkit_cell
+  local shape = cell and cell.wide .. " " .. cell.tall
+  local kept = block.cache.rexkit_images and block.cache.rexkit_images[path]
+  -- Fitted to cells of another shape, as before Rex had said theirs, or before a zoom.
+  if kept and kept.shape ~= shape then kept.checked = 0 end
   local ok, columns = pcall(function() return kit.image(block, frame, path, at) end)
   -- The kit looks at a picture's file every two seconds while it is drawn, in case it changed.
-  -- These never do, so one that is ready isn't looked at again. Another size still is.
-  local kept = block.cache.rexkit_images and block.cache.rexkit_images[path]
-  if kept and kept.lines then kept.checked = math.huge end
+  -- These never do, so the next look is put off for a minute, which is also when a new size of
+  -- cell is heard of. Another size of space is looked at at once.
+  kept = block.cache.rexkit_images and block.cache.rexkit_images[path]
+  if kept and kept.lines then
+    kept.shape = shape
+    if kept.checked ~= kept.put_off then
+      kept.put_off = kept.checked + 58
+      kept.checked = kept.put_off
+    end
+  end
   return ok and columns ~= nil
 end
 
