@@ -337,9 +337,7 @@ fn kept(what: &str) -> (PathBuf, bool) {
     match used {
         // Marked as used, at most once a day, so that it isn't trimmed while it shows.
         Some(used) if older(used, DAY) => touch(&path),
-        Some(_) => {}
-        // One is about to be made, which is the time to make room.
-        None => trim(),
+        _ => {}
     }
     (path, used.is_some())
 }
@@ -386,6 +384,9 @@ fn width_of(path: &PathBuf) -> Option<usize> {
 /// may be reading.
 pub(crate) fn save(path: &PathBuf, (width, height): (usize, usize), pixels: &[u8]) -> Option<()> {
     fs::create_dir_all(path.parent()?).ok()?;
+    // A picture is being made, which is the time to make room. Not where one is only looked for,
+    // as some can't be drawn and are looked for on every run.
+    trim();
     let part = path.with_extension(format!("{}.part", std::process::id()));
     let file = fs::File::create(&part).ok()?;
     let size = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
@@ -923,8 +924,8 @@ mod tests {
         aged(&part, 40);
         // Drawn again, so it counts as used from now.
         assert!(kept("one").1);
-        // Another is about to be made.
-        assert!(!kept("three").1);
+        // Another is made.
+        assert!(save(&kept("three").0, (1, 1), &[0; 4]).is_some());
         assert!(used.exists() && !unused.exists() && !part.exists());
         forget();
         assert!(!used.exists());

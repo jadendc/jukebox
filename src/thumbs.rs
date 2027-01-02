@@ -264,13 +264,13 @@ impl Thumbs {
 /// Gets each of `urls` that isn't kept. This is the background process's work.
 pub(crate) fn fetch(urls: &[&str]) {
     let pictures = cover::pictures();
-    let have = Thumbs::load();
     // The index is long, so it is written for several covers at once. Few enough that they still
     // show as they come.
     let made = Mutex::new(Vec::new());
     each_at_once(urls, AT_ONCE, |url| {
         let key = cover::key(url);
-        let got = (!have.complete(&key, pictures))
+        // Read anew for each, as another process may have got it since.
+        let got = (!Thumbs::load().complete(&key, pictures))
             .then(|| cover::download(url))
             .flatten()
             .and_then(|jpeg| Picture::decode(&jpeg));
