@@ -1103,9 +1103,11 @@ impl RexBlock for Spotify {
         if self.one_shot {
             self.end_frame(frame);
         }
+        crate::trace::frame(frame);
     }
 
     fn on_tick(&mut self, _elapsed_ms: u64) {
+        crate::trace::op("tick");
         self.thrown_away = true;
         self.arrive();
         self.take_aim();
@@ -1141,6 +1143,7 @@ impl RexBlock for Spotify {
     }
 
     fn on_key(&mut self, event: KeyEvent) {
+        crate::trace::op("key");
         self.clicked = None;
         let how = travel::Move::of_key(&event.key);
         self.tracked(how, |pane| pane.key(&event));
@@ -1151,6 +1154,7 @@ impl RexBlock for Spotify {
     }
 
     fn on_mouse(&mut self, mut event: MouseEvent) {
+        crate::trace::op("mouse");
         // A song let go outside the list is still held, and would shift every later release.
         if event.kind == MouseKind::Down {
             self.screen.drag = None;
@@ -1211,6 +1215,7 @@ impl RexBlock for Spotify {
     }
 
     fn on_method(&mut self, name: &str, _args: Value) -> Result<Value, String> {
+        crate::trace::op("method");
         if !self.logged_in {
             return Err("not logged in".to_owned());
         }

@@ -47,6 +47,7 @@ mod sys;
 mod testing;
 mod theme;
 mod thumbs;
+mod trace;
 mod ui;
 
 use std::{env, io, path::Path, process::ExitCode};
@@ -54,6 +55,7 @@ use std::{env, io, path::Path, process::ExitCode};
 /// What both programs do: `rexkit-jukebox` for the terminal, and `rexkit-jukeboxw` for Rex, which
 /// on Windows has no console, and so no console host is started beside each of its runs.
 pub fn run() -> ExitCode {
+    let started = std::time::Instant::now();
     store::migrate();
     let args: Vec<String> = env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -65,6 +67,10 @@ pub fn run() -> ExitCode {
         let done = rexkit_block::run(pane, &install::options());
         done.map(|()| String::new()).map_err(|err| err.to_string())
     });
+    let command = words.first().copied();
+    // Rex starts the pane with this where it shows pictures.
+    let command = command.filter(|&word| word != install::PICTURES);
+    trace::write(command.unwrap_or("pane"), started);
     report(done)
 }
 

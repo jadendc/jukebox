@@ -25,6 +25,11 @@ mod real {
 
     /// Starts this program again.
     pub(crate) fn run_in_background(words: &[&str]) -> io::Result<()> {
+        // For `scripts/replay.py`, whose made-up account must not reach Spotify. Rex only starts
+        // the work itself on Windows.
+        if std::env::var_os("JUKEBOX_NO_BACKGROUND").is_some() {
+            return Ok(());
+        }
         rexkit_block::process::run_in_background(words).map(drop)
     }
 

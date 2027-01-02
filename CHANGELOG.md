@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- `scripts/replay.py` times single events, and `JUKEBOX_LOG` names a file that gets a line for each run of the program.
+- The benchmark says what each kind of process takes, and can measure with the song paused, with lyrics open or without pictures.
+
+
 ## 0.3.3 - 2027-01-02
 
 ### Fixed
