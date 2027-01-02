@@ -96,6 +96,20 @@ local function scrolled(block, event)
   if #turns == 1 then block:after(0.05, turn) end
 end
 
+-- A drag comes as many events too, and only where it has got to matters. It waits with the turns,
+-- so that a key or the release, which send those first, never overtake it.
+local function dragged(block, event)
+  local line = rex.json.encode({ op = "mouse", event = event })
+  local waiting = block.cache.wheel or {}
+  block.cache.wheel = waiting
+  local at, first = #waiting, #waiting == 0
+  if at == 0 or waiting[at] ~= block.cache.dragged then at = at + 1 end
+  waiting[at], block.cache.dragged = line, line
+  if rex.time.monotonic() - (block.cache.turned or 0) >= 0.05 then return turn(block) end
+  -- Only for the first that waits: the others go with it.
+  if first then block:after(0.05, turn) end
+end
+
 -- Whether there may be something new: the time the last frame asked for has come, or a
 -- background process has changed a file since it was made.
 local function fresh(block)

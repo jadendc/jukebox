@@ -17,6 +17,10 @@
 - In low power mode, an idle pane is looked at once a minute, not every 10 seconds.
 - The pane styles a line once, not each time it is drawn, and no longer looks at its small pictures' files every two seconds.
 - In low power mode, Soloist's covers are taken at 300 pixels, as the Web API's are, not 640.
+- A drag, such as on the volume or a scrollbar, runs the program at most every 50 ms with where it has got to, not once for each movement.
+- Saved lists leave out what a row doesn't say, which makes a long one over a third smaller and quicker to read for each key.
+
+
 
 
 
