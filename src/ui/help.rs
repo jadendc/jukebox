@@ -121,7 +121,7 @@ fn card(title: &str, keys: &[(&str, &str)], wide: u16) -> Vec<Row> {
         Style::plain().fg(accent())
     };
     let room = usize::from(wide.saturating_sub(4)).max(1);
-    let heading = Style::plain().fg(set.accent()).bold();
+    let heading = Style::plain().fg(accent()).bold();
     let mut rows = vec![Row::new(), Row::new(), Row::new()];
     rows[1].push((2, truncate(title, room), on_card(heading)));
     for &(key, about) in keys {
