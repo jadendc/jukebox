@@ -120,6 +120,8 @@ impl Spotify {
         if to == from {
             return;
         }
+        // It belongs to the list that was left.
+        self.screen.sort_menu = false;
         if to.view != View::Settings && self.logged_in && !settings::get().reopen_off {
             // Without it, the next pane starts on Now.
             let _ = store::write(&store::path(FILE), &to);

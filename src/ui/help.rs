@@ -68,6 +68,7 @@ const KEYS: &[(&str, &str)] = &[
     ("down  x", "recent searches: choose one, forget it"),
     ("o  y", "open in Spotify, copy the link"),
     ("s  S", "sort, reverse"),
+    ("O", "sort and view menu of a playlist"),
     ("v", "filter: enter keeps it, esc clears it"),
     ("' letter", "jump to the next row that starts with it"),
     ("left  right", "type of search result, or of your library"),

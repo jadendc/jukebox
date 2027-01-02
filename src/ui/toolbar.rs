@@ -5,7 +5,7 @@ use super::{accent, cells, view::Sort, Mode, Spotify, View};
 use crate::{api::Source, settings};
 use rexkit_block::{
     widgets::{truncate, width, List},
-    Frame, MouseEvent, MouseKind, Style,
+    Frame, KeyEvent, MouseEvent, MouseKind, Style,
 };
 
 const SEARCH: &str = " ⌕ ";
@@ -85,7 +85,13 @@ impl Spotify {
             Line::Order(sort, _, name) if sort == self.screen.sort => Some(name),
             _ => None,
         });
-        let says = format!("{} ≡", sorted.unwrap_or("Custom order"));
+        // Which way it goes, as the column names have it. The list's own order has none unless turned.
+        let arrow = match (self.screen.sort != Sort::List, self.screen.reverse) {
+            (_, true) => " ↓",
+            (true, false) => " ↑",
+            (false, false) => "",
+        };
+        let says = format!("{}{arrow} ≡", sorted.unwrap_or("Custom order"));
         let sort = pane.saturating_sub(cells(&says) + 2);
         let open = matches!(self.screen.mode, Mode::Filter) || !self.screen.filter.is_empty();
         let wide = if open { BOX } else { cells(SEARCH) };
@@ -144,6 +150,7 @@ impl Spotify {
         let palette = settings::get().palette();
         let x = self.body().0.saturating_sub(MENU + 1);
         let compact = settings::get().compact_rows;
+        let mut at = 0;
         for (y, line) in (button + 1..).zip(lines(self.on_liked())) {
             if y >= frame.height {
                 break;
@@ -159,6 +166,12 @@ impl Spotify {
                 _ => Style::plain(),
             };
             let mark = if chosen { "✓" } else { "" };
+            let style = if self.screen.sort_at == Some(at) && !matches!(line, Line::Heading(_)) {
+                style.underline().bold()
+            } else {
+                style
+            };
+            at += usize::from(!matches!(line, Line::Heading(_)));
             let room = usize::from(MENU - 4);
             let row = format!(" {says:<room$}{mark:<2} ");
             frame.print_styled(x, y, row, style.bg(palette.button));
@@ -181,15 +194,8 @@ impl Spotify {
             let picked = (place.y + 1..)
                 .zip(lines(self.on_liked()))
                 .find(|&(y, _)| y == row && (x..x + MENU).contains(&column));
-            match picked.map(|(_, line)| line) {
-                Some(Line::Order(sort, reverse, _)) => self.sort_by(sort, reverse),
-                Some(Line::View(compact, _)) => {
-                    // A setting that can't be kept leaves the rows as they are.
-                    let _ = settings::update(|set| set.compact_rows = compact);
-                    self.screen.list = List::default();
-                }
-                Some(Line::Heading(_)) => self.screen.sort_menu = true,
-                None => {}
+            if let Some((_, line)) = picked {
+                self.apply(line);
             }
             return true;
         }
@@ -205,9 +211,65 @@ impl Spotify {
         let (x, says) = place.sort;
         if (x..x + cells(&says)).contains(&column) {
             self.screen.sort_menu = true;
+            self.screen.sort_at = None;
             return true;
         }
         false
+    }
+
+    fn apply(&mut self, line: Line) {
+        match line {
+            Line::Order(sort, reverse, _) => self.sort_by(sort, reverse),
+            Line::View(compact, _) => {
+                // A setting that can't be kept leaves the rows as they are.
+                let _ = settings::update(|set| set.compact_rows = compact);
+                self.screen.list = List::default();
+            }
+            // A click on a heading leaves the menu open.
+            Line::Heading(_) => self.screen.sort_menu = true,
+        }
+    }
+
+    /// `O` opens the menu, and in it the arrows move and Enter picks. `false` if the key is for
+    /// something else.
+    pub(super) fn sort_menu_key(&mut self, event: &KeyEvent) -> bool {
+        let shows = self.toolbar().is_some() && matches!(self.screen.mode, Mode::Browse);
+        let opens = matches!(event.key.as_str(), "O" | "o") && (event.key == "O" || event.shift);
+        if event.ctrl || event.alt || !shows {
+            self.screen.sort_menu &= shows;
+            return false;
+        }
+        if !self.screen.sort_menu {
+            if opens {
+                self.screen.sort_menu = true;
+                self.screen.sort_at = Some(0);
+            }
+            return opens;
+        }
+        let picks: Vec<Line> = lines(self.on_liked())
+            .filter(|line| !matches!(line, Line::Heading(_)))
+            .collect();
+        let at = self.screen.sort_at;
+        match event.key.as_str() {
+            "Down" | "j" => self.screen.sort_at = Some(at.map_or(0, |at| (at + 1) % picks.len())),
+            "Up" | "k" => {
+                let last = picks.len() - 1;
+                let up = at.map(|at| at.checked_sub(1).unwrap_or(last));
+                self.screen.sort_at = Some(up.unwrap_or(last));
+            }
+            "Enter" => {
+                self.screen.sort_menu = false;
+                if let Some(line) = at.and_then(|at| picks.get(at)) {
+                    self.apply(*line);
+                }
+            }
+            "Esc" | "Backspace" => self.screen.sort_menu = false,
+            _ => {
+                self.screen.sort_menu = false;
+                return opens;
+            }
+        }
+        true
     }
 
     /// Sorts by what the menu names. Named again, it turns around.

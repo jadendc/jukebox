@@ -285,6 +285,9 @@ struct Screen {
     /// The menu that sorts a playlist is open.
     #[serde(default)]
     sort_menu: bool,
+    /// The line of that menu that the keys are on, counting those that can be picked.
+    #[serde(default)]
+    sort_at: Option<usize>,
     /// The recent search that is selected.
     #[serde(default)]
     recent_at: usize,
@@ -1256,6 +1259,9 @@ impl Spotify {
         }
         if self.screen.menu.is_some() {
             return self.menu_key(&event.key);
+        }
+        if self.sort_menu_key(event) {
+            return;
         }
         if self.overlay_key(event)
             || self.top_tab_key(event)

@@ -13,14 +13,11 @@
 - An accent color of your own, such as white, stays readable on the light themes.
 - What was just done, such as setting the sleep timer, is said on lists that are empty, loading or failed too.
 - Turning `Now-playing files` off while Discord stays on empties the files, which kept naming the last song.
+- The sort menu no longer stays open on the next playlist.
 
+### Added
 
-
-
-
-
-
-
+- `O` opens the sort menu of a playlist, and the arrows and Enter work in it. Its button shows which way the list is sorted.
 
 ## 0.3.2 - 2027-01-02
 
