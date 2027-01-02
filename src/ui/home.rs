@@ -338,15 +338,7 @@ impl Spotify {
     ) {
         let rows = wide / 2;
         if row.uri == liked().uri {
-            let blank = " ".repeat(usize::from(wide));
-            for line in y..y + rows {
-                let heart = if line == y + rows / 2 {
-                    format!("{:^1$}", "♥", usize::from(wide))
-                } else {
-                    blank.clone()
-                };
-                frame.print_styled(x, line, heart, super::chrome::accent_fill());
-            }
+            self.draw_heart(frame, (x, y, wide, rows));
         } else if !self
             .thumbs()
             .draw_card(frame, (x, y), wide, &row.image, self.marks_pictures())

@@ -19,11 +19,12 @@ use super::{
 };
 use crate::{
     api::{Playback, Source},
+    art::{self, Place},
     cover::{self, Cover},
 };
 use rexkit_block::{
     widgets::{truncate, width},
-    Frame, MouseEvent, MouseKind, Span, Style,
+    DrawOp, Frame, MouseEvent, MouseKind, Span, Style,
 };
 
 pub(super) const TAB_ROW: u16 = 1;
@@ -98,6 +99,90 @@ pub(super) fn chip_fill() -> Style {
     } else {
         accent_fill()
     }
+}
+
+/// `label`, drawn in `style` at `x` of row `y`, as a button with round ends: the two lines that
+/// show it, in place of the one of text. `None` where there is no picture for it.
+pub(super) fn chip_ops(
+    (x, y, rows): (u16, u16, u16),
+    label: &str,
+    style: &Style,
+) -> Option<Vec<DrawOp>> {
+    let says = label.trim();
+    let colors = [style.fg.as_deref()?, style.bg.as_deref()?];
+    let path = art::chip(says, colors, (cells(label), rows))?;
+    let under = crate::settings::get().palette().background?;
+    let mut frame = Frame::new(x + cells(label), y + rows - 1);
+    let place = Place {
+        x,
+        y,
+        columns: cells(label),
+        rows,
+    };
+    // The line under the picture takes the color of what it lies on, which shows around it.
+    let words = Style::plain().bold();
+    art::show(&mut frame, &place, &path, Some(under), (says, words));
+    Some(frame.ops)
+}
+
+/// Rounds the buttons that go back, wherever one was drawn.
+pub(super) fn round_back(frame: &mut Frame) {
+    let mut at = 0;
+    while at < frame.ops.len() {
+        let op = &frame.ops[at];
+        let back = op.spans.len() == 1 && op.spans[0].text == super::nav::BACK;
+        // Two rows high where the one under it has nothing there.
+        let under = (op.x..op.x + cells(super::nav::BACK), op.y + 1);
+        let taken = back
+            && frame.ops.iter().any(|other| {
+                // A picture's marker is long and never shows.
+                let marker = other
+                    .spans
+                    .first()
+                    .is_some_and(|span| span.text.starts_with('\u{1}'));
+                !marker
+                    && other.y == under.1
+                    && other.x < under.0.end
+                    && other.x
+                        + other
+                            .spans
+                            .iter()
+                            .map(|span| cells(&span.text))
+                            .sum::<u16>()
+                        > under.0.start
+                    && other.spans.iter().any(|span| !span.text.trim().is_empty())
+            });
+        let rows = if taken { 1 } else { 2 };
+        let mut round = back
+            .then(|| chip_ops((op.x, op.y, rows), super::nav::BACK, &quiet_fill()))
+            .flatten();
+        // What shows around its ends is what was washed over those rows, where something was.
+        for line in round.iter_mut().flatten().skip(1) {
+            let behind = washed(&frame.ops, (line.x, line.y));
+            for span in &mut line.spans {
+                if let Some(style) = span.style.as_mut().filter(|_| behind.is_some()) {
+                    style.bg.clone_from(&behind);
+                }
+            }
+        }
+        let count = round.as_ref().map_or(1, Vec::len);
+        if let Some(round) = round {
+            frame.ops.splice(at..=at, round);
+        }
+        at += count;
+    }
+}
+
+/// The color of the blank line that lies under column `x` of row `y`.
+pub(super) fn washed(ops: &[DrawOp], (x, y): (u16, u16)) -> Option<String> {
+    ops.iter().rev().filter(|op| op.y == y).find_map(|op| {
+        let [span] = op.spans.as_slice() else {
+            return None;
+        };
+        let covers = op.x <= x && x < op.x + cells(&span.text);
+        let bg = span.style.as_ref()?.bg.clone();
+        bg.filter(|_| covers && span.text.trim().is_empty())
+    })
 }
 
 /// A block that doesn't stand out.
@@ -979,6 +1064,39 @@ mod tests {
             name: "A".to_owned(),
         });
         assert_eq!(current(&pane), " ‹ back ");
+    }
+
+    #[test]
+    fn the_button_back_is_two_rows_where_the_one_under_it_is_free() {
+        testing::login();
+        // Only a painted theme rounds it.
+        assert!(crate::settings::update(|set| {
+            set.set_theme(crate::theme::Theme::Spotify);
+        })
+        .is_ok());
+        let drawn = |under: &str| {
+            let mut frame = Frame::new(40, 4);
+            frame.print_styled(2, 1, super::super::nav::BACK, quiet_fill());
+            frame.print_styled(2, 2, under.to_owned(), Style::plain());
+            round_back(&mut frame);
+            let mark = frame.ops.iter().map(testing::text_of).next();
+            mark.and_then(|mark| mark.split(' ').nth(1).map(str::to_owned))
+        };
+        // The marker of another picture is no text, however long.
+        let (free, taken) = (drawn("\u{1}art 2 11 - a/very/long/path"), drawn("words"));
+        if free.is_some() {
+            assert_eq!((free.as_deref(), taken.as_deref()), (Some("2"), Some("1")));
+        }
+    }
+
+    #[test]
+    fn what_was_washed_is_found_under_a_column() {
+        let mut frame = Frame::new(20, 2);
+        frame.print_styled(1, 1, " ".repeat(10), Style::plain().bg("#333333"));
+        frame.print_styled(3, 1, "words", Style::plain().bg("#ff0000"));
+        assert_eq!(washed(&frame.ops, (3, 1)).as_deref(), Some("#333333"));
+        assert_eq!(washed(&frame.ops, (12, 1)), None);
+        assert_eq!(washed(&frame.ops, (3, 2)), None);
     }
 
     #[test]

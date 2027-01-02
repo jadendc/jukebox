@@ -34,7 +34,10 @@ const PHOTO: u16 = 10;
 /// The rows that all of the panel is laid out on, to be scrolled through.
 const TALL: u16 = 200;
 /// The rows that a turn of the wheel moves it.
-const STEP: u16 = 4;
+pub(super) const STEP: u16 = 4;
+/// How long after a turn of the wheel a frame also holds the panel scrolled to the steps around,
+/// and how many of them each way.
+const KEEP_MS: u64 = 1000;
 /// The lines of the lyrics and of the biography.
 const WORDS: usize = 7;
 /// The rows the lyrics take, wrapped. Always as many, so that what is under them stays put.
@@ -55,6 +58,8 @@ enum Hit {
     /// What the music plays from.
     From(Source),
     Lyrics,
+    /// A line of the lyrics, with when it is sung.
+    Line(u64),
     /// The lyrics, with the window to themselves.
     FullLyrics,
     Follow(String),
@@ -189,21 +194,21 @@ fn picture_rows(op: &DrawOp) -> Option<u16> {
     matches!(kind, "cover" | "art" | "thumb").then_some(rows)
 }
 
-/// The fewest rows that a picture is made smaller to.
-const LEAST_PICTURE: u16 = 4;
-
-/// Asks for the cover of the marker `op`, `rows` high, to fit in the `room` that is in view: whole
-/// and smaller, as it can't be cut. `false` where that is too little, which leaves its characters.
-fn fit(op: &mut DrawOp, rows: u16, room: u16) -> bool {
+/// Has the marker `op` of a picture `rows` high show only `shown` of them, from `skip` down, as the
+/// app cuts off what is scrolled out of view. `false` where that can't be, which leaves its
+/// characters.
+fn cut(op: &mut DrawOp, (skip, shown, rows): (u16, u16, u16)) -> bool {
     let Some(span) = op.spans.first_mut() else {
         return false;
     };
     let mut words: Vec<String> = span.text.splitn(6, ' ').map(str::to_owned).collect();
-    if room < LEAST_PICTURE || words.len() < 6 || words[1] != rows.to_string() {
+    // Only a cover's marker is read for the rows to leave out.
+    if words.len() < 6 || words[0] != crate::cover::MARKER {
         return false;
     }
-    words[1] = room.to_string();
-    words[3] = room.to_string();
+    // The picture stays whole: the Lua prints only these rows of it, so nothing is made again.
+    words[1] = shown.to_string();
+    words[3] = format!("{rows}:{skip}");
     span.text = words.join(" ");
     true
 }
@@ -212,17 +217,6 @@ impl Laid {
     /// The most that it can be scrolled in `height` rows.
     const fn most(&self, height: u16) -> u16 {
         self.end.saturating_sub(height)
-    }
-
-    /// Where a scroll to `to` ends up. A picture can't be cut, so one that would be is passed.
-    fn settle(&self, to: u16, down: bool, height: u16) -> u16 {
-        let cut = |op: &DrawOp| {
-            let rows = picture_rows(op).filter(|_| op.y >= self.head)?;
-            let from = op.y - self.head;
-            (to > from && to < from + rows).then_some(if down { from + rows } else { from })
-        };
-        let to = self.frame.ops.iter().find_map(cut).unwrap_or(to);
-        to.min(self.most(height))
     }
 
     /// Moves what is under the head up by `by` rows, and drops what leaves the `height` rows.
@@ -235,15 +229,21 @@ impl Laid {
             y.checked_sub(by).filter(|&y| y >= head)
         };
         self.frame.ops.retain_mut(|op| {
-            let pictured = picture_rows(op);
-            let Some(y) = moved(op.y).filter(|&y| y < height) else {
+            let Some(rows) = picture_rows(op).filter(|_| op.y >= head) else {
+                let y = moved(op.y).filter(|&y| y < height);
+                op.y = y.unwrap_or(op.y);
+                return y.is_some();
+            };
+            // The part of the picture that is between the head and the last row.
+            let top = i32::from(op.y) - i32::from(by);
+            let from = top.max(i32::from(head));
+            let to = (top + i32::from(rows)).min(i32::from(height));
+            let (Ok(y), Ok(shown)) = (u16::try_from(from), u16::try_from(to - from)) else {
                 return false;
             };
+            let skip = u16::try_from(from - top).unwrap_or(0);
             op.y = y;
-            match pictured {
-                Some(rows) if y + rows > height => fit(op, rows, height - y),
-                _ => true,
-            }
+            shown == rows || shown > 0 && cut(op, (skip, shown, rows))
         });
         self.hits.retain_mut(|hit| {
             let shown = moved(hit.0).filter(|&y| y < height);
@@ -379,12 +379,27 @@ impl Spotify {
                 let says = lyrics::UNTIMED;
                 if paneled() {
                     let lines = lines_by(says, sheet.room(), 1, rexkit_block::widgets::width);
-                    rows.extend(lines.into_iter().map(|line| (line, dim.clone())));
+                    let lines = lines.into_iter();
+                    rows.extend(lines.map(|line| (line, dim.clone(), Some(Hit::Lyrics))));
                 } else {
-                    rows.push((says.to_owned(), dim.clone()));
+                    rows.push((says.to_owned(), dim.clone(), Some(Hit::Lyrics)));
                 }
             }
+            // Where lines have times, a click on one goes there, and beside them on nothing.
+            let timed = lyrics.uri == now.uri && lyrics.lines.iter().any(|(at, _)| at.is_some());
+            // The snippet starts a line before the one that is sung.
+            let from = sung.map_or(0, |_| {
+                let current = lyrics.current(self.lyrics_ms()).unwrap_or(0);
+                current.saturating_sub(1)
+            });
+            let beside = (!timed).then_some(Hit::Lyrics);
             for (at, (words, current)) in words.into_iter().enumerate() {
+                let time = lyrics.lines.get(from + at).and_then(|line| line.0);
+                let hit = if timed {
+                    time.map(Hit::Line)
+                } else {
+                    Some(Hit::Lyrics)
+                };
                 let style = if current {
                     &marked
                 } else if sung.is_some_and(|sung| at < sung) {
@@ -394,19 +409,20 @@ impl Spotify {
                 };
                 if paneled() {
                     // Room between lines, and under the heading.
-                    rows.push((String::new(), style.clone()));
+                    rows.push((String::new(), style.clone(), beside.clone()));
                     let lines = lines_by(&words, sheet.room(), 1, rexkit_block::widgets::width);
-                    rows.extend(lines.into_iter().map(|line| (line, style.clone())));
+                    let lines = lines.into_iter();
+                    rows.extend(lines.map(|line| (line, style.clone(), hit.clone())));
                 } else {
-                    rows.push((words, style.clone()));
+                    rows.push((words, style.clone(), hit));
                 }
             }
             // A card that only says there are none stays small.
             if paneled() && sings {
-                rows.resize(WORD_ROWS, (String::new(), coming));
+                rows.resize(WORD_ROWS, (String::new(), coming, beside));
             }
-            for (words, style) in rows {
-                sheet.row(&words, style, Some(Hit::Lyrics));
+            for (words, style, hit) in rows {
+                sheet.row(&words, style, hit);
             }
             if let Some(raised) = &raised {
                 let words = color.is_some().then_some("#f0f0f0");
@@ -469,9 +485,7 @@ impl Spotify {
     fn artist_card(&self, sheet: &mut Sheet<'_>, uri: &str, name: &str) {
         let page = info::load(uri).unwrap_or_default();
         let link = Some(Hit::Page(uri.to_owned()));
-        sheet.heading("About the artist");
         let photo = Cover::load_as(true);
-        let top = sheet.y;
         // With cards, as wide as the cover, with the name under it, as in the app.
         let wide = if paneled() {
             sheet.frame.width.saturating_sub(LEFT + 1) & !1
@@ -481,8 +495,26 @@ impl Spotify {
         let rows = wide / 2;
         let shown = !page.image.is_empty() && photo.url == page.image;
         let mut x = LEFT;
+        // The heading lies on the photo where that can be, as in the app, and over it otherwise.
+        let titled = paneled()
+            && shown
+            && sheet.y + 1 + rows < sheet.frame.height
+            && photo.draw_titled(
+                sheet.frame,
+                (LEFT, sheet.y + 1, wide),
+                "About the artist",
+                self.shows_pictures,
+            );
+        if titled {
+            sheet.y += 1;
+        } else {
+            sheet.heading("About the artist");
+        }
+        let top = sheet.y;
         if shown && top + rows < sheet.frame.height {
-            photo.draw_sized(sheet.frame, LEFT, top, wide, self.shows_pictures);
+            if !titled {
+                photo.draw_sized(sheet.frame, LEFT, top, wide, self.shows_pictures);
+            }
             if paneled() {
                 sheet.y = top + rows;
             } else {
@@ -520,7 +552,23 @@ impl Spotify {
         }
     }
 
+    /// The rows that the panel is scrolled down by, and the most that it can be, while the wheel
+    /// is turning it. `None` otherwise.
+    pub(super) fn wheeled_panel(&self) -> Option<(u16, u16)> {
+        let since = crate::store::now_ms().saturating_sub(self.screen.wheeled_ms);
+        let width = self.panel_width();
+        if since >= KEEP_MS || width <= RAIL || self.screen.drawer.is_some() {
+            return None;
+        }
+        let height = self.body().1;
+        let most = self.laid(width, height).most(height);
+        (most > 0).then(|| (self.screen.panel_top.min(most), most))
+    }
+
     pub(super) fn draw_panel(&self, frame: &mut Frame) {
+        if let Some(drawer) = self.screen.drawer {
+            return self.draw_drawer(drawer, frame);
+        }
         if frame.width == RAIL {
             frame.print_styled(2, 2, "‹", Style::plain().bold());
             return;
@@ -529,7 +577,9 @@ impl Spotify {
         let height = frame.height;
         let laid = self.laid(frame.width, height);
         let (most, head) = (laid.most(height), laid.head);
-        let by = self.screen.panel_top.min(most);
+        let by = super::wake::panel_at()
+            .unwrap_or(self.screen.panel_top)
+            .min(most);
         let laid = laid.scroll(by, height);
         frame.ops.extend(laid.frame.ops);
         // The cover, the title and the artist.
@@ -560,16 +610,21 @@ impl Spotify {
             }
             return;
         }
+        if let Some(drawer) = self.screen.drawer {
+            return self.drawer_mouse(drawer, event);
+        }
         let height = self.body().1;
         let laid = self.laid(self.panel_width(), height);
         let by = self.screen.panel_top.min(laid.most(height));
         if let Some(down) = down {
+            // Always to a whole step, which the Lua counts on.
             let to = if down {
-                by + STEP
+                by / STEP + 1
             } else {
-                by.saturating_sub(STEP)
+                by.div_ceil(STEP).saturating_sub(1)
             };
-            self.screen.panel_top = laid.settle(to, down, height);
+            self.screen.panel_top = (to * STEP).min(laid.most(height));
+            self.screen.wheeled_ms = crate::store::now_ms();
             return;
         }
         let hit = laid
@@ -587,6 +642,7 @@ impl Spotify {
             Some(Hit::Album) => self.open_album(),
             Some(Hit::From(source)) => self.open(source),
             Some(Hit::Lyrics) => self.toggle_overlay(),
+            Some(Hit::Line(at)) => self.seek(at),
             Some(Hit::FullLyrics) => {
                 self.toggle_overlay();
                 self.zoom(true);
@@ -629,6 +685,10 @@ impl Spotify {
 
     /// Asks for what the artist card shows and isn't kept.
     pub(super) fn want_panel(&mut self) {
+        // The drawer covers what is playing, so nothing is asked about that.
+        if self.screen.drawer.is_some() {
+            return self.want_drawer();
+        }
         let playing = self.report.playback.as_ref();
         let Some(uri) = playing.map(|now| now.artist_uri.clone()) else {
             return;
@@ -758,6 +818,36 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_a_line_of_the_lyrics_goes_there() {
+        assert!(crate::lyrics::set_enabled(true).is_ok());
+        let mut pane = pane("spotify:user:me:collection");
+        if let Some(now) = &mut pane.report.playback {
+            now.uri = "spotify:track:s".to_owned();
+            now.duration_ms = 100_000;
+        }
+        pane.report.fetched_at_ms = u64::MAX;
+        pane.report.save();
+        let lines = [(0, "First line"), (42_000, "Second line")];
+        let lyrics = crate::lyrics::Lyrics {
+            uri: "spotify:track:s".to_owned(),
+            lines: lines.map(|(at, says)| (Some(at), says.to_owned())).to_vec(),
+            problem: None,
+        };
+        assert!(store::save("lyrics.json", &lyrics).is_ok());
+        let laid = pane.laid(pane.panel_width(), pane.body().1);
+        let found = laid
+            .hits
+            .iter()
+            .find(|one| matches!(one.2, Hit::Line(42_000)));
+        let (y, x) = found.map_or((0, 0), |one| (one.0, one.1.start));
+        while crate::state::Queue::pop().is_some() {}
+        pane.panel_mouse(&testing::mouse(MouseKind::Down, x, y));
+        assert!(!pane.screen.lyrics_open);
+        let asked = crate::state::Queue::pop().unwrap_or_default();
+        assert_eq!(asked, ["seek", "42000"]);
+    }
+
+    #[test]
     fn a_click_on_what_plays_opens_it() {
         let mut pane = pane("spotify:user:me:collection");
         let hits = pane.laid(pane.panel_width(), pane.body().1).hits;
@@ -780,6 +870,24 @@ mod tests {
         assert_eq!(texts, ["‹"]);
         pane.panel_mouse(&testing::mouse(MouseKind::Down, 2, 2));
         assert_eq!(pane.panel_width(), open);
+    }
+
+    #[test]
+    fn a_frame_holds_the_panel_scrolled_around_only_while_the_wheel_turns() {
+        let mut pane = pane("spotify:user:me:collection");
+        pane.on_resize(160, 24);
+        let lines = |pane: &Spotify, starts: &str| {
+            let mut frame = Frame::new(160, 24);
+            pane.draw(&mut frame);
+            pane.end_frame(&mut frame);
+            let texts = frame.ops.iter().map(testing::text_of);
+            texts.filter(|text| text.starts_with(starts)).count()
+        };
+        assert_eq!(lines(&pane, "\u{1}panel "), 0);
+        pane.panel_mouse(&testing::mouse(MouseKind::ScrollDown, 5, 8));
+        assert_eq!(pane.screen.panel_top, STEP);
+        assert_eq!(lines(&pane, "\u{1}panel "), 1);
+        assert!(lines(&pane, "\u{1}scroll ") > 1);
     }
 
     #[test]
@@ -809,17 +917,35 @@ mod tests {
     }
 
     #[test]
-    fn a_cover_partly_in_view_is_drawn_smaller() {
-        let marker = format!("{} 10 20 10 key C:\\a b\\c.png", crate::cover::MARKER);
-        let mut op = DrawOp {
-            x: 2,
-            y: 4,
-            spans: vec![Span::raw(marker)],
+    fn a_picture_partly_in_view_is_cut_to_it() {
+        testing::login();
+        let from = store::path("cover.png");
+        let marker = format!("{} 10 20 10 key {}", crate::cover::MARKER, from.display());
+        let mut frame = Frame::new(40, TALL);
+        frame.print(1, 3, vec![Span::raw(marker.clone())]);
+        let laid = |frame: &Frame| Laid {
+            frame: frame.clone(),
+            hits: Vec::new(),
+            head: 2,
+            end: 25,
         };
-        assert!(!fit(&mut op.clone(), 10, 3));
-        assert!(fit(&mut op, 10, 6));
-        let says = testing::text_of(&op);
-        assert!(says.ends_with(" 6 20 6 key C:\\a b\\c.png"), "{says}");
-        assert_eq!(picture_rows(&op), Some(6));
+        let says = |laid: Laid| {
+            laid.frame
+                .ops
+                .first()
+                .map(|op| (op.y, testing::text_of(op)))
+        };
+        // All of it in view, as it was.
+        assert_eq!(says(laid(&frame).scroll(1, 20)), Some((2, marker)));
+        // Four rows have left by the top.
+        let (y, cut) = says(laid(&frame).scroll(5, 20)).unwrap_or_default();
+        assert_eq!(y, 2);
+        assert!(cut.contains(" 6 20 10:4 key "), "{cut}");
+        assert!(cut.ends_with("cover.png"), "{cut}");
+        // And the last seven by the bottom.
+        let (y, cut) = says(laid(&frame).scroll(0, 6)).unwrap_or_default();
+        assert_eq!(y, 3);
+        assert!(cut.contains(" 3 20 10:0 key "), "{cut}");
+        assert_eq!(says(laid(&frame).scroll(20, 20)), None);
     }
 }

@@ -10,6 +10,7 @@ use crate::{
     held, history, info, kept_lists, lastfm, library, live, lyrics, notify, once, played, settings,
     sleep, soloist,
     state::{setting, Listing, Queue, Report, UpNext, ALL},
+    stations,
     store::{now_ms, Lock},
     sys, thumbs,
 };
@@ -66,13 +67,16 @@ pub(crate) fn run(words: &[&str]) -> bool {
         ["poll"] => refresh(None),
         ["dj-next"] => soloist::next_set(),
         ["jump", uris] => {
-            let done = jump(&uris.split(',').collect::<Vec<_>>(), &turn);
+            let uris: Vec<&str> = uris.split(',').collect();
+            let done = keeping_shuffle("", || jump(&uris, &turn));
             // The next one picked must not wait for what follows.
             drop(turn);
             UpNext::stale();
             settle(done.err());
         }
         ["up-next", after] => up_next(after),
+        ["drawer", of] => crate::ui::drawer::fetch(of),
+        ["suggest", query] => crate::ui::suggest::fetch(query),
         ["more", context, ..] => more(context),
         ["info", uri] => info::fetch(uri),
         ["info", uri, "card"] => info::fetch_card(uri),
@@ -452,6 +456,15 @@ fn resume(device: &str, last: Option<&Playback>) -> Result<(), Error> {
 /// Plays `uri` with shuffle on. Shuffle is set first, so that the first song is chosen by chance
 /// too. With no device active that fails, or with one given it may be for another, so then it is
 /// set after.
+/// The address of the list `uri`, which for Liked Songs has the user's ID in it.
+fn listed(uri: &str) -> Result<String, Error> {
+    if uri == crate::ui::LIKED_SONGS {
+        api::liked_context()
+    } else {
+        Ok(uri.to_owned())
+    }
+}
+
 fn shuffled(uri: &str, device: Option<&str>) -> Result<(), Error> {
     // An artist has no list of songs to mix.
     if settings::get().true_shuffle && !uri.starts_with("spotify:artist:") {
@@ -503,6 +516,31 @@ fn play_mixed(uris: &mut [String], device: Option<&str>) -> Result<(), Error> {
     }
 }
 
+/// Does `play`, which puts `uri` on, and puts shuffle back as it was: a player may turn it off
+/// with each new start.
+fn keeping_shuffle(uri: &str, play: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
+    let report = Report::load();
+    let chosen = report.shuffle;
+    let was_on = report.playback.is_some_and(|now| now.shuffle);
+    play()?;
+    // The DJ chooses its own order.
+    if uri != stations::DJ && (chosen.is_some() || was_on) {
+        let words = [
+            "shuffle",
+            if chosen.unwrap_or(was_on) {
+                "true"
+            } else {
+                "false"
+            },
+        ];
+        // The music plays either way, so a refusal isn't worth a complaint.
+        if api::control(&words).is_some_and(|done| done.is_ok()) {
+            Report::update(|report| report.hold(&words, now_ms()));
+        }
+    }
+    Ok(())
+}
+
 /// Tells Spotify to change something. `None` if `words` aren't a command.
 fn change(words: &[&str], device: Option<&str>) -> Option<Result<(), Error>> {
     Some(match *words {
@@ -513,13 +551,12 @@ fn change(words: &[&str], device: Option<&str>) -> Option<Result<(), Error>> {
                 .map_or_else(|| (String::new(), true), |now| (now.device_id, now.playing));
             api::next_device(&current, playing)
         }
-        ["start", uri, context, from] => api::start(
-            uri,
-            Some(context).filter(|context| !context.is_empty()),
-            from.parse().unwrap_or_default(),
-            device,
-        ),
-        ["shuffled", uri] => shuffled(uri, device),
+        ["start", uri, context, from] => keeping_shuffle(uri, || {
+            let uri = listed(uri)?;
+            let context = Some(context).filter(|context| !context.is_empty());
+            api::start(&uri, context, from.parse().unwrap_or_default(), device)
+        }),
+        ["shuffled", uri] => listed(uri).and_then(|uri| shuffled(&uri, device)),
         ["transfer", id] => {
             let playing = Report::load().playback.is_none_or(|now| now.playing);
             api::transfer(id, playing)
@@ -529,9 +566,12 @@ fn change(words: &[&str], device: Option<&str>) -> Option<Result<(), Error>> {
                 .first()
                 .and_then(|ms| ms.parse().ok())
                 .unwrap_or_default();
-            api::play_songs(&uris.split(',').collect::<Vec<_>>(), from, device)
+            let uris: Vec<&str> = uris.split(',').collect();
+            keeping_shuffle("", || api::play_songs(&uris, from, device))
         }
-        ["liked", uris] => api::play_liked(&uris.split(',').collect::<Vec<_>>(), device),
+        ["liked", uris] => keeping_shuffle("", || {
+            api::play_liked(&uris.split(',').collect::<Vec<_>>(), device)
+        }),
         _ => api::control(words)?,
     })
 }
@@ -550,6 +590,10 @@ fn refresh(failed: Option<Error>) {
         report.problem = failed.map(|err| err.to_string());
         match read {
             Ok(playback) => {
+                // What plays says for itself from here on.
+                if playback.is_some() {
+                    report.shuffle = None;
+                }
                 if playback.is_none() {
                     report.last = report.playback.take().or_else(|| report.last.take());
                 }
@@ -916,6 +960,23 @@ mod tests {
         let details = r#"{"name":"N","description":"","public":false,"cover":null}"#;
         assert!(run(&["details", "spotify:playlist:p", details]));
         assert!(Listing::load().note.is_some());
+    }
+
+    #[test]
+    fn a_new_start_puts_shuffle_back() {
+        testing::login();
+        Report::update(|report| {
+            report.playback = Some(Playback {
+                shuffle: true,
+                ..Playback::default()
+            });
+        });
+        testing::reply(204, "");
+        testing::reply(204, "");
+        let done = change(&["songs", "spotify:track:a"], None);
+        assert_eq!(done, Some(Ok(())));
+        let requests = testing::requests();
+        assert!(requests[1].url.contains("shuffle?state=true"));
     }
 
     #[test]

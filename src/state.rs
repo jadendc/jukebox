@@ -38,6 +38,9 @@ pub(crate) struct Report {
     /// The song that was just picked, shown until Spotify says that it plays.
     #[serde(default)]
     pub(crate) picked: Option<Picked>,
+    /// Shuffle as chosen while nothing played, until something does.
+    #[serde(default)]
+    pub(crate) shuffle: Option<bool>,
 }
 
 /// A song that shows before Spotify plays it.

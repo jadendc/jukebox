@@ -9,7 +9,10 @@ use super::{
     Spotify, View,
 };
 use crate::art::{self, Button, Icon, Place};
-use rexkit_block::{Frame, KeyEvent, MouseEvent, MouseKind, Style};
+use rexkit_block::{
+    widgets::{truncate, width},
+    Frame, KeyEvent, MouseEvent, MouseKind, Style,
+};
 
 /// A shorter pane keeps the row for its view.
 const LEAST_HEIGHT: u16 = 14;
@@ -31,8 +34,10 @@ enum Act {
     Settings,
 }
 
-/// The rows of the tall bar.
-const TALL: u16 = BUTTON.1;
+/// The rows of the tall bar: its buttons, under an empty row.
+const TALL: u16 = BUTTON.1 + 1;
+/// The row where what is on the tall bar starts.
+const UNDER: u16 = 2;
 
 /// The label of a button: of a tall one, as wide as its picture.
 fn label(short: &'static str, tall: bool) -> &'static str {
@@ -92,6 +97,62 @@ fn places(width: u16, library: bool, tall: bool) -> Vec<(u16, String, Act)> {
     all
 }
 
+/// The box while its list is open: its two ends, with what is typed on cells between them,
+/// the last of it where it is longer than the box.
+fn typed_box(frame: &mut Frame, (x, columns): (u16, u16), typed: &str) {
+    const LEFT: u16 = 5;
+    const RIGHT: u16 = 3;
+    let palette = crate::settings::get().palette();
+    let (canvas, text, muted) = deck::colors();
+    let colors = [muted.as_str(), palette.button, &canvas];
+    let size = (LEFT, BUTTON.1);
+    let ends = art::pill_end(true, colors, size)
+        .zip(art::pill_end(false, colors, (RIGHT, BUTTON.1)))
+        .filter(|_| columns > LEFT + RIGHT);
+    let (from, room) = ends
+        .as_ref()
+        .map_or((x, columns), |_| (x + LEFT, columns - LEFT - RIGHT));
+    let mut kept = typed.to_owned();
+    while width(&kept) + 1 > usize::from(room) && !kept.is_empty() {
+        kept.remove(0);
+    }
+    let style = Style::plain().fg(text).bg(palette.button);
+    // Before anything is typed, it says what to type.
+    let asks = typed.is_empty();
+    let room = usize::from(room);
+    for row in 0..BUTTON.1 {
+        let says = if row == BUTTON.1 / 2 {
+            if asks {
+                truncate("▏What do you want to play?", room)
+            } else {
+                format!("{kept}▏")
+            }
+        } else {
+            String::new()
+        };
+        let says = format!("{says}{}", " ".repeat(room.saturating_sub(width(&says))));
+        let look = if asks {
+            style.clone().fg(muted.clone())
+        } else {
+            style.clone()
+        };
+        frame.print_styled(from, UNDER + row, says, look);
+    }
+    let Some((left, right)) = ends else {
+        return;
+    };
+    let after = x + columns - RIGHT;
+    for (at, columns, path) in [(x, LEFT, left), (after, RIGHT, right)] {
+        let place = Place {
+            x: at,
+            y: UNDER,
+            columns,
+            rows: BUTTON.1,
+        };
+        art::show(frame, &place, &path, None, ("", style.clone()));
+    }
+}
+
 /// The search box of the tall bar: a picture with round ends, its words halfway down it.
 fn search_box(frame: &mut Frame, x: u16, label: &str) {
     let palette = crate::settings::get().palette();
@@ -100,19 +161,19 @@ fn search_box(frame: &mut Frame, x: u16, label: &str) {
     let says = label.trim_start_matches([' ', '⌕']).trim_end();
     let style = quiet_fill();
     let colors = [muted.as_str(), palette.button, &canvas];
-    if let Some(path) = art::pill(says, colors, (columns, TALL)) {
+    if let Some(path) = art::pill(says, colors, (columns, BUTTON.1)) {
         let place = Place {
             x,
-            y: 1,
+            y: UNDER,
             columns,
-            rows: TALL,
+            rows: BUTTON.1,
         };
         art::show(frame, &place, &path, None, (says, style));
     } else {
         // Without a font, a filled box.
-        frame.print_styled(x, 1, label, style.clone());
+        frame.print_styled(x, UNDER, label, style.clone());
         let blank = " ".repeat(usize::from(columns));
-        frame.print_styled(x, 2, blank, style);
+        frame.print_styled(x, UNDER + 1, blank, style);
     }
 }
 
@@ -165,14 +226,17 @@ impl Spotify {
                         muted.clone()
                     },
                     ground: canvas.clone(),
-                    disc: Some(if on {
-                        super::accent()
-                    } else {
-                        button.to_owned()
+                    // Back and forward are bare arrows, as in Spotify.
+                    disc: (!matches!(act, Act::Back | Act::Forward)).then(|| {
+                        if on {
+                            super::accent()
+                        } else {
+                            button.to_owned()
+                        }
                     }),
                     dot: false,
                 };
-                deck::draw_button(frame, (x, 1), &what, deck::says(icon));
+                deck::draw_button(frame, (x, UNDER), &what, deck::says(icon));
                 continue;
             }
             let style = match act {
@@ -180,16 +244,48 @@ impl Spotify {
                 Act::Search | Act::Home | Act::Now => quiet_fill(),
                 _ => Style::plain(),
             };
+            // While words are typed in it, the box shows them. As text, so that no picture is
+            // kept for every key.
+            let open = self.screen.dropdown.is_some() && act == Act::Search;
+            let typed = self
+                .suggesting()
+                .filter(|_| act == Act::Search)
+                .or_else(|| (open && tall).then(String::new));
+            if let Some(typed) = typed {
+                if tall {
+                    typed_box(frame, (x, cells(&label)), &typed);
+                    continue;
+                }
+                let room = usize::from(cells(&label)).saturating_sub(5);
+                let skip = width(&typed).saturating_sub(room);
+                let end: String = typed.chars().skip(skip).collect();
+                let says = format!(" ⌕  {end}▏");
+                let wide = usize::from(cells(&label));
+                frame.print_styled(x, 1, format!("{says:<wide$}"), quiet_fill());
+                continue;
+            }
             if tall {
                 if act == Act::Search {
                     search_box(frame, x, &label);
                 } else {
-                    frame.print_styled(x, 1, label, style);
+                    frame.print_styled(x, UNDER, label, style);
                 }
             } else {
                 frame.print_styled(x, 1, label, style);
             }
         }
+    }
+
+    /// The column and width of the search box of the bar.
+    pub(super) fn search_place(&self) -> Option<(u16, u16)> {
+        let row = places(self.size.0, self.side_width() == 0, self.tall(self.size));
+        let found = row.into_iter().find(|one| one.2 == Act::Search);
+        found.map(|(x, label, _)| (x, cells(&label)))
+    }
+
+    pub(super) fn on_search_box(&self, event: &MouseEvent) -> bool {
+        let on = |(x, width)| (x..x + width).contains(&event.x);
+        event.y <= self.areas_for(self.size).top && self.search_place().is_some_and(on)
     }
 
     /// Takes a press on the bar. `false` if the event was below it.
@@ -235,7 +331,7 @@ impl Spotify {
                 self.show(View::Player);
             }
             Act::Library => self.player_key("b"),
-            Act::Search => self.search(),
+            Act::Search => self.drop_or_search(),
             Act::Settings => self.open_settings(),
             Act::Back | Act::Forward | Act::Help => {}
         }
@@ -295,8 +391,12 @@ mod tests {
         assert!(pane.screen.help);
         press(&mut pane, Act::Help);
         assert!(!pane.screen.help);
+        // The search box drops its panel, and the screen stays.
         press(&mut pane, Act::Search);
-        assert_eq!(pane.screen.view, View::List);
+        assert_eq!(
+            (pane.screen.view, pane.screen.dropdown),
+            (View::Player, Some(0))
+        );
         press(&mut pane, Act::Settings);
         assert_eq!(pane.screen.view, View::Settings);
     }

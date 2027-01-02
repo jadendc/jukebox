@@ -468,7 +468,7 @@ mod tests {
             pane.on_key(testing::key("Down"));
         }
         pane.on_key(testing::key("Enter"));
-        assert_eq!(pane.screen.view, View::Player);
+        assert_eq!(pane.screen.view, View::List);
         // Spotify has not said yet that it plays.
         pane.report.fetched_at_ms = 0;
         pane.on_key(testing::key("u"));

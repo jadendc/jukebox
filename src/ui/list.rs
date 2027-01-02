@@ -9,7 +9,7 @@ use super::{
     feedback::{retry_hint, waiting},
     line,
     nav::{draw_page_header, over_back},
-    scrollbar, table,
+    scrollbar, table, tabs,
     view::{count, visible},
     wrap, Mode, Spotify, View,
 };
@@ -45,6 +45,24 @@ const COVERS_FROM_WIDTH: u16 = 60;
 const COVERS_FROM_LINES: u16 = 8;
 /// Where the text of such a row starts, after the cover and a space.
 pub(super) const TEXT_X: u16 = 3 + thumbs::COLUMNS + 1;
+/// The columns that the numbers of songs take before their covers.
+pub(super) const NUMBER: u16 = 4;
+
+/// Draws a row as `draw` does, moved right for its number, which goes in front in `style`.
+pub(super) fn counted(
+    frame: &mut Frame,
+    y: u16,
+    number: (String, Style),
+    draw: impl FnOnce(&mut Frame),
+) {
+    let mut part = Frame::new(frame.width.saturating_sub(NUMBER), frame.height);
+    draw(&mut part);
+    frame.ops.extend(part.ops.into_iter().map(|mut op| {
+        op.x += NUMBER;
+        op
+    }));
+    frame.print_styled(3, y, format!("{:>3}", number.0), number.1);
+}
 
 impl Spotify {
     /// The first row of the list, under the header of a playlist where there is one.
@@ -61,7 +79,12 @@ impl Spotify {
     /// The lines of each row: two, with a small cover, where there is room for several.
     pub(super) fn row_height(&self) -> u16 {
         let roomy = self.body().0 >= COVERS_FROM_WIDTH && self.lines() >= COVERS_FROM_LINES;
-        if roomy && !crate::settings::get().one_line() {
+        let set = crate::settings::get();
+        let playlist = matches!(
+            self.screen.trail.last(),
+            Some(Source::Playlist { .. } | Source::Liked)
+        );
+        if roomy && !set.one_line() && !(set.compact_rows && playlist) {
             thumbs::ROWS
         } else {
             1
@@ -361,6 +384,18 @@ impl Spotify {
         }
     }
 
+    /// Whether the row under the title has the tabs of a search.
+    pub(super) fn tabs_show(&self) -> bool {
+        let listing = self.listing();
+        let search = matches!(listing.source, None | Some(Source::Search { .. }));
+        if !search || !matches!(self.screen.mode, Mode::Browse) || self.is_page() {
+            return false;
+        }
+        let cells = usize::from(self.body().0.saturating_sub(4));
+        let shown = visible(&listing, &self.screen).len();
+        self.status(&listing, shown, cells).is_none()
+    }
+
     pub(super) fn draw_list(&self, frame: &mut Frame) {
         let page_header = self.is_page();
         if !page_header {
@@ -413,6 +448,9 @@ impl Spotify {
         // In place of the status, or under a playlist's header.
         let heads = self.draw_heads(frame, &listing, rows_from - 1);
         let status = status.filter(|_| !heads || self.header_rows() > 0);
+        // The search box shows what is typed, and what it leaves.
+        let boxed = matches!(self.screen.mode, Mode::Filter) && self.has_search_box();
+        let status = status.filter(|_| !boxed);
         match status.as_deref() {
             Some([one]) if width(&one.text) > cells => {
                 let (first, rest) = wrap(&one.text, cells);
@@ -431,7 +469,9 @@ impl Spotify {
                 match status {
                     status if chips => frame.print(3, 4, self.chip_bar(cells, status)),
                     Some(status) => frame.print(3, 4, status),
-                    None if search => frame.print(3, 4, self.tab_bar(cells)),
+                    None if search => {
+                        frame.print(tabs::COLUMN, tabs::ROW, self.tab_bar(cells));
+                    }
                     None if heads && self.header_rows() == 0 => {}
                     None => {
                         if let Some(bar) = self.range_bar() {
@@ -446,7 +486,8 @@ impl Spotify {
             self.draw_shelf(frame);
         }
         let numbered = self.numbered(&listing);
-        if heads && numbered {
+        let indent = self.indent(&listing);
+        if heads && (numbered || indent > 0) {
             frame.print_styled(5, rows_from - 1, "#", dim.clone());
         }
         if listing.source.is_none() {
@@ -532,7 +573,19 @@ impl Spotify {
                     let room = usize::from(frame.width.saturating_sub(TEXT_X + 1));
                     let who = truncate(&table::who(found), plan[0].2.min(room));
                     let lines = (table::text(plan, found), who);
-                    Self::draw_covered(frame, row, found, covers, lines, (style, under));
+                    if indent > 0 {
+                        let number = (rows[at] + 1).to_string();
+                        let number = if self.screen.reordered() {
+                            (at + 1).to_string()
+                        } else {
+                            number
+                        };
+                        counted(frame, row, (number, dim.clone()), |part| {
+                            Self::draw_covered(part, row, found, covers, lines, (style, under));
+                        });
+                    } else {
+                        Self::draw_covered(frame, row, found, covers, lines, (style, under));
+                    }
                 } else {
                     Self::draw_song(frame, row, found, covers, style, under);
                 }
@@ -542,7 +595,17 @@ impl Spotify {
                     |plan| table::text(plan, found),
                 );
                 let style = style.unwrap_or_default();
-                frame.print_styled(3, row, truncate(&text, cells), style);
+                let indent = if plan.is_some() { indent } else { 0 };
+                if indent > 0 {
+                    let number = if self.screen.reordered() {
+                        at
+                    } else {
+                        rows[at]
+                    };
+                    frame.print_styled(3, row, format!("{:>3}", number + 1), dim.clone());
+                }
+                let room = cells.saturating_sub(usize::from(indent));
+                frame.print_styled(3 + indent, row, truncate(&text, room), style);
             }
             if table::on() && (selects || plays) {
                 // With panels, the app's gray marks the selection, and the text keeps its colors.
@@ -554,7 +617,8 @@ impl Spotify {
                 };
                 // Devices have no cover for the bar to go around.
                 // Nor do numbered rows.
-                let art = cover.is_some() && found.kind != "device" && !numbered;
+                let art =
+                    (cover.is_some() && found.kind != "device" && !numbered).then_some(3 + indent);
                 // Without the empty line that may be the row's own.
                 for y in row..row + tall.min(own - above) {
                     table::bar(frame, y, &fill, loud, art, end);
@@ -565,6 +629,9 @@ impl Spotify {
             let area = (rows_from, self.lines());
             scrollbar::draw(frame, area, shown.start, shown.len(), rows.len());
         }
+
+        // Last, so that its menu covers the rows.
+        self.draw_toolbar(frame);
 
         // Where the row of the tabs has no room to say it.
         if page_header || !credits_on_tabs(frame.width) {
@@ -581,9 +648,27 @@ impl Spotify {
     /// The columns of the rows of `listing`, in a view this wide.
     pub(super) fn plan(&self, listing: &Listing, pane: u16) -> table::Plan {
         let two = self.row_height() > 1;
-        let room = usize::from(pane.saturating_sub(if two { TEXT_X } else { 3 } + 1));
+        let from = if two { TEXT_X } else { 3 } + self.indent(listing);
+        let room = usize::from(pane.saturating_sub(from + 1));
         if !self.numbered(listing) {
-            return table::plan(room, two, listing.rows.iter());
+            // A playlist says when each song was added, and not when it came out, as in the app.
+            let dated = self.indent(listing) > 0
+                && matches!(
+                    listing.source,
+                    Some(Source::Playlist { .. } | Source::Liked)
+                );
+            if !dated {
+                return table::plan(room, two, listing.rows.iter());
+            }
+            let bare: Vec<Found> = listing
+                .rows
+                .iter()
+                .map(|row| Found {
+                    year: None,
+                    ..row.clone()
+                })
+                .collect();
+            return table::plan(room, two, bare.iter());
         }
         // Its songs are all of one album and year, which its header says.
         let bare: Vec<Found> = listing
@@ -603,6 +688,32 @@ impl Spotify {
         matches!(listing.source, Some(Source::Album { .. }))
             && self.row_height() > 1
             && super::surface::canvas(&crate::settings::get()).is_some()
+    }
+
+    /// The columns that the rows of `listing` move right by for their numbers, as the app numbers
+    /// the songs of a playlist beside their covers.
+    pub(super) fn indent(&self, listing: &Listing) -> u16 {
+        let counted = matches!(
+            listing.source,
+            Some(
+                Source::Liked
+                    | Source::Playlist { .. }
+                    | Source::TopSongs
+                    | Source::Recent
+                    | Source::Queue
+            )
+        );
+        let paneled = super::surface::canvas(&crate::settings::get()).is_some();
+        let compact = crate::settings::get().compact_rows
+            && matches!(
+                listing.source,
+                Some(Source::Playlist { .. } | Source::Liked)
+            );
+        if counted && paneled && (self.row_height() > 1 || compact) {
+            NUMBER
+        } else {
+            0
+        }
     }
 
     /// The keys that work here.
@@ -871,7 +982,7 @@ impl Spotify {
             };
             (first + 1, width(&under[..at]), usize::MAX)
         };
-        let from = usize::from(TEXT_X) + from;
+        let from = usize::from(TEXT_X + self.indent(listing)) + from;
         let over = (from..from + width(&found.album).min(room)).contains(&usize::from(event.x));
         if event.y != line || found.album.is_empty() || !over {
             return false;
@@ -928,11 +1039,13 @@ impl Spotify {
         if self.drag_mouse(event, &listing, &rows, page) {
             return;
         }
-        if self.shelf_mouse(event)
+        if self.toolbar_mouse(event)
+            || self.shelf_mouse(event)
             || self.header_mouse(event)
             || self.recent_mouse(event)
             || self.heads_mouse(event)
             || self.range_mouse(event)
+            || self.tab_mouse(event)
         {
             return;
         }

@@ -24,7 +24,7 @@ use rexkit_block::widgets::List;
 
 /// The places kept.
 const DEEPEST: usize = 10;
-const BACK: &str = " ‹ back ";
+pub(super) const BACK: &str = " ‹ back ";
 /// The column of the button, and the first one after it.
 const BACK_X: u16 = 2;
 const AFTER_BACK: u16 = 12;
@@ -117,7 +117,9 @@ pub(super) fn over_back_in(event: &MouseEvent, (x, y): (u16, u16)) -> bool {
     let left = x + BACK_X - 1;
     let columns = left..left + 8;
     // With bigger targets, the row under it too, which only says the keys.
-    let tall = 1 + u16::from(crate::settings::get().big_targets);
+    // With panels the button itself is two rows high.
+    let set = crate::settings::get();
+    let tall = 1 + u16::from(set.big_targets || super::surface::canvas(&set).is_some());
     let rows = y..y + tall;
     event.kind == MouseKind::Down && rows.contains(&event.y) && columns.contains(&event.x)
 }

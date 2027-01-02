@@ -52,6 +52,9 @@ pub(crate) struct Settings {
     pub(crate) plain: bool,
     pub(crate) labels: bool,
     pub(crate) compact: bool,
+    /// Each song of a playlist takes one line. Apart from `compact`, which makes its header small
+    /// too.
+    pub(crate) compact_rows: bool,
     pub(crate) pictures_off: bool,
     pub(crate) hide_explicit: bool,
     /// Zero for the usual.

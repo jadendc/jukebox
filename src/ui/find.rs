@@ -3,7 +3,7 @@
 //! Each event runs the program anew, so there is no timer of its own: a key notes the time, and
 //! the next tick after a short rest searches. Typing on asks nothing.
 
-use super::{recent, travel::Move, Mode, Spotify};
+use super::{travel::Move, Mode, Spotify};
 use crate::{api::Source, kept_lists, link, state::Listing, store::now_ms};
 
 /// The rest after the last key. The classic layout keeps its own.
@@ -40,7 +40,13 @@ impl Spotify {
     /// Searches once the typing has rested. Called on each tick of a list.
     pub(super) fn want_typed(&mut self) {
         let rested = now_ms() >= self.screen.typed_ms.saturating_add(rest_ms());
-        if !matches!(self.screen.mode, Mode::Search) || self.screen.typed_ms == 0 || !rested {
+        // The open box has the words, and asks for them itself.
+        let boxed = self.screen.dropdown.is_some();
+        if !matches!(self.screen.mode, Mode::Search)
+            || boxed
+            || self.screen.typed_ms == 0
+            || !rested
+        {
             return;
         }
         self.screen.typed_ms = 0;
@@ -55,10 +61,6 @@ impl Spotify {
     /// `down` from the search box to the rows.
     pub(super) fn leave_box(&mut self) {
         self.screen.mode = Mode::Browse;
-        // A search that was only typed has been used now.
-        if self.searched() {
-            recent::keep(self.screen.input.text().trim());
-        }
     }
 
     /// `enter` in the search box. What was searched while typing is not asked for again.
@@ -69,7 +71,6 @@ impl Spotify {
         }
         self.screen.mode = Mode::Browse;
         self.screen.typed_ms = 0;
-        recent::keep(&query);
         if self.searched() {
             // Worth keeping now that it is whole.
             let listing = self.update_listing(|listing| listing.typed = false);
@@ -176,12 +177,6 @@ mod tests {
         press(&mut pane, &["Enter"]);
         assert_eq!(lists().len(), 1);
         assert!(!Listing::load().typed);
-        assert_eq!(recent::kept(), ["abc"]);
-        // Going down to the rows notes it too.
-        press(&mut pane, &["/", "x", "y", "z"]);
-        tick(&mut pane);
-        press(&mut pane, &["Down"]);
-        assert_eq!(recent::kept(), ["abcxyz", "abc"]);
     }
 
     #[test]

@@ -313,14 +313,16 @@ fn user() -> Result<String, Error> {
     Ok(id.to_owned())
 }
 
+/// What Liked Songs play in.
+pub(crate) fn liked_context() -> Result<String, Error> {
+    user().map(|id| format!("spotify:user:{id}:collection"))
+}
+
 /// Plays `uris`, the Liked Songs from the one chosen on, within Liked Songs. Spotify doesn't
 /// document their context, so without it they are sent as they are, and end with the last.
 pub(crate) fn play_liked(uris: &[&str], device: Option<&str>) -> Result<(), Error> {
     let first = uris.first().copied().unwrap_or_default();
-    let within = user().and_then(|id| {
-        let context = format!("spotify:user:{id}:collection");
-        start(first, Some(&context), 0, device)
-    });
+    let within = liked_context().and_then(|context| start(first, Some(&context), 0, device));
     match within {
         Err(Error::Other(_)) => play_songs(uris, 0, device),
         done => done,
