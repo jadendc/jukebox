@@ -550,7 +550,7 @@ mod tests {
             volume: Some(50),
             ..Default::default()
         });
-        for name in ["like", "shuffle", "repeat", "volume_up", "volume_down"] {
+        for name in ["like", "shuffle", "repeat_mode", "volume_up", "volume_down"] {
             assert!(
                 pane.on_method(name, serde_json::Value::Null).is_ok(),
                 "{name}"

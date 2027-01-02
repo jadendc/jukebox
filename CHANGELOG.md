@@ -26,7 +26,7 @@
 - Your top songs of the span that shows can be saved as a playlist, with `c` or the button beside the spans.
 - Podcast episodes show the day they came out, and `About it` tells what one is about.
 - Artist pages have `Appears on`, with the compilations and other albums that the artist is on.
-- Rex methods `like`, `shuffle`, `repeat`, `volume_up` and `volume_down`.
+- Rex methods `like`, `shuffle`, `repeat_mode`, `volume_up` and `volume_down`.
 
 ### Changed
 

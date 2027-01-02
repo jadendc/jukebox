@@ -177,6 +177,27 @@ mod tests {
     use rexkit_block::{generate_block_lua_with, generate_init_lua};
 
     #[test]
+    fn what_is_installed_is_lua_that_loads() {
+        // A method named after a word of Lua's, such as `repeat`, keeps Rex from loading the block.
+        let spec = testing::pane().spec();
+        let lua = mlua::Lua::new();
+        for (name, text) in [
+            (
+                "init.lua",
+                patch(&generate_init_lua(&spec), &INIT).unwrap_or_default(),
+            ),
+            (
+                "block.lua",
+                patch(&generate_block_lua_with(&spec, &options()), &BLOCK).unwrap_or_default(),
+            ),
+            ("rexkit.lua", KIT.to_owned()),
+        ] {
+            let loaded = lua.load(text).set_name(name).into_function();
+            assert!(loaded.is_ok(), "{name}: {:?}", loaded.err());
+        }
+    }
+
+    #[test]
     fn changes_what_rexkit_block_generates() {
         let spec = testing::pane().spec();
         let init = patch(&generate_init_lua(&spec), &INIT).unwrap_or_default();
