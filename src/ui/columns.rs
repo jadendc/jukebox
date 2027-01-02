@@ -65,11 +65,11 @@ pub(super) fn row(found: &Found, pane: u16) -> String {
         let year = found.year.map_or_else(String::new, |year| year.to_string());
         format!("  {year:<YEAR$}")
     };
-    // Of an episode, when it came out says more than when it was saved.
-    let date = if found.released.is_empty() {
-        &found.added
-    } else {
+    // Where nothing says when a row was added, when an episode came out does.
+    let date = if found.added.is_empty() {
         &found.released
+    } else {
+        &found.added
     };
     let added = if pane < DATED || date.is_empty() {
         String::new()

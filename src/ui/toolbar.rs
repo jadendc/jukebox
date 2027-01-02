@@ -233,7 +233,9 @@ impl Spotify {
     /// `O` opens the menu, and in it the arrows move and Enter picks. `false` if the key is for
     /// something else.
     pub(super) fn sort_menu_key(&mut self, event: &KeyEvent) -> bool {
-        let shows = self.toolbar().is_some() && matches!(self.screen.mode, Mode::Browse);
+        let shows = self.toolbar().is_some()
+            && matches!(self.screen.mode, Mode::Browse)
+            && !self.screen.lyrics_open;
         let opens = matches!(event.key.as_str(), "O" | "o") && (event.key == "O" || event.shift);
         if event.ctrl || event.alt || !shows {
             self.screen.sort_menu &= shows;

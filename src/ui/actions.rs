@@ -416,10 +416,9 @@ impl Spotify {
             return;
         };
         let listing = self.listing();
-        let uris: Vec<&str> = listing
-            .rows
-            .iter()
-            .map(|row| row.uri.as_str())
+        let uris: Vec<&str> = visible(&listing, &self.screen)
+            .into_iter()
+            .map(|at| listing.rows[at].uri.as_str())
             .filter(|uri| !uri.is_empty())
             .take(MOST_ADDED)
             .collect();

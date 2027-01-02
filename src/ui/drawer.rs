@@ -166,7 +166,6 @@ impl Spotify {
             let mut kept = kept(which);
             kept.after.clear();
             kept.loading = false;
-            kept.problem = None;
             let _ = store::save(file(which), &kept);
         }
         self.want_drawer();
@@ -192,6 +191,7 @@ impl Spotify {
         }
         kept.after = after;
         kept.loading = true;
+        kept.problem = None;
         if store::save(file(of), &kept).is_ok() {
             self.start(&["drawer", name]);
         }

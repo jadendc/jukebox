@@ -1243,6 +1243,10 @@ impl Spotify {
         self.screen.scrub = None;
         self.screen.click = None;
         self.screen.drag = None;
+        // One click was made on clearing the picks, and a key takes it back.
+        if self.screen.dropdown.is_none() {
+            self.screen.clearing = false;
+        }
         if !self.logged_in {
             return;
         }

@@ -27,6 +27,8 @@ pub(super) enum Col {
     Album,
     Year,
     Added,
+    /// When an episode came out, where nothing says when it was added.
+    Released,
     Time,
 }
 
@@ -37,15 +39,18 @@ pub(super) type Plan = Vec<(Col, usize, usize)>;
 /// no row has anything for is left out.
 pub(super) fn plan<'a>(room: usize, two: bool, rows: impl Iterator<Item = &'a Found>) -> Plan {
     let (mut album, mut year, mut added, mut long) = (false, false, false, false);
+    let mut released = false;
     for row in rows {
         album |= !row.album.is_empty();
         year |= row.year.is_some();
         added |= !row.added.is_empty();
+        released |= !row.released.is_empty();
         long |= row.duration_ms > 0;
     }
     let fixed = [
-        (Col::Year, 4, year && room >= 48),
+        (Col::Year, 4, year && !released && room >= 48),
         (Col::Added, 12, added && room >= 90),
+        (Col::Released, 10, released && !added && room >= 48),
         (Col::Time, 7, long && room >= 24),
     ];
     let shared = [
@@ -144,6 +149,7 @@ pub(super) fn text(plan: &[(Col, usize, usize)], found: &Found) -> String {
             Col::Album => found.album.clone(),
             Col::Year => found.year.map_or_else(String::new, |year| year.to_string()),
             Col::Added => ago(&found.added, now_ms()),
+            Col::Released => found.released.clone(),
             Col::Time => format!("{:>cells$}", time(found.duration_ms)),
         };
         out.extend(std::iter::repeat_n(' ', from.saturating_sub(width(&out))));
@@ -162,6 +168,7 @@ pub(super) fn heads(plan: &[(Col, usize, usize)], x: u16) -> Vec<(u16, &'static 
             Col::Album => ("Album", Sort::Album, from),
             Col::Year => ("Year", Sort::Year, from),
             Col::Added => ("Date added", Sort::Added, from),
+            Col::Released => ("Released", Sort::List, from),
             // At the right edge, as the times are.
             Col::Time => ("Time", Sort::Time, from + room.saturating_sub(4)),
         };

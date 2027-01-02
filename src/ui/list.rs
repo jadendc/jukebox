@@ -480,7 +480,9 @@ impl Spotify {
                 }
             }
         }
-        if let Some(bar) = self.range_bar() {
+        let said = listing.note.as_ref().or(listing.problem.as_ref());
+        let wraps = said.is_some_and(|said| width(said) > cells);
+        if let Some(bar) = self.range_bar().filter(|_| !wraps) {
             frame.print(3, super::range::ROW, bar);
         }
         if rows_from > ROWS_FROM {
