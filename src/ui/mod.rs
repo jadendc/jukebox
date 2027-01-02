@@ -279,6 +279,9 @@ struct Screen {
     /// What is open right of the view, in place of what is playing.
     #[serde(default)]
     drawer: Option<drawer::Drawer>,
+    /// How many rows the drawer is scrolled down. Apart from the panel's, which keeps its place.
+    #[serde(default)]
+    drawer_top: u16,
     /// The menu that sorts a playlist is open.
     #[serde(default)]
     sort_menu: bool,

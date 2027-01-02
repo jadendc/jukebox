@@ -160,7 +160,7 @@ impl Spotify {
 
     fn show_drawer(&mut self, which: Drawer) {
         self.screen.drawer = Some(which);
-        self.screen.panel_top = 0;
+        self.screen.drawer_top = 0;
         // Anew each time that it is opened, as it may be long since.
         if matches!(which, Drawer::Recent | Drawer::Devices) {
             let mut kept = kept(which);
@@ -349,7 +349,7 @@ impl Spotify {
         let all = self.entries(of);
         let two = two();
         let count = all.len();
-        let skip = usize::from(self.screen.panel_top).min(count.saturating_sub(1));
+        let skip = usize::from(self.screen.drawer_top).min(count.saturating_sub(1));
         let mut y = ROWS_FROM;
         let mut shown = Vec::new();
         for entry in all.into_iter().skip(skip) {
@@ -481,12 +481,12 @@ impl Spotify {
             MouseKind::ScrollDown => {
                 let (shown, skip, count) = self.laid_drawer(of, self.body().1);
                 if skip + shown.len() < count {
-                    self.screen.panel_top = u16::try_from(skip + 1).unwrap_or(u16::MAX);
+                    self.screen.drawer_top = u16::try_from(skip + 1).unwrap_or(u16::MAX);
                 }
                 return;
             }
             MouseKind::ScrollUp => {
-                self.screen.panel_top = self.screen.panel_top.saturating_sub(1);
+                self.screen.drawer_top = self.screen.drawer_top.saturating_sub(1);
                 return;
             }
             MouseKind::Down => {}
