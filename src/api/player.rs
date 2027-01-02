@@ -72,11 +72,13 @@ pub(crate) fn cover_url<'a>(
     let all: Vec<&Value> = smallest_first.collect();
     // Soloist says how big each is in words, not pixels. `default` is the one of 300 pixels, which a
     // dense screen shows softer than the largest, so it is only taken to save power.
-    let modest = crate::settings::get().low_power;
+    // Read anew, as the listener runs for long and the mode can be turned on while it does.
+    let modest = || crate::settings::fresh().low_power;
     let sharp = |one: &&&Value| {
-        one["width"]
-            .as_u64()
-            .map_or_else(|| modest && one["size"] == "default", |width| width >= 300)
+        one["width"].as_u64().map_or_else(
+            || one["size"] == "default" && modest(),
+            |width| width >= 300,
+        )
     };
     let chosen = if for_picture {
         all.iter().find(sharp).or_else(|| all.last())

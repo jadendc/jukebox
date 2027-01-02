@@ -18,8 +18,6 @@
 - The pane styles a line once, not each time it is drawn, and no longer looks at its small pictures' files every two seconds.
 - In low power mode, Soloist's covers are taken at 300 pixels, as the Web API's are, not 640.
 
-
-
 ## 0.3.3 - 2027-01-02
 
 ### Fixed
