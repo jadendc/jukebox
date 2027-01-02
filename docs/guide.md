@@ -317,34 +317,22 @@ Login tokens are in `tokens.json`, in `%APPDATA%\rexkit-jukebox` on Windows and 
 
 ## Resource use
 
-Measured on v0.3.1 on 1 January 2027 on Windows 10, with a Ryzen 7 9800X3D (8 cores, 16 threads). Each figure is the median of three runs of 100 seconds, each started with the song rewound, with the app's window in front, on its Home page with the panel of what is playing open, and no keyboard or mouse input. Rex and the Spotify app were both freshly started and filled the same 2560 x 1440 screen, with Jukebox's pane taking all of Rex. The Spotify app was streaming lossless audio. Without lyrics the song was "20200229 2" by Mac DeMarco; with lyrics, "PPP" by Beach House.
+![One block is 1 MB of memory: Rex on its own takes 73 MB, Jukebox adds 121 MB and the Spotify app adds 606 MB.](media/jukebox-blocks.png)
+
+Measured on 1 January 2027 on Windows 10, with a Ryzen 7 9800X3D (8 cores, 16 threads), by [scripts/benchmark.py](../scripts/benchmark.py). Each figure is the average over one run of 60 seconds, started after closing Rex, Soloist and the Spotify app. In the run Liked Songs is opened, shuffled and played, the lyrics are shown for 12 seconds, and the song is paused, resumed and skipped. The script does this in Jukebox; in the Spotify app it was clicked by hand. Rex alone is Rex with one idle terminal.
 
 Memory is the private working set, which Task Manager shows as "Memory", summed over the processes. CPU is worked out from the cycles that each process used. "Of one core" is that share of a single core; "Task Manager" divides it by the 16 threads, which is the scale Task Manager uses (worked out, not read from it).
 
-| Without lyrics | Memory | CPU, Task Manager | CPU, of one core |
-| --- | --- | --- | --- |
-| Jukebox | 2.0 MB | 0.01% | 0.23% |
-| Soloist, the audio player | 40.0 MB | 0.03% | 0.50% |
-| RexKit's picture helper (for covers) | 2.0 MB | under 0.01% | 0.01% |
-| Added to Rex to draw the pane | about 26 MB | about 0.06% | about 0.96% |
-| **Jukebox in all, Rex already open** | **70 MB** | **0.11%** | **1.70%** |
-| Jukebox, counting all of Rex | 193 MB | 0.12% | 1.98% |
-| **Spotify desktop app** | **591 MB** | **0.11%** | **1.75%** |
+| | Memory, average | Memory, peak | CPU, Task Manager | CPU, of one core |
+| --- | --- | --- | --- | --- |
+| Rex alone | 73 MB | 73 MB | 0.02% | 0.29% |
+| **Jukebox, added to Rex** | **121 MB** | | **0.42%** | **6.77%** |
+| Jukebox, counting all of Rex | 194 MB | 257 MB | 0.44% | 7.06% |
+| **Spotify desktop app** | **606 MB** | **737 MB** | **1.25%** | **20.05%** |
 
-| With lyrics | Memory | CPU, Task Manager | CPU, of one core |
-| --- | --- | --- | --- |
-| Jukebox | 2.1 MB | 0.02% | 0.27% |
-| Soloist, the audio player | 46.1 MB | 0.03% | 0.52% |
-| RexKit's picture helper (for covers) | 1.8 MB | under 0.01% | 0.02% |
-| Added to Rex to draw the pane | about 47 MB | about 0.07% | about 1.09% |
-| **Jukebox in all, Rex already open** | **97 MB** | **0.12%** | **1.90%** |
-| Jukebox, counting all of Rex | 223 MB | 0.14% | 2.16% |
-| **Spotify desktop app** | **591 MB** | **0.12%** | **1.87%** |
+Of the 121 MB that Jukebox adds, Soloist (the audio player) is about 41 MB, Jukebox and RexKit's picture helper about 4 MB, and the rest, about 76 MB, is what Rex takes to draw the pane.
 
-- With the pane closed, Soloist alone used 42 MB without lyrics and 47 MB with them, and about 0.5% of one core.
-- What Rex adds is Rex with the pane open less Rex with it closed (148 MB against 123 MB without lyrics, 173 MB against 126 MB with them). It is a difference of two measurements, so it is the roughest figure.
-- Counting committed memory instead, which includes memory that is not in RAM, Jukebox used 99 MB and 129 MB, and the Spotify app about 705 MB.
-- Jukebox starts a short program each time the pane changes, and those are much of its own CPU time.
+- What Jukebox adds is the difference between two runs, so it is the roughest figure.
+- One run each on one computer: take the figures as a guide. The songs after the skip can differ.
 - The graphics processor isn't measured, for either.
-- Soloist is Spotify's own program, and its memory differs between sittings: 40 to 55 MB has been seen just after a start.
-- One computer in one sitting: take the figures as a guide.
+

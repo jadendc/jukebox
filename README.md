@@ -42,26 +42,21 @@ The pictures are screenshots of Jukebox in the spotify-like layout. Playlists an
 
 ## Why use it
 
-- **A fraction of the memory.** In a Rex that is already open, playing a song with Jukebox took 70 MB, including its audio player (Soloist) and what Rex needs to draw it, and 97 MB with lyrics. The Spotify desktop app took about 590 MB.
+- **A fraction of the memory.** In a Rex that is already open, Jukebox added about 121 MB, including its audio player (Soloist) and what Rex needs to draw it. The Spotify desktop app took about 606 MB.
 - **Beside your work.** It is a pane in your terminal, down to a two-row mini player, so there is no window to switch to.
 - **Keys for everything**, and the mouse where you want it.
 - **A familiar look:** your library, the view and a now-playing panel with credits and the artist.
 - **Open source**, and outside services such as Wikipedia and lyrics stay off until you turn them on.
 
-![Without lyrics, Jukebox used 70 MB and the Spotify app 591 MB, both at 0.11% CPU on Task Manager's scale. With lyrics, Jukebox used 97 MB and the Spotify app 591 MB, both at 0.12%](docs/media/resources.png)
+![In a Rex that is already open, Jukebox added 121 MB of memory and 0.42% of the CPU. The Spotify desktop app took 606 MB and 1.25%.](docs/media/jukebox-comparison.png)
 
-| While playing | Memory | CPU, as Task Manager counts | CPU, of one core |
-| --- | --- | --- | --- |
-| **Without lyrics** | | | |
-| Jukebox, in a Rex that is already open | 70 MB | 0.11% | 1.70% |
-| Jukebox, counting all of Rex | 193 MB | 0.12% | 1.98% |
-| Spotify desktop app | 591 MB | 0.11% | 1.75% |
-| **With lyrics** | | | |
-| Jukebox, in a Rex that is already open | 97 MB | 0.12% | 1.90% |
-| Jukebox, counting all of Rex | 223 MB | 0.14% | 2.16% |
-| Spotify desktop app | 591 MB | 0.12% | 1.87% |
+| While playing | Memory | CPU, as Task Manager counts |
+| --- | --- | --- |
+| **Jukebox, added to a Rex that is already open** | **121 MB** | **0.42%** |
+| Jukebox, counting all of Rex | 194 MB | 0.44% |
+| Spotify desktop app | 606 MB | 1.25% |
 
-In a Rex you already use, Jukebox takes about a seventh of the memory without lyrics and a sixth with them, with about the same CPU without lyrics and less with them. If you open Rex only for Jukebox, it takes about a third of the memory, and more CPU than the Spotify app without lyrics. The CPU figures are all small on this 16-thread processor. [How this was measured](docs/guide.md#resource-use).
+In a Rex you already use, Jukebox takes about a fifth of the memory of the Spotify app and a third of the CPU. If you open Rex only for Jukebox, it takes about a third of the memory. [How this was measured](docs/guide.md#resource-use).
 
 The Spotify app remains the choice for [what third-party apps can't do](docs/guide.md#not-possible).
 
