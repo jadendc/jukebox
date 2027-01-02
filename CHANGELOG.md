@@ -5,6 +5,8 @@
 ### Fixed
 
 - Two panes with different drawers open no longer make each other ask Spotify again and again.
+- A drawer list that failed to load can be asked for again with a click, and so can the devices, on `Connect`.
+
 
 ## 0.3.2 - 2027-01-02
 

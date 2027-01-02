@@ -213,3 +213,21 @@ fn panes_that_show_different_lists_ask_for_each_once() {
     let recent = asked.iter().filter(|run| run.ends_with(&["recent".into()]));
     assert_eq!(recent.count(), 1, "{asked:?}");
 }
+
+#[test]
+fn a_list_that_failed_is_asked_for_again_by_a_click() {
+    let mut pane = pane(180);
+    pane.player_key("h");
+    let kept = Kept {
+        after: "at spotify:track:now".to_owned(),
+        problem: Some("Spotify is down.".to_owned()),
+        ..Kept::default()
+    };
+    assert!(store::save(file(Drawer::Recent), &kept).is_ok());
+    let before = testing::started().len();
+    pane.want_drawer();
+    assert_eq!(testing::started().len(), before);
+    click(&mut pane, "Spotify is down.");
+    assert_eq!(testing::started().len(), before + 1);
+    assert!(super::kept(Drawer::Recent).problem.is_none());
+}
