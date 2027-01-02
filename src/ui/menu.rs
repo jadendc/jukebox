@@ -309,8 +309,9 @@ impl Spotify {
             return;
         };
         let item = menu.item.clone();
-        // Taking out, and unfollowing a playlist, which may be how it is deleted.
+        // Taking out, and unfollowing a playlist, which may be how it is deleted. A station too.
         let twice = act == Act::Remove
+            || act == Act::Station && stations::known(&item.uri)
             || act == Act::Like && matches!(item.kind.as_str(), "artist" | "playlist");
         if twice && self.screen.view == View::List && self.waits_for_fresh() {
             return;

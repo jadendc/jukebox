@@ -881,6 +881,7 @@ impl Spotify {
         let searching = matches!(self.screen.mode, Mode::Search);
         match event.key.as_str() {
             "Esc" => self.back(),
+            "Backspace" if !searching => self.back(),
             "Enter" if searching => self.submit_search(),
             "Down" if searching => self.leave_box(),
             _ if searching => {

@@ -18,6 +18,14 @@
 ### Added
 
 - `O` opens the sort menu of a playlist, and the arrows and Enter work in it. Its button shows which way the list is sorted.
+- Help and the tour say what right and double clicks do, and help lists the drawer's keys and how to forget a pick.
+- Backspace goes back wherever Esc does, and `j` and `k` scroll the help.
+
+### Changed
+
+- Picking a song from the box under the search box leaves you on your page.
+- `Clear recent searches` and `Remove from stations` are asked about a second time, and unliking says that `f` takes it back.
+
 
 ## 0.3.2 - 2027-01-02
 

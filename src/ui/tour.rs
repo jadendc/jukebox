@@ -27,6 +27,7 @@ const PAGES: [Page; 3] = [
             ("q  h", "queue, history"),
             ("d", "choose where it plays"),
             (".", "actions for the song"),
+            ("mouse", "right click for actions"),
             ("esc", "go back"),
         ],
     ),

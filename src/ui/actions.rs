@@ -514,6 +514,8 @@ mod tests {
         choose(&mut pane, &found, "Save as a station");
         assert!(crate::stations::known(&found.uri));
         choose(&mut pane, &found, "Remove from stations");
+        assert!(crate::stations::known(&found.uri));
+        pane.choose_saying("Remove from stations: choose again to confirm");
         assert!(!crate::stations::known(&found.uri));
         crate::stations::add("Mix", "spotify:playlist:m").unwrap_or_default();
         let mix = Found {
@@ -523,6 +525,7 @@ mod tests {
         };
         let mut pane = showing(Source::Stations, vec![mix.clone()]);
         choose(&mut pane, &mix, "Remove from stations");
+        pane.choose_saying("Remove from stations: choose again to confirm");
         assert!(!crate::stations::known(&mix.uri));
     }
 

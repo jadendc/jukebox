@@ -502,13 +502,13 @@ mod tests {
         let written = || fs::read_to_string(store::path("nowplaying.txt")).unwrap_or_default();
         let mut connection = Discord::default();
         step(&mut connection, &share());
-        assert!(!written().is_empty());
+        assert_ne!(written(), "");
         let off = Share {
             file: false,
             ..share()
         };
         step(&mut connection, &off);
-        assert!(written().is_empty());
+        assert_eq!(written(), "");
     }
 
     #[test]

@@ -662,7 +662,7 @@ fn save(uri: &str) {
             (Some(row), true) => format!("Following {}.", row.name),
             (Some(row), false) => format!("Unfollowed {}.", row.name),
             (None, true) => "Saved to your library.".to_owned(),
-            (None, false) => "Removed from your library.".to_owned(),
+            (None, false) => "Removed from your library. f takes that back.".to_owned(),
         },
         Err(err) => err.to_string(),
     };

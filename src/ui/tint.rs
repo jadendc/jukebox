@@ -57,10 +57,10 @@ pub(super) fn accent(settings: &Settings) -> String {
 /// background. A theme without one shows on the terminal's, which isn't known.
 fn chosen(settings: &Settings) -> String {
     let background = settings.palette().background;
-    match background.filter(|_| settings.chose_accent()) {
-        Some(background) => readable(channels(&settings.accent()), background),
-        None => settings.accent(),
-    }
+    background.filter(|_| settings.chose_accent()).map_or_else(
+        || settings.accent(),
+        |background| readable(channels(&settings.accent()), background),
+    )
 }
 
 fn channels(color: &str) -> [u8; 3] {

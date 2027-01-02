@@ -285,6 +285,9 @@ struct Screen {
     /// The menu that sorts a playlist is open.
     #[serde(default)]
     sort_menu: bool,
+    /// `Clear recent searches` was clicked once.
+    #[serde(default)]
+    clearing: bool,
     /// The line of that menu that the keys are on, counting those that can be picked.
     #[serde(default)]
     sort_at: Option<usize>,
