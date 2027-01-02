@@ -78,6 +78,8 @@ pub(crate) struct Settings {
     pub(crate) exclusive: bool,
     /// The most megabytes that Soloist keeps. Zero for no limit.
     pub(crate) cache_mb: u32,
+    /// Minutes without music before Soloist is stopped. Zero for the usual ten.
+    pub(crate) soloist_stop_min: u32,
     pub(crate) lyric_look: LyricLook,
     pub(crate) share: Share,
     pub(crate) layout: Layout,

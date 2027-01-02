@@ -6,7 +6,15 @@
 
 - `scripts/replay.py` times single events, and `JUKEBOX_LOG` names a file that gets a line for each run of the program.
 - The benchmark says what each kind of process takes, and can measure with the song paused, with lyrics open or without pictures.
+- `Stop Soloist when paused`, after 2 minutes or 1 instead of 10, to free its memory sooner.
 
+### Fixed
+
+- A sleep timer for the end of a song or album no longer asks Spotify what plays every 20 seconds where this computer plays.
+
+### Changed
+
+- In low power mode, an idle pane is looked at once a minute, not every 10 seconds.
 
 ## 0.3.3 - 2027-01-02
 

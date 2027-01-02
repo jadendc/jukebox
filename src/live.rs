@@ -25,6 +25,13 @@ use std::{
 
 /// Soloist is stopped after this long without music.
 const IDLE_MS: u64 = if cfg!(test) { 100 } else { 10 * 60_000 };
+/// The same where `minutes` were chosen. Zero for the usual.
+fn idle_ms(minutes: u32) -> u64 {
+    match minutes {
+        0 => IDLE_MS,
+        minutes => u64::from(minutes) * 60_000,
+    }
+}
 /// How often the listener says that it is still there.
 const BEAT: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 3000 });
 /// A listener that hasn't said so for this long is gone.
@@ -406,7 +413,7 @@ fn listen(events: &Receiver<Value>, mut child: Option<&mut Process>, device_id: 
         if active && playing {
             last_music = now_ms();
         }
-        if now_ms() > last_music + IDLE_MS {
+        if now_ms() > last_music + idle_ms(settings::get().soloist_stop_min) {
             if let Some(child) = &mut child {
                 child.kill();
                 break;
@@ -444,6 +451,11 @@ mod tests {
             (coming.rows[0].kind.as_str(), coming.rows[0].by.as_str()),
             ("song", "A")
         );
+    }
+
+    #[test]
+    fn soloist_can_be_stopped_sooner() {
+        assert_eq!((idle_ms(0), idle_ms(2)), (IDLE_MS, 120_000));
     }
 
     #[test]

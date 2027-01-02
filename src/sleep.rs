@@ -6,6 +6,7 @@
 use crate::{
     api::{self, Playback, Source},
     background, live, settings, soloist,
+    state::Report,
     store::{self, now_ms},
     sys,
 };
@@ -114,12 +115,28 @@ fn wait(timer: Timer, until_ms: u64) -> bool {
     }
 }
 
+/// What plays. Where this computer plays, the listener has it already, and Spotify isn't asked.
+fn heard() -> Result<Option<Playback>, api::Error> {
+    if live::active() {
+        let report = Report::load();
+        let progress_ms = report.progress_ms(now_ms());
+        if let Some(now) = report.playback {
+            return Ok(Some(Playback { progress_ms, ..now }));
+        }
+    }
+    api::playback()
+}
+
 /// Whether the song after `now` is of another album.
 fn last_of_album(now: &Playback) -> bool {
-    api::list(&Source::Queue, 0).is_ok_and(|page| {
-        let next = page.rows.first();
+    let next = |rows: &[api::Found]| {
+        let next = rows.first();
         next.is_none_or(|next| next.album_uri != now.album_uri)
-    })
+    };
+    live::coming().map_or_else(
+        || api::list(&Source::Queue, 0).is_ok_and(|page| next(&page.rows)),
+        |coming| next(&coming.rows),
+    )
 }
 
 /// Waits until the song, or the last one of its album, is about to end, with `fade_ms` left for
@@ -128,7 +145,7 @@ fn wait_for_end(timer: Timer, end: End, fade_ms: u64) -> bool {
     // The song and album last seen, and when that song ends.
     let mut seen: Option<(String, String, u64)> = None;
     while now_ms() < timer.until_ms {
-        let now = match api::playback() {
+        let now = match heard() {
             Ok(Some(now)) => now,
             Ok(None) => return false,
             Err(_) => {
@@ -180,7 +197,7 @@ fn set_volume(volume: u8) {
 
 /// Pauses, with the volume going down first if that was chosen, and back afterwards.
 fn stop(timer: Timer) {
-    let now = api::playback();
+    let now = heard();
     // Pausing what is paused already is an error to Spotify.
     if matches!(&now, Ok(Some(now)) if !now.playing) {
         return;
@@ -353,6 +370,31 @@ mod tests {
         run();
         assert_eq!(sent(), ["pause"]);
         assert_eq!(testing::requests().len(), 7);
+    }
+
+    #[test]
+    fn where_this_computer_plays_spotify_is_not_asked_what() {
+        testing::login();
+        let now = now_ms();
+        assert!(store::save("live.json", &(now, true)).is_ok());
+        let report = Report {
+            playback: api::Playback {
+                playing: true,
+                duration_ms: 100_000,
+                progress_ms: 99_990,
+                uri: "spotify:track:a".to_owned(),
+                ..Default::default()
+            }
+            .into(),
+            fetched_at_ms: now,
+            ..Report::default()
+        };
+        assert!(store::save("report.json", &report).is_ok());
+        set(now + GIVE_UP_MS, Some(End::Song));
+        testing::reply(204, "");
+        run();
+        // The first thing asked of Spotify is to pause: what plays was already known.
+        assert!(testing::requests()[0].url.ends_with("/me/player/pause"));
     }
 
     #[test]

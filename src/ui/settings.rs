@@ -108,6 +108,8 @@ pub(super) const COLORS: [(&str, &str); 7] = [
 const STEPS: [i8; 4] = [1, 2, 5, 10];
 const LOUDNESS: [&str; 5] = ["auto", "off", "quiet", "normal", "loud"];
 const CACHES: [u32; 5] = [0, 500, 1000, 5000, 10_000];
+/// Minutes without music before Soloist is stopped. Zero for the usual ten.
+const STOPS: [u32; 3] = [0, 2, 1];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Key {
@@ -150,6 +152,7 @@ pub(super) enum Key {
     Loudness,
     Exclusive,
     CacheSize,
+    SoloistStop,
     TrueShuffle,
     History,
     Sleep,
@@ -246,6 +249,9 @@ fn change(settings: &mut Settings, key: Key, by: isize) {
         Key::TrueShuffle => flip(&mut settings.true_shuffle),
         Key::History => flip(&mut settings.history),
         Key::CacheSize => settings.cache_mb = turn(&CACHES, settings.cache_mb, by),
+        Key::SoloistStop => {
+            settings.soloist_stop_min = turn(&STOPS, settings.soloist_stop_min, by);
+        }
         Key::Reopen => flip(&mut settings.reopen_off),
         Key::LowPower => flip(&mut settings.low_power),
         Key::Popup => flip(&mut settings.song_popup),
@@ -383,6 +389,15 @@ impl Spotify {
                     format!("{} MB", now.cache_mb)
                 },
                 &["From the next Soloist start."],
+            ),
+            row(
+                Key::SoloistStop,
+                "Stop Soloist when paused",
+                match now.soloist_stop_min {
+                    0 => "after 10 min".to_owned(),
+                    minutes => format!("after {minutes} min"),
+                },
+                &["Sooner frees its memory, and playing again then takes longer to start."],
             ),
             row(
                 Key::Sleep,
