@@ -4,6 +4,7 @@
 use super::{
     cells,
     chrome::{clicked, print_to, progress_spans},
+    drawer::Drawer,
     player::{allowed, disallows, repeats},
     volume::Slider,
     Spotify,
@@ -259,6 +260,15 @@ impl Spotify {
         let y = frame.height - ROWS + 2;
         for spot in self.spots(size, playback) {
             let mut what = Self::look(&spot, playback);
+            let open = match self.screen.drawer {
+                Some(Drawer::Queue) => spot.icon == Icon::Queue,
+                Some(Drawer::Devices | Drawer::Quality) => spot.icon == Icon::Devices,
+                Some(Drawer::Recent) | None => false,
+            };
+            if open {
+                what.ink = super::accent();
+                what.dot = true;
+            }
             if spot.icon == Icon::Dj && self.dj_on() {
                 DJ_RING.clone_into(&mut what.ink);
                 what.disc = Some(DJ_DISC.to_owned());
@@ -435,7 +445,7 @@ mod tests {
     fn a_roomy_pane_has_tall_bars_with_pictured_buttons() {
         let pane = pane(&[]);
         assert_eq!(pane.bar_rows((160, 40)), ROWS);
-        assert_eq!(pane.top_rows((160, 40)), BUTTON.1);
+        assert_eq!(pane.top_rows((160, 40)), BUTTON.1 + 1);
         let mut frame = Frame::new(160, 40);
         pane.draw(&mut frame);
         let marks = frame
@@ -534,9 +544,9 @@ mod tests {
         assert_eq!(pane.screen.trail, []);
         press(&mut pane, at(Icon::Previous).x + 1, 2);
         press(&mut pane, at(Icon::Queue).x + 1, 1);
-        assert_eq!(pane.screen.trail.last(), Some(&crate::api::Source::Queue));
+        assert_eq!(pane.screen.drawer, Some(Drawer::Queue));
         press(&mut pane, at(Icon::Devices).x + 1, 2);
-        assert_eq!(pane.screen.trail.last(), Some(&crate::api::Source::Devices));
+        assert_eq!(pane.screen.drawer, Some(Drawer::Devices));
         press(&mut pane, at(Icon::Volume).x + 1, 1);
         let volume = pane.report.playback.as_ref().and_then(|now| now.volume);
         assert_eq!(volume, Some(0));

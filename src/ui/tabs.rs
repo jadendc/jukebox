@@ -2,7 +2,7 @@
 
 use super::{Mode, Spotify};
 use crate::api::{Source, Tab};
-use rexkit_block::{widgets::width, KeyEvent, Span, Style};
+use rexkit_block::{widgets::width, KeyEvent, MouseEvent, MouseKind, Span, Style};
 
 const TABS: [(Tab, &str); 8] = [
     (Tab::All, "All"),
@@ -15,6 +15,9 @@ const TABS: [(Tab, &str); 8] = [
     (Tab::Audiobooks, "Audiobooks"),
 ];
 const GAP: &str = "  ";
+/// Where the names are drawn.
+pub(super) const COLUMN: u16 = 3;
+pub(super) const ROW: u16 = 4;
 
 impl Spotify {
     /// Where the tab of the search is in `TABS`.
@@ -38,10 +41,42 @@ impl Spotify {
             "Right" => 1,
             _ => return false,
         };
-        self.disarm();
-        self.screen.tab = TABS[(self.tab_at() + step) % TABS.len()].0;
-        self.load_search();
+        self.pick_tab(TABS[(self.tab_at() + step) % TABS.len()].0);
         true
+    }
+
+    /// Asks for one type of what was searched for.
+    fn pick_tab(&mut self, tab: Tab) {
+        self.disarm();
+        self.screen.tab = tab;
+        // What was searched for, and not what has been typed since.
+        match self.screen.trail.last() {
+            Some(Source::Search { query, .. }) => {
+                let query = query.clone();
+                self.screen.trail = vec![Source::Search { query, tab }];
+                self.load_top();
+            }
+            _ => self.load_search(),
+        }
+    }
+
+    /// A click on the name of a tab. `false` if it was on none.
+    pub(super) fn tab_mouse(&mut self, event: &MouseEvent) -> bool {
+        if event.kind != MouseKind::Down || event.y != ROW || !self.tabs_show() {
+            return false;
+        }
+        let cells = usize::from(self.body().0.saturating_sub(4));
+        let mut x = usize::from(COLUMN);
+        for span in self.tab_bar(cells) {
+            let end = x + width(&span.text);
+            let named = TABS.iter().find(|(_, name)| *name == span.text);
+            if let Some(&(tab, _)) = named.filter(|_| (x..end).contains(&usize::from(event.x))) {
+                self.pick_tab(tab);
+                return true;
+            }
+            x = end;
+        }
+        false
     }
 
     /// The names of the tabs. In a narrow pane, starts late enough to show the one that is on.
@@ -109,6 +144,21 @@ mod tests {
         Listing::update(|listing| listing.loading = false);
         let screen = testing::screen(&pane);
         assert!(screen.contains("Audiobooks") && screen.contains("Nothing here."));
+    }
+
+    #[test]
+    fn a_click_on_a_tab_asks_for_its_type() {
+        let mut pane = testing::pane();
+        press(&mut pane, &["/", "q", "Enter"]);
+        Listing::update(|listing| listing.loading = false);
+        let click = |pane: &mut Spotify, x| {
+            pane.on_mouse(testing::mouse(rexkit_block::MouseKind::Down, x, ROW));
+        };
+        // Between two names there is nothing.
+        click(&mut pane, COLUMN + 3);
+        assert_eq!(pane.screen.tab, Tab::All);
+        click(&mut pane, COLUMN + 5);
+        assert_eq!((pane.screen.tab, asked()), (Tab::Songs, Some(Tab::Songs)));
     }
 
     #[test]

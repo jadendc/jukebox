@@ -42,6 +42,7 @@ impl Spotify {
         let Some(found) = self.selected() else {
             return;
         };
+        self.note_search_pick(&found);
         if let Some(source) = found.opens {
             return self.open(source);
         }
@@ -85,6 +86,7 @@ impl Spotify {
         if found.uri.is_empty() && found.opens.is_none() {
             return;
         }
+        self.note_search_pick(found);
         if let Some(source) = &listing.source {
             self.note_pick(source, &found.uri, from_here[0]);
         }
@@ -162,8 +164,11 @@ impl Spotify {
             let from = found.resume_ms.to_string();
             self.start_playing(&["start", &found.uri, context, &from]);
         }
-        self.screen.trail.clear();
-        self.show(View::Player);
+        // A playlist or album's page stays, as in the app.
+        if self.headed().is_none() {
+            self.screen.trail.clear();
+            self.show(View::Player);
+        }
     }
 
     fn move_to(&mut self, device: &str, name: &str) {
@@ -183,7 +188,7 @@ impl Spotify {
 
     /// Plays with `player` from now on. A song that plays moves to Soloist, which is started for
     /// it; the app's devices have rows of their own to move to.
-    fn use_player(&mut self, player: Player) {
+    pub(super) fn use_player(&mut self, player: Player) {
         if let Err(err) = player.save() {
             self.report.problem = Some(err);
             return;

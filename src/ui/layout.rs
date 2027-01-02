@@ -61,7 +61,7 @@ pub(super) struct Areas {
 
 /// The pane widths from which there is room for the sidebar, and for the panel too.
 const SIDE_FROM: u16 = 110;
-const PANEL_FROM: u16 = 150;
+pub(super) const PANEL_FROM: u16 = 150;
 const SIDE: u16 = 28;
 const PANEL: u16 = 40;
 /// The pane width from which there is room for the sidebar's covers alone.
@@ -104,6 +104,13 @@ fn beside(width: u16, set: &Settings) -> (u16, u16) {
         0
     };
     (left, panel)
+}
+
+/// The columns of a drawer in a pane this wide, which takes the place of the panel.
+fn drawer_width(width: u16) -> u16 {
+    let mut set = (*settings::get()).clone();
+    set.hide_panel = false;
+    beside(width, &set).1
 }
 
 /// The rows that the strip asks for: a title, and its lines with the space between them.
@@ -246,6 +253,11 @@ impl Spotify {
                 _ if self.report.playback.is_some() => panel,
                 _ if super::surface::canvas(&settings::get()).is_some() => RAIL,
                 _ => 0,
+            };
+            // A drawer opens however the panel was left.
+            let panel = match self.screen.drawer {
+                Some(_) if !alone => drawer_width(size.0),
+                _ => panel,
             };
             let top = self.top_rows(size);
             return Areas {

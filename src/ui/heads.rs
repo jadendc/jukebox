@@ -42,7 +42,7 @@ impl Spotify {
         }
         if table {
             let x = if self.row_height() > 1 {
-                super::list::TEXT_X
+                super::list::TEXT_X + self.indent(listing)
             } else {
                 3
             };

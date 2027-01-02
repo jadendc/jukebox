@@ -148,11 +148,9 @@ fn the_sidebar_opens_lists_and_marks_what_plays() {
     let (_, y) = at(&pane, "Ex", 1);
     click(&mut pane, 3, y);
     assert!(matches!(open(&pane), Some(Source::Album { .. })));
-    for (chip, name) in [(" Artists ", "Ann"), (" Podcasts ", "Cast")] {
-        let (x, y) = at(&pane, chip, 1);
-        click(&mut pane, x + 1, y);
-        assert!(screen(&pane).contains(name), "{name}");
-    }
+    let (x, y) = at(&pane, " Podcasts ", 1);
+    click(&mut pane, x + 1, y);
+    assert!(screen(&pane).contains("Cast"));
 }
 
 #[test]

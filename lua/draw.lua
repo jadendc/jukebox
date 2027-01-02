@@ -6,13 +6,31 @@ local function show_cover(block, frame, path, key, at)
     block.cache.covers[path] = key
     -- Each cover is written to the same file, so forget the last one's and look again now.
     local kept = block.cache.rexkit_images and block.cache.rexkit_images[path]
-    if kept then kept.lines, kept.width, kept.key, kept.error = nil, nil, nil, nil end
+    if kept then
+      kept.lines, kept.width, kept.key, kept.error = nil, nil, nil, nil
+    end
   end
   -- A smaller picture in a small pane, not a cut one.
   at.width = math.min(at.width, frame.width - at.x + 1)
   at.height = math.min(at.height, frame.height - at.y + 1)
   local ok, columns = pcall(function() return kit.image(block, frame, path, at) end)
   return ok and columns ~= nil
+end
+
+-- A cover that is partly scrolled out of view. Every cell of a picture says which part of it it
+-- shows, so the whole one is drawn and only the rows in view are printed.
+local function show_rows(block, frame, path, key, at, skip, shown)
+  local top, back = at.y, at.back
+  local function on_screen(row) return top + row - 1 - skip end
+  local window = { width = frame.width, height = at.height }
+  function window:print(x, row, ...)
+    if row > skip and row <= skip + shown then frame:print(x, on_screen(row), ...) end
+  end
+  local whole = { x = at.x, y = 1, width = at.width, height = at.height }
+  if back then
+    whole.back = function(row) return back(math.max(top, math.min(on_screen(row), top + shown - 1))) end
+  end
+  return show_cover(block, window, path, key, whole)
 end
 
 -- The same for a small cover, which has a file of its own that never changes.
@@ -128,10 +146,26 @@ local function by_now(block, ops)
       changes[#changes + 1] = change
       at = at + 1 + #change.ops
     else
-      base[#base + 1] = ops[at]
-      at = at + 1
+      -- What the wheel changes is read by `panel_of`, and is no part of the frame.
+      local count = first:match("^\1scroll %d+ %d+ %d+ (%d+)$")
+      if count then
+        at = at + 1 + tonumber(count)
+      else
+        if not first:match("^\1panel ") then base[#base + 1] = ops[at] end
+        at = at + 1
+      end
     end
   end
+  local function spliced(change)
+    local out = {}
+    for i = 1, change.from do out[#out + 1] = base[i] end
+    for _, op in ipairs(change.ops) do out[#out + 1] = op end
+    for i = change.from + change.drop + 1, #base do out[#out + 1] = base[i] end
+    return out
+  end
+  -- Where the wheel has turned it to since this frame was made.
+  local turned = block.cache.scroll
+  if turned and turned.of == ops and turned.change then return spliced(turned.change) end
   if #changes == 0 then return base end
   local since = (rex.time.monotonic() - block.cache.drawn_at) * 1000
   local due, coming
@@ -146,11 +180,7 @@ local function by_now(block, ops)
     end
   end
   if not due then return base end
-  local out = {}
-  for i = 1, due.from do out[#out + 1] = base[i] end
-  for _, op in ipairs(due.ops) do out[#out + 1] = op end
-  for i = due.from + due.drop + 1, #base do out[#out + 1] = base[i] end
-  return out
+  return spliced(due)
 end
 
 -- A line that starts with \1 marks the cover: how many of the next lines draw it with characters,
@@ -201,10 +231,16 @@ local function draw_ops(frame, ops, block)
           hold(op, skip)
         end
       end
-      local rows, width, height, key, path = first:match("^\1cover (%d+) (%d+) (%d+) (%S+) (.+)$")
-      local at = path and { x = op.x, y = op.y, width = tonumber(width), height = tonumber(height) }
+      local rows, width, height, key, path = first:match("^\1cover (%d+) (%d+) ([%d:]+) (%S+) (.+)$")
+      -- "20:4" is a picture 20 rows high of which the first 4 are out of view.
+      local full, gone = (height or ""):match("^(%d+):(%d+)$")
+      local at = path and { x = op.x, y = op.y, width = tonumber(width), height = tonumber(full or height) }
       if at then at.back = behind(op.x) end
-      if at and show_cover(block, frame, path, key, at) then
+      local function show()
+        if not full then return show_cover(block, frame, path, key, at) end
+        return show_rows(block, frame, path, key, at, tonumber(gone), tonumber(rows))
+      end
+      if at and show() then
         skip = tonumber(rows)
         hold(op, skip)
       end

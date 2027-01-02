@@ -39,12 +39,6 @@ impl Spotify {
             && matches!(screen.trail.last(), None | Some(Source::Search { .. }))
     }
 
-    fn open_box(&mut self) {
-        self.screen.help = false;
-        self.screen.menu = None;
-        self.search();
-    }
-
     /// `/` searches from every screen where nothing is typed.
     pub(super) fn box_key(&mut self, event: &KeyEvent) -> bool {
         let typing = self.screen.view == View::List && !matches!(self.screen.mode, Mode::Browse);
@@ -52,7 +46,7 @@ impl Spotify {
         if !takes || typing || self.view_hidden() {
             return false;
         }
-        self.open_box();
+        self.drop_or_search();
         true
     }
 
@@ -72,7 +66,7 @@ impl Spotify {
         let over = place(self.body().0)
             .is_some_and(|(x, width)| event.y == TAB_ROW && (x..x + width).contains(&event.x));
         if over && !self.has_topbar() {
-            self.open_box();
+            self.drop_or_search();
         }
         over
     }

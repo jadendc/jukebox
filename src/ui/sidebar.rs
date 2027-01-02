@@ -3,7 +3,7 @@
 //! ```text
 //!  Your Library            ‹
 //!   Playlists   Albums
-//!   Artists   Podcasts
+//!   Podcasts
 //!
 //!  ▓▓▓▓ Liked Songs
 //!  ▓▓▓▓ Playlist
@@ -11,7 +11,7 @@
 
 use super::{
     accent,
-    chrome::{accent_fill, clicked, quiet_fill},
+    chrome::{clicked, quiet_fill},
     deck,
     layout::FOLDED,
     Spotify, View,
@@ -34,16 +34,16 @@ const LIKED: &str = ":collection";
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Shelf {
     #[default]
+    // Where artists were shown, by one who had chosen them.
+    #[serde(alias = "Artists")]
     Playlists,
     Albums,
-    Artists,
     Podcasts,
 }
 
-const CHIPS: [(&str, Shelf); 4] = [
+const CHIPS: [(&str, Shelf); 3] = [
     (" Playlists ", Shelf::Playlists),
     (" Albums ", Shelf::Albums),
-    (" Artists ", Shelf::Artists),
     (" Podcasts ", Shelf::Podcasts),
 ];
 
@@ -60,13 +60,13 @@ pub(super) struct Browse {
 }
 
 /// The chips as they wrap in a sidebar this wide, each with its column and row.
-fn chips(wide: u16) -> impl Iterator<Item = (u16, u16, &'static str, Shelf)> {
+fn chips(wide: u16, tall: u16) -> impl Iterator<Item = (u16, u16, &'static str, Shelf)> {
     CHIPS
         .into_iter()
         // From the third column: Rex's padding takes the color of what starts in the second.
         .scan((3, 2), move |(x, y), (label, shelf)| {
             if *x > 3 && *x + super::cells(label) > wide {
-                (*x, *y) = (3, *y + 1);
+                (*x, *y) = (3, *y + tall);
             }
             let at = (*x, *y, label, shelf);
             *x += super::cells(label) + 1;
@@ -129,12 +129,13 @@ struct Places {
 }
 
 impl Places {
-    fn new(wide: u16) -> Self {
+    fn new(wide: u16, chip_rows: u16) -> Self {
         let set = settings::get();
         // Folded by hand, or for lack of room.
         let folded = set.fold_side || wide <= FOLDED;
         let covers = folded || set.layout == Layout::Spotify;
-        let chips_end = chips(wide).last().map_or(2, |chip| chip.1);
+        let last = chips(wide, chip_rows).last();
+        let chips_end = last.map_or(2, |chip| chip.1 + chip_rows - 1);
         Self {
             folded,
             covers,
@@ -231,7 +232,6 @@ impl Spotify {
         let mut rows = match on {
             Shelf::Playlists => &library.playlists,
             Shelf::Albums => &library.albums,
-            Shelf::Artists => &library.artists,
             Shelf::Podcasts => &library.podcasts,
         }
         .clone();
@@ -246,9 +246,15 @@ impl Spotify {
         rows
     }
 
+    /// The rows of each chip: two where it is a picture with round ends.
+    fn chip_rows(&self) -> u16 {
+        let round = self.marks_pictures() && super::surface::canvas(&settings::get()).is_some();
+        1 + u16::from(round)
+    }
+
     /// The rows that show in a sidebar `wide` columns wide, each with its line.
     fn side_shown(&self, wide: u16) -> (Places, Vec<(u16, Found)>) {
-        let places = Places::new(wide);
+        let places = Places::new(wide, self.chip_rows());
         let rows = self.side_rows();
         let fit = places.fit(self.body().1);
         let top = self.screen.browse.top.min(rows.len().saturating_sub(fit));
@@ -276,8 +282,7 @@ impl Spotify {
     /// The small cover of a row, or what stands for it.
     pub(super) fn draw_cover(&self, frame: &mut Frame, (x, y): (u16, u16), found: &Found) {
         if found.uri == LIKED {
-            frame.print_styled(x, y, " ♥  ", accent_fill());
-            frame.print_styled(x, y + 1, "    ", accent_fill());
+            self.draw_heart(frame, (x, y, thumbs::COLUMNS, thumbs::ROWS));
         } else if self
             .thumbs()
             .draw(frame, x, y, &found.image, self.marks_pictures())
@@ -323,14 +328,21 @@ impl Spotify {
         } else {
             frame.print_styled(3, 1, "Your Library", Style::plain().bold());
             frame.print_styled(wide.saturating_sub(2), 1, "‹", fold);
-            for (x, y, label, shelf) in chips(wide) {
+            let rows = self.chip_rows();
+            for (x, y, label, shelf) in chips(wide, rows) {
                 let on = self.screen.browse.shelf == shelf;
                 let style = if on {
                     super::chrome::chip_fill()
                 } else {
                     quiet_fill()
                 };
-                frame.print_styled(x, y, label, style);
+                let round = (rows > 1)
+                    .then(|| super::chrome::chip_ops((x, y, rows), label, &style))
+                    .flatten();
+                match round {
+                    Some(ops) => frame.ops.extend(ops),
+                    None => frame.print_styled(x, y, label, style),
+                }
             }
         }
         if !self.shelves().read() {
@@ -400,7 +412,8 @@ impl Spotify {
     }
 
     fn scroll_side(&mut self, down: bool) {
-        let fit = Places::new(self.side_width()).fit(self.body().1);
+        let places = Places::new(self.side_width(), self.chip_rows());
+        let fit = places.fit(self.body().1);
         let last = self.side_rows().len().saturating_sub(fit);
         let top = self.screen.browse.top.min(last);
         self.screen.browse.top = if down {
@@ -445,8 +458,9 @@ impl Spotify {
             }
             return;
         }
-        let on_row: Vec<_> = chips(wide)
-            .filter(|chip| !places.folded && chip.1 == event.y)
+        let rows = self.chip_rows();
+        let on_row: Vec<_> = chips(wide, rows)
+            .filter(|chip| !places.folded && (chip.1..chip.1 + rows).contains(&event.y))
             .map(|(x, _, label, shelf)| (x, label, shelf))
             .collect();
         if let Some(shelf) = clicked(&on_row, event.x) {

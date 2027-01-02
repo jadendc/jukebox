@@ -68,6 +68,7 @@ impl Spotify {
             self.leave_lyrics();
         } else {
             self.screen.lyrics_open = true;
+            self.screen.drawer = None;
             self.want_lyrics();
         }
     }
@@ -211,6 +212,11 @@ impl Spotify {
                 let hit = controls(area).find(|&(x, _)| on(x) && rows.contains(&event.y));
                 if let Some((_, icon)) = hit {
                     self.press_control(icon, area);
+                } else if event.button.as_deref() != Some("right") {
+                    // A click on a line goes to where it is sung.
+                    if let Some(at) = self.lyric_time(area, event.y) {
+                        self.seek(at);
+                    }
                 }
             }
             _ => {}

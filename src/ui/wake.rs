@@ -18,13 +18,27 @@ const MOST_LATER: usize = 8;
 /// Starts the line before what the Lua puts into the frame later.
 pub(crate) const LATER: &str = "\u{1}later ";
 
+/// Starts the line that says how far the panel is scrolled, and the line before each other way
+/// that it can be.
+pub(crate) const PANEL: &str = "\u{1}panel ";
+pub(crate) const SCROLL: &str = "\u{1}scroll ";
+/// The steps each way that one frame holds.
+const AROUND: u16 = 5;
+
 thread_local! {
+    /// Set while the panel is drawn scrolled somewhere else.
+    static PANEL_AT: Cell<Option<u16>> = const { Cell::new(None) };
     /// Set while a frame for Rex is drawn: whether its progress bars move.
     static MOVING: Cell<Option<bool>> = const { Cell::new(None) };
     /// Whether the frame has something that moves and only this program can draw, such as dots.
     static ANIMATED: Cell<bool> = const { Cell::new(false) };
     /// Set while a coming frame is worked out: where the song is then, for the lyrics.
     static LYRICS_AT: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// Where the panel is to be drawn, if not where it is.
+pub(super) fn panel_at() -> Option<u16> {
+    PANEL_AT.get()
 }
 
 /// Notes that the frame has to be drawn again soon.
@@ -99,9 +113,47 @@ impl Spotify {
         (lines, left_out)
     }
 
+    /// What changes in `frame` with the panel scrolled to each step around where it is, so that
+    /// the Lua follows the wheel without a run of this program for each turn.
+    fn scrolls(&self, frame: &Frame) -> Vec<DrawOp> {
+        let Some((by, most)) = self.wheeled_panel() else {
+            return Vec::new();
+        };
+        let line = |text: String| DrawOp {
+            x: 1,
+            y: 1,
+            spans: vec![Span::raw(text)],
+        };
+        let size = (frame.width, frame.height);
+        let left = frame.width.saturating_sub(self.areas_for(size).panel) + 1;
+        let step = super::panel::STEP;
+        let mut lines = vec![line(format!("{PANEL}{by} {most} {left} {step}"))];
+        let from = (by / step).saturating_sub(AROUND);
+        let mut offsets: Vec<u16> = (from..=by / step + AROUND)
+            .map(|nth| (nth * step).min(most))
+            .filter(|&offset| offset != by)
+            .collect();
+        offsets.dedup();
+        for offset in offsets {
+            PANEL_AT.set(Some(offset));
+            let mut then = Frame::new(frame.width, frame.height);
+            self.draw(&mut then);
+            super::look::adapt(&mut then);
+            let (from, drop, put) = changed(&frame.ops, &then.ops);
+            lines.push(line(format!(
+                "{SCROLL}{offset} {from} {drop} {}",
+                put.len()
+            )));
+            lines.extend_from_slice(put);
+        }
+        PANEL_AT.set(None);
+        lines
+    }
+
     /// After it, says when to wake.
     pub(super) fn end_frame(&self, frame: &mut Frame) {
         let (later, wait) = self.later(frame, self.wake_ms());
+        let scrolls = self.scrolls(frame);
         MOVING.set(None);
         let path = store::path(store::CHANGED);
         let marker = format!("\u{1}wake {wait} {}", path.display());
@@ -125,6 +177,7 @@ impl Spotify {
         }
         // Last, so that the lines they replace keep their places.
         frame.ops.extend(later);
+        frame.ops.extend(scrolls);
     }
 
     /// How long this frame stays right, unless a background process changes a file.

@@ -34,7 +34,7 @@ Jukebox is a Spotify client in a terminal pane: play, search and manage your mus
 
 ![Lyrics of two songs, each on the color of its cover, the line being sung in white](docs/media/lyrics.png)
 
-**Themes** repaint the whole pane: Spotify, Nord, Dracula, Gruvbox, a light paper one, or amber with your terminal's colors.
+**Themes** repaint the whole pane: Spotify, Nord, Dracula, Gruvbox, Midnight (pure black), Catppuccin Mocha, Tokyo Night, Rosé Pine, Everforest, deep ocean, synthwave, vinyl, matrix and a light sakura one, a light paper one, or amber.
 
 **Any pane size.** It drops what does not fit, down to a few lines.
 

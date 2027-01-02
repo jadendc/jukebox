@@ -46,8 +46,10 @@ const FOLLOW: &str = " follow ";
 const FOLLOWING: &str = " following ";
 const ABOUT: &str = " about › ";
 const ARTIST: &str = "Artist";
+/// What stands for Liked Songs where a list has an address.
+pub(crate) const LIKED_SONGS: &str = "liked";
 /// What the header is of.
-struct Head<'a> {
+pub(super) struct Head<'a> {
     uri: &'a str,
     name: &'a str,
     kind: &'static str,
@@ -87,7 +89,7 @@ pub(super) fn amount(listing: &Listing) -> String {
 
 impl Spotify {
     /// The playlist or album that has a header. `None` where none shows.
-    fn headed(&self) -> Option<Head<'_>> {
+    pub(super) fn headed(&self) -> Option<Head<'_>> {
         if self.screen.view != View::List {
             return None;
         }
@@ -96,6 +98,14 @@ impl Spotify {
             // In place of their row, so at any height.
             Source::Artist { uri, name } if paneled() => (uri, name, ARTIST),
             _ if short => return None,
+            // Only the Spotify layout heads them, as the app does.
+            Source::Liked if crate::settings::get().layout == crate::settings::Layout::Spotify => {
+                return Some(Head {
+                    uri: LIKED_SONGS,
+                    name: "Liked Songs",
+                    kind: "Playlist",
+                })
+            }
             Source::Playlist { uri, name } => (uri, name, "Playlist"),
             // Only the Spotify layout heads an album, as the app does.
             Source::Album { uri, name } if paneled() => (uri, name, "Album"),
@@ -141,7 +151,10 @@ impl Spotify {
             return self.draw_tall_header(frame, listing, top, (name, kind));
         }
         let mut x = 3;
-        if self.header_has_cover() {
+        if self.header_has_cover() && self.liked_head() {
+            self.draw_heart(frame, (x, top, thumbs::COLUMNS, thumbs::ROWS));
+            x += thumbs::COLUMNS + 1;
+        } else if self.header_has_cover() {
             let url = self.header_cover(listing).unwrap_or_default();
             if !self
                 .thumbs()
@@ -158,8 +171,40 @@ impl Spotify {
         let dim = Style::plain().dim();
         print_to(frame, (x, top + 1), end, &amount(listing), dim);
         frame.print_styled(PLAY_X, top + 2, PLAY, accent_fill());
-        frame.print_styled(SHUFFLE_X, top + 2, SHUFFLE, quiet_fill());
+        frame.print_styled(SHUFFLE_X, top + 2, SHUFFLE, self.shuffle_style());
         self.draw_artist_buttons(frame, FOLLOW_X, top + 2);
+    }
+
+    /// Whether the header is that of Liked Songs.
+    fn liked_head(&self) -> bool {
+        self.headed().is_some_and(|head| head.uri == LIKED_SONGS)
+    }
+
+    /// The cover of Liked Songs, over a heart in one color until the picture shows.
+    pub(super) fn draw_heart(
+        &self,
+        frame: &mut Frame,
+        (x, y, columns, rows): (u16, u16, u16, u16),
+    ) {
+        let style = Style::plain().fg("#ffffff").bg("#5038a0");
+        let place = Place {
+            x,
+            y,
+            columns,
+            rows,
+        };
+        if let Some(path) = self
+            .marks_pictures()
+            .then(|| art::liked_cover(rows))
+            .flatten()
+        {
+            return art::show(frame, &place, &path, None, ("♥", style));
+        }
+        let room = usize::from(columns);
+        for row in 0..rows {
+            let says = if row == rows / 2 { "♥" } else { "" };
+            frame.print_styled(x, y + row, format!("{says:^room$}"), style.clone());
+        }
     }
 
     /// The artist whose page has the header.
@@ -194,7 +239,10 @@ impl Spotify {
     ) {
         let url = self.header_cover(listing).unwrap_or_default();
         let thumbs = self.thumbs();
-        if !thumbs.draw_card(frame, (3, top), TALL_COVER, url, self.marks_pictures()) {
+        let liked = self.liked_head();
+        if liked {
+            self.draw_heart(frame, (3, top, TALL_COVER, TALL_COVER / 2));
+        } else if !thumbs.draw_card(frame, (3, top), TALL_COVER, url, self.marks_pictures()) {
             let blank = "░".repeat(usize::from(TALL_COVER));
             for y in top..top + TALL_COVER / 2 {
                 frame.print_styled(3, y, blank.clone(), Style::plain().dim());
@@ -220,17 +268,23 @@ impl Spotify {
         self.draw_name(frame, (x, top + 3), name);
         let buttons = top + TALL_COVER / 2 + 1;
         let last = if self.round_buttons() {
-            Self::draw_round(frame, buttons);
+            Self::draw_round(frame, buttons, self.shuffle_on());
             self.draw_artist_buttons(frame, ROUND_FOLLOW_X, buttons);
             buttons + 1
         } else {
             frame.print_styled(PLAY_X, buttons, PLAY, accent_fill());
-            frame.print_styled(SHUFFLE_X, buttons, SHUFFLE, quiet_fill());
+            frame.print_styled(SHUFFLE_X, buttons, SHUFFLE, self.shuffle_style());
             self.draw_artist_buttons(frame, FOLLOW_X, buttons);
             buttons
         };
-        let colors = thumbs.rgb(url);
-        super::tint::head(frame, &colors, (top, last));
+        // The wash under Liked Songs is its cover's blue.
+        let colors = if liked {
+            [80, 56, 160].repeat(4)
+        } else {
+            thumbs.rgb(url)
+        };
+        // From the top of the panel, behind the button back too, as in the app.
+        super::tint::head(frame, &colors, (1, last));
     }
 
     /// The name in large letters where it can be, from row `y`, and else in bold.
@@ -261,8 +315,17 @@ impl Spotify {
         art::show(frame, &place, &path, palette.background, (&says, bold));
     }
 
+    /// The text button to shuffle stands out while shuffle is on.
+    fn shuffle_style(&self) -> Style {
+        if self.shuffle_on() {
+            accent_fill()
+        } else {
+            quiet_fill()
+        }
+    }
+
     /// The round buttons to play and shuffle, from row `y`.
-    fn draw_round(frame: &mut Frame, y: u16) {
+    fn draw_round(frame: &mut Frame, y: u16, shuffled: bool) {
         let (_, _, muted) = deck::colors();
         let palette = crate::settings::get().palette();
         let behind = palette.background;
@@ -273,7 +336,12 @@ impl Spotify {
                 "#000000".to_owned(),
                 Some(super::accent()),
             ),
-            (SHUFFLE_AT, Icon::Shuffle, muted, None),
+            (
+                SHUFFLE_AT,
+                Icon::Shuffle,
+                if shuffled { super::accent() } else { muted },
+                None,
+            ),
         ];
         for (x, icon, ink, disc) in buttons {
             let what = Button {
@@ -282,7 +350,7 @@ impl Spotify {
                 // The header's color shows around it.
                 ground: String::new(),
                 disc,
-                dot: false,
+                dot: shuffled && icon == Icon::Shuffle,
             };
             let place = Place {
                 x,
@@ -303,14 +371,7 @@ impl Spotify {
         if self.artist_mouse(event) {
             return true;
         }
-        // Its first row is under those of the page's header.
-        let below = if self.tall_header() {
-            TALL_COVER / 2 + 1
-        } else {
-            2
-        };
-        let buttons = self.rows_from().saturating_sub(self.header_rows()) + below;
-        let Some(Head { uri, .. }) = self.headed() else {
+        let (Some(Head { uri, .. }), Some(buttons)) = (self.headed(), self.header_buttons()) else {
             return false;
         };
         let round = self.tall_header() && self.round_buttons();
@@ -327,16 +388,29 @@ impl Spotify {
             (over(PLAY_X, width(PLAY)), over(SHUFFLE_X, width(SHUFFLE)))
         };
         let uri = uri.to_owned();
-        if play {
+        // The page stays, as in the app.
+        if play && self.shuffle_on() {
+            self.start_playing(&["shuffled", &uri]);
+        } else if play {
             self.start_playing(&["start", &uri, "", "0"]);
         } else if shuffle {
-            self.start_playing(&["shuffled", &uri]);
+            self.toggle_shuffle();
         } else {
             return false;
         }
-        self.screen.trail.clear();
-        self.show(View::Player);
         true
+    }
+
+    /// The first row of the header's buttons. `None` without a header.
+    pub(super) fn header_buttons(&self) -> Option<u16> {
+        self.headed()?;
+        // Its first row is under those of the page's header.
+        let below = if self.tall_header() {
+            TALL_COVER / 2 + 1
+        } else {
+            2
+        };
+        Some(self.rows_from().saturating_sub(self.header_rows()) + below)
     }
 
     /// A click on an artist's photo, name or own buttons.
@@ -470,17 +544,29 @@ mod tests {
     }
 
     #[test]
-    fn its_buttons_play_and_shuffle_it() {
-        for (x, command) in [(PLAY_X, "start"), (SHUFFLE_X, "shuffled")] {
-            let mut pane = pane(3, None);
-            click(&mut pane, 70);
-            assert_eq!(pane.screen.view, View::List);
-            click(&mut pane, x);
-            assert_eq!(pane.screen.view, View::Player);
-            let started = testing::started();
-            let last = started.last().map(|words| words[..2].join(" "));
-            assert_eq!(last, Some(format!("{command} spotify:playlist:p")));
-        }
+    fn play_starts_it_and_stays_on_its_page() {
+        let mut pane = pane(3, None);
+        click(&mut pane, 40);
+        click(&mut pane, PLAY_X);
+        assert_eq!(pane.screen.view, View::List);
+        let started = testing::started();
+        let last = started.last().map(|words| words[..2].join(" "));
+        assert_eq!(last, Some("start spotify:playlist:p".to_owned()));
+    }
+
+    #[test]
+    fn shuffle_only_turns_it_on_and_play_then_mixes() {
+        let mut pane = pane(3, None);
+        click(&mut pane, 40);
+        let before = testing::started().len();
+        click(&mut pane, SHUFFLE_X);
+        assert_eq!(testing::started().len(), before);
+        assert!(pane.shuffle_on());
+        assert_eq!(pane.screen.view, View::List);
+        click(&mut pane, PLAY_X);
+        let started = testing::started();
+        let last = started.last().map(|words| words[..2].join(" "));
+        assert_eq!(last, Some("shuffled spotify:playlist:p".to_owned()));
     }
 
     fn tall(source: Source) -> Spotify {
@@ -587,7 +673,7 @@ mod tests {
             "{asked:?}"
         );
         assert!(pane.header_mouse(&testing::mouse(MouseKind::Down, PLAY_X, y)));
-        assert_eq!(pane.screen.view, View::Player);
+        assert_eq!(pane.screen.view, View::List);
         let last = testing::started().pop().unwrap_or_default();
         assert_eq!(last[..2], ["start", "spotify:artist:a"]);
     }
@@ -624,8 +710,7 @@ mod tests {
         let areas = pane.areas_for(pane.size);
         let at = (SHUFFLE_AT + 1 + areas.side, y + areas.top);
         pane.on_mouse(testing::mouse(MouseKind::Down, at.0, at.1));
-        let last = testing::started().pop().unwrap_or_default();
-        assert_eq!(last.first().map(String::as_str), Some("shuffled"));
+        assert!(pane.shuffle_on());
     }
 
     #[test]
