@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `scripts/replay.py` times single events, and `JUKEBOX_LOG` names a file that gets a line for each run of the program.
+
 ## 0.3.3 - 2027-01-02
 
 ### Fixed
