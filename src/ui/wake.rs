@@ -11,6 +11,9 @@ use rexkit_block::{DrawOp, Frame, Span};
 
 /// The longest without a run. It covers what only time changes, such as the minutes of a timer.
 const LONGEST_MS: u64 = 10_000;
+/// The same in low power mode while nothing plays or counts down: what only time changes, such as
+/// how long ago a song was added, may then show this much later.
+const RESTING_MS: u64 = 60_000;
 /// How soon to run again while something is under way.
 const SOON_MS: u64 = 1000;
 /// The most coming lines of the lyrics that one frame holds.
@@ -198,9 +201,12 @@ impl Spotify {
         }
         let now = now_ms();
         let asked = store::load("polled.json").unwrap_or(0);
+        let resting = crate::settings::get().low_power
+            && !self.report.playback.as_ref().is_some_and(|one| one.playing)
+            && crate::sleep::minutes_left(now).is_none();
         due_at(&self.report, asked)
             .saturating_sub(now)
-            .min(LONGEST_MS)
+            .min(if resting { RESTING_MS } else { LONGEST_MS })
     }
 }
 
@@ -224,6 +230,20 @@ fn changed<'a>(now: &[DrawOp], then: &'a [DrawOp]) -> (usize, usize, &'a [DrawOp
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn low_power_rests_longer_while_nothing_plays() {
+        let mut pane = pane();
+        pane.logged_in = true;
+        if let Some(playback) = &mut pane.report.playback {
+            playback.playing = false;
+        }
+        pane.report.fetched_at_ms = now_ms();
+        assert!(store::save("polled.json", &(now_ms() + RESTING_MS)).is_ok());
+        assert_eq!(pane.wake_ms(), LONGEST_MS);
+        assert!(crate::settings::update(|settings| settings.low_power = true).is_ok());
+        assert!(pane.wake_ms() > LONGEST_MS);
+    }
+
     use super::*;
     use crate::{api::Playback, lyrics::Lyrics, state::Report, testing};
     use rexkit_block::RexBlock;

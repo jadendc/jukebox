@@ -25,6 +25,13 @@ use std::{
 
 /// Soloist is stopped after this long without music.
 const IDLE_MS: u64 = if cfg!(test) { 100 } else { 10 * 60_000 };
+/// The same where `minutes` were chosen. Zero for the usual.
+fn idle_ms(minutes: u32) -> u64 {
+    match minutes {
+        0 => IDLE_MS,
+        minutes => u64::from(minutes) * 60_000,
+    }
+}
 /// How often the listener says that it is still there.
 const BEAT: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 3000 });
 /// A listener that hasn't said so for this long is gone.
@@ -139,6 +146,13 @@ fn coming_of(event: &Value) -> Coming {
         rows,
         sources,
     }
+}
+
+/// What Soloist plays, asked now. The report can be a moment behind, as the cover and such are got
+/// before a new song is written down.
+pub(crate) fn now() -> Option<Playback> {
+    let device = Report::load().playback.map(|now| now.device_id);
+    snapshot(&soloist::state()?, &device.unwrap_or_default(), now_ms())
 }
 
 /// The queue from Soloist, while it is what plays. Explicit ones can't be told apart in it, so
@@ -406,7 +420,9 @@ fn listen(events: &Receiver<Value>, mut child: Option<&mut Process>, device_id: 
         if active && playing {
             last_music = now_ms();
         }
-        if now_ms() > last_music + IDLE_MS {
+        // Read anew, as the choice can be made while this runs. Only once it could matter.
+        let idle = now_ms().saturating_sub(last_music);
+        if idle > IDLE_MS.min(60_000) && idle > idle_ms(settings::fresh().soloist_stop_min) {
             if let Some(child) = &mut child {
                 child.kill();
                 break;
@@ -444,6 +460,11 @@ mod tests {
             (coming.rows[0].kind.as_str(), coming.rows[0].by.as_str()),
             ("song", "A")
         );
+    }
+
+    #[test]
+    fn soloist_can_be_stopped_sooner() {
+        assert_eq!((idle_ms(0), idle_ms(2)), (IDLE_MS, 120_000));
     }
 
     #[test]
