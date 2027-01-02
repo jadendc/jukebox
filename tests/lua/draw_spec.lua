@@ -224,3 +224,34 @@ test("what the wheel turned to replaces the frame's lines", function()
   draw.draw_ops(frame, ops, block)
   eq(frame.text(1), "one")
 end)
+
+test("a line that stays is styled once, and a bar each time", function()
+  local _, draw, block, frame = setup()
+  local styled = 0
+  build_style = function()
+    styled = styled + 1
+    return function(text) return text end
+  end
+  local ops = { op(3, 1, { text = "kept", style = { bold = true } }) }
+  draw.draw_ops(frame, ops, block)
+  draw.draw_ops(frame, ops, block)
+  eq(styled, 1)
+  draw.draw_ops(frame, { op(3, 1, { text = "anew", style = { bold = true } }) }, block)
+  eq(styled, 2)
+end)
+
+test("a small picture that is ready is not looked at again", function()
+  local _, draw, block, frame = setup()
+  block.cache.rexkit_images = { ["/t.png"] = { lines = { "x" }, checked = 1 }, ["/u.png"] = { checked = 1 } }
+  draw.draw_ops(frame, { op(3, 1, "\1thumb 1 2 /t.png"), op(3, 2, "\1thumb 1 2 /u.png") }, block)
+  local ready = block.cache.rexkit_images["/t.png"]
+  eq(ready.checked, 59)
+  eq(block.cache.rexkit_images["/u.png"].checked, 1)
+  -- Put off once, not further each time it is drawn.
+  draw.draw_ops(frame, { op(3, 1, "\1thumb 1 2 /t.png") }, block)
+  eq(ready.checked, 59)
+  -- Looked at again at once where the cells turn out to be of another shape.
+  block.cache.rexkit_cell = { wide = 10, tall = 21 }
+  draw.draw_ops(frame, { op(3, 1, "\1thumb 1 2 /t.png") }, block)
+  eq(ready.checked, 58)
+end)

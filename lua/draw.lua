@@ -35,7 +35,23 @@ end
 
 -- The same for a small cover, which has a file of its own that never changes.
 local function show_thumb(block, frame, path, at)
+  local cell = block.cache.rexkit_cell
+  local shape = cell and cell.wide .. " " .. cell.tall
+  local kept = block.cache.rexkit_images and block.cache.rexkit_images[path]
+  -- Fitted to cells of another shape, as before Rex had said theirs, or before a zoom.
+  if kept and kept.shape ~= shape then kept.checked = 0 end
   local ok, columns = pcall(function() return kit.image(block, frame, path, at) end)
+  -- The kit looks at a picture's file every two seconds while it is drawn, in case it changed.
+  -- These never do, so the next look is put off for a minute, which is also when a new size of
+  -- cell is heard of. Another size of space is looked at at once.
+  kept = block.cache.rexkit_images and block.cache.rexkit_images[path]
+  if kept and kept.lines then
+    kept.shape = shape
+    if kept.checked ~= kept.put_off then
+      kept.put_off = kept.checked + 58
+      kept.checked = kept.put_off
+    end
+  end
   return ok and columns ~= nil
 end
 
@@ -121,6 +137,8 @@ local function background(block, frame, ops)
   for y = upper, math.min(bottom, frame.height) do
     frame:print(left, y, build_style({ bg = row(y) })(blank))
   end
+  -- Names the colors, once they no longer change, for what is drawn with them to be kept.
+  local settled = part >= 1 and table.concat({ top, base, text, muted, left, right, upper, bottom, frame.height }, " ")
   return function(style, x, y)
     if x < left or x > right or y < upper or y > bottom then return style end
     local out = {}
@@ -130,7 +148,7 @@ local function background(block, frame, ops)
     out.bg = row(y)
     if not out.fg then out.fg, out.dim = out.dim and muted or text, false end
     return out
-  end
+  end, settled
 end
 
 -- Lines at the end of a frame say what it changes to later: at each coming line of the lyrics.
@@ -188,7 +206,15 @@ end
 local function draw_ops(frame, ops, block)
   local skip = 0
   ops = by_now(block, ops or {})
-  local over = background(block, frame, ops)
+  local over, colors = background(block, frame, ops)
+  -- A line that stays as it is costs nothing to style again: the bar moves each second, the rest
+  -- of the pane doesn't.
+  if not over then colors = "plain" end
+  local done = block.cache.styled
+  if not done or done.colors ~= colors then
+    done = { colors = colors, lines = setmetatable({}, { __mode = "k" }) }
+    block.cache.styled = done
+  end
   local edge, held = {}, {} -- what each row has in its first two columns, or a picture there
   local function behind(x)
     return over and function(y)
@@ -247,10 +273,16 @@ local function draw_ops(frame, ops, block)
     elseif skip > 0 then
       skip = skip - 1
     else
-      local rendered = {}
-      for _, span in ipairs(spans) do
-        local st = build_style(over and over(span.style, op.x, op.y) or span.style)
-        rendered[#rendered + 1] = st and st(span.text) or span.text
+      -- Only a line that came as it is: a bar's is made anew each time.
+      local keep = colors and spans == op.spans
+      local rendered = keep and done.lines[op]
+      if not rendered then
+        rendered = {}
+        for _, span in ipairs(spans) do
+          local st = build_style(over and over(span.style, op.x, op.y) or span.style)
+          rendered[#rendered + 1] = st and st(span.text) or span.text
+        end
+        if keep then done.lines[op] = rendered end
       end
       frame:print(op.x, op.y, unpack(rendered))
       local x = op.x

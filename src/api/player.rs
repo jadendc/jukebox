@@ -70,7 +70,16 @@ pub(crate) fn cover_url<'a>(
     for_picture: bool,
 ) -> String {
     let all: Vec<&Value> = smallest_first.collect();
-    let sharp = |one: &&&Value| one["width"].as_u64().is_some_and(|width| width >= 300);
+    // Soloist says how big each is in words, not pixels. `default` is the one of 300 pixels, which a
+    // dense screen shows softer than the largest, so it is only taken to save power.
+    // Read anew, as the listener runs for long and the mode can be turned on while it does.
+    let modest = || crate::settings::fresh().low_power;
+    let sharp = |one: &&&Value| {
+        one["width"].as_u64().map_or_else(
+            || one["size"] == "default" && modest(),
+            |width| width >= 300,
+        )
+    };
     let chosen = if for_picture {
         all.iter().find(sharp).or_else(|| all.last())
     } else {
@@ -366,6 +375,19 @@ pub(crate) fn next_device(current: &str, playing: bool) -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn soloist_s_covers_are_smaller_in_low_power() {
+        let sizes = ["small", "default", "large"];
+        let covers: Vec<_> = sizes
+            .iter()
+            .map(|size| serde_json::json!({ "url": format!("https://i.scdn.co/image/{size}"), "size": size }))
+            .collect();
+        let taken = || super::cover_url(covers.iter(), true);
+        assert!(taken().ends_with("large"));
+        assert!(crate::settings::update(|settings| settings.low_power = true).is_ok());
+        assert!(taken().ends_with("default"));
+    }
+
     use super::*;
 
     #[test]
